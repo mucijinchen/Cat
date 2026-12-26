@@ -41,9 +41,9 @@
   }
   if(m.reset)reset();
   if('voice'in m)muciPlay.meow(m.voice);
-  if(m.trigger!=null){
+  if(m.trigger!=null||'simulate'in m){
     muciPlay.audioFocus(true);
-    muciPlay.trigger(CatClips.names[m.trigger]);
+    if('simulate'in m)muciPlay.meow(m.simulate);else muciPlay.trigger(CatClips.names[m.trigger]);
     clearTimeout(window.demoTimer);window.demoTimer=setTimeout(()=>muciPlay.audioFocus(focus),2500);
   }
  });

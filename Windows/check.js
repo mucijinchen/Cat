@@ -57,6 +57,10 @@
     };
     await until(()=>ready&&page==='play'&&pixels());
     log('Play ready');
+    const slider=$('mockVolume');
+    slider.value=74;slider.dispatchEvent(new Event('input'));
+    await until(()=>$('status').textContent==='喵叫');
+    log('Simulated volume slider OK');
     for(const a of animals){
      const id=a.variants[0].id;save({coat:id});
      await until(()=>state.coat===id&&scene.contentWindow.CatRig.coat===id&&pixels());

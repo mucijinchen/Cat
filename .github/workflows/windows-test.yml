@@ -1,10 +1,23 @@
-name: Cat Windows integration
+name: Cat desktop integration
 on:
   push:
     branches: [windows-port]
 permissions:
   contents: read
 jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the universal release archive
+        run: |
+          mkdir -p .build
+          ditto -x -k dist/Cat.zip .build
+          codesign --verify --deep --strict .build/Cat.app
+          .build/Cat.app/Contents/MacOS/Cat --self-check
   windows:
     runs-on: windows-2025
     timeout-minutes: 15

@@ -298,6 +298,9 @@ void message(bool main,PCWSTR s){
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
     desk.send(s[7]=='t'?L"{\"inside\":true}":L"{\"inside\":false}");
   else if(!wcsncmp(s,L"login:",6)&&!testing){startup(s[6]=='t');hardware();}
+  else if(!lstrcmpW(s,L"purr"))desk.send(L"{\"command\":\"purr\"}");
+  else if(!lstrcmpW(s,L"voice"))desk.send(L"{\"voice\":1}");
+  else if(!lstrcmpW(s,L"defaults"))desk.send(L"{\"command\":\"defaults\"}");
   else if(!lstrcmpW(s,L"updates"))desk.send(L"{\"command\":\"updates\"}");
   else if(!lstrcmpW(s,L"quit"))PostQuitMessage(0);
  }

@@ -2,6 +2,7 @@
 set -euo pipefail
 source "$(dirname "$0")/tools.sh"
 node Tests/upstream.js
+node Tests/audio-ready.js
 node Tests/parity.js
 node Tests/compare-overlay.js
 for src in Resources/*.js; do node --check "$src"; done

@@ -65,9 +65,23 @@ const sound = (() => {
       v.g.gain.setValueAtTime(0, t); v.g.gain.linearRampToValueAtTime(1, t + fade); v.s.start(t, a);
     } else if (!want && L) { L.g.gain.cancelScheduledValues(t); L.g.gain.setTargetAtTime(0, t, out / 3); L.s.stop(t + out * 2); delete loops[n]; }
   }
-  function meow(loud) { const w = mine().wait; if (w) later(call, w * 1000, loud); else call(loud); }      // the rabbit lifts its foot first
+  let request = 0;
+  function meow(loud) {
+    if (!on) return;
+    const id=++request, coat=CatRig.coat, delay=(mine().wait||0)*1000;
+    const deadline=performance.now()+delay+420;
+    function attempt() {
+      if (request!==id || !on || CatRig.coat!==coat || performance.now()>deadline) return;
+      const v=mine(), group=loud?v.loud:v.soft;
+      if (!group.some(ready)) { later(attempt,20); return; }
+      call(loud);
+    }
+    if (delay) later(attempt,delay); else attempt();
+  }      // the rabbit lifts its foot first
   function call(loud) {
-    const v = mine(), L = v.loud, pick = loud ? L[turn = (turn + 1 + Math.floor(Math.random() * 2)) % L.length] : v.soft[Math.floor(Math.random() * v.soft.length)];
+    const v = mine(), L = (loud?v.loud:v.soft).filter(ready);
+    if (!L.length) return;
+    const pick = loud ? L[turn = (turn + 1 + Math.floor(Math.random() * 2)) % L.length] : L[Math.floor(Math.random() * L.length)];
     if (play(pick, { rate: voice(), gap: loud ? 0.7 : 0.35, group: 'meow' }) && loud && v.again) later(play, v.again * 1000, L[(turn + 1) % L.length], { gain: 0.8 });   // barks are short: two in one breath, as the mouth does
   }
   const paw = (side) => play(side === 'both' ? 'pats' : 'pat', { vary: 0.16 });

@@ -42,6 +42,7 @@ function update(m){
  }
  for(const render of controls)render();
  $('pause').textContent=state.paused?'▶':'Ⅱ';$('pause').title=state.paused?'继续桌面互动':'暂停桌面互动';
+ $('purrPreview').disabled=$('voicePreview').disabled=!state.audio||!state.volume||state.paused;
  $('login').checked=m.login;$('volumeState').textContent=m.volumeOK?'系统音量变化时触发叫声':'未连接音量通知。可在试玩场点击「喵叫」。';
  $('mouseState').textContent=m.mouse?'桌面层穿透点击，保留系统指针。':'全局鼠标事件不可用，桌面仍可跟随指针。';
  message({state});
@@ -67,7 +68,17 @@ $('coat').onchange=e=>save({coat:e.target.value});
 $('pause').onclick=()=>save({paused:!state.paused});
 $('login').onchange=e=>send('login',e.target.checked);
 $('check').onclick=()=>send('updates');$('exit').onclick=()=>send('quit');
-$('reset').onclick=()=>message({reset:true});
+let level=54;
+function mock(v){level=v;$('mockVolume').value=v;$('mockValue').textContent=v+'%'}
+$('mockVolume').oninput=e=>{
+ const v=Number(e.target.value);
+ if(v!==level)message({simulate:Number(v>level)});
+ mock(v);
+};
+$('reset').onclick=()=>{mock(54);message({reset:true})};
+$('defaults').onclick=()=>send('defaults');
+$('purrPreview').onclick=()=>send('purr');
+$('voicePreview').onclick=()=>send('voice');
 $('direction').onchange=e=>message({direction:e.target.selectedIndex});
 $('bone').onchange=e=>message({bone:e.target.checked});
 $('rate').onchange=e=>message({rate:+e.target.value});

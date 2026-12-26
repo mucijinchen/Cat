@@ -22,3 +22,9 @@ body:not([data-page=sheet]) #player,body:not([data-page=play]):not([data-page=jo
 [data-page=joints] #legend{display:block;position:absolute;top:16px;left:15px;border-radius:8px;background:white;padding:9px 14px;color:#2877b7;pointer-events:none}#legend span:nth-child(2){color:#14875b}#legend span:last-child{color:#c96319}
 [data-page=settings] #settings{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:16px;overflow:auto}
 article{border:1px solid #e5e5e2;border-radius:16px;background:white;padding:18px 22px;margin-bottom:16px}article label{justify-content:space-between;min-height:44px}article label span{min-width:90px}output{min-width:46px;text-align:right}h2{font-size:16px;margin:0 0 9px}small{display:block;line-height:1.7}
+
+#simulate{font-size:13px;white-space:nowrap;gap:5px}
+#simulate input{width:92px}
+body:not([data-page=play]) #simulate{display:none}
+#volumeState{display:block;margin-top:8px}
+@media(max-width:945px){[data-page=play] #hint{display:none}nav button{padding:7px 10px}.brand{min-width:12%}}

@@ -9,6 +9,7 @@
 <label class="sheet">朝向 <select id="direction"><option>向右</option><option>右上</option><option>向上</option><option>左上</option><option>向左</option><option selected>左下</option><option>向下</option><option>右下</option></select></label>
 <label class="sheet"><input type="checkbox" id="bone">显示关节</label>
 <button class="sheet" id="export">导出双色总览</button>
+<label id="simulate" title="仅触发宠物动作，不会改变系统音量">模拟音量 <input id="mockVolume" type="range" min="0" max="100" value="54"><output id="mockValue">54%</output></label>
 <button class="play" id="reset">复位</button></section>
 <div id="stage"><div id="grid"></div><iframe id="scene" title="互动区域"></iframe>
 <div id="legend"><span>● 骨骼</span>　<span>● 接地</span>　<span>● 抬爪</span></div></div>
@@ -21,9 +22,9 @@
 <div id="settings">
 <div>
 <article><h2>跟随方式</h2><div id="follow"></div></article>
-<article><h2>休息与互动</h2><div id="rest"></div></article>
+<article><h2>休息与互动</h2><div id="rest"></div><button id="defaults">恢复互动默认值</button></article>
 </div><div>
-<article><h2>声音</h2><div id="audio"></div><small id="volumeState"></small></article>
+<article><h2>声音</h2><div id="audio"></div><button id="voicePreview">叫一声</button> <button id="purrPreview">呼噜</button><small id="volumeState"></small></article>
 <article><h2>桌面与启动</h2><div id="desk"></div><label><span>登录时启动</span><input type="checkbox" id="login"></label>
 <small id="mouseState"></small></article>
 <article><h2>Cat · Windows x64</h2><button id="check">检查更新</button> <button id="exit">退出 Cat</button></article>

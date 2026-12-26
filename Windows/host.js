@@ -55,6 +55,8 @@
      publish();
    }
    if(m.settings)save(m.settings);
+   if(m.command==='defaults')save({...window.CatConfig.defaults,updates:cfg.updates,paused:cfg.paused});
+   if(m.command==='purr'&&active&&cfg.audio&&cfg.volume>0)sound.preview();
    if(m.command==='pause')save({paused:!cfg.paused});
    if(m.command==='sound')save({audio:!cfg.audio});
    if(m.command==='toy'){toy=!toy;receive({toy});publish()}
