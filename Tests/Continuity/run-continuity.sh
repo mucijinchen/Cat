@@ -25,6 +25,7 @@ cases=(spin+focus spin+full run+focus run+full spin+hold run+hold)
 if (( activation )); then cases=(spin+focus run+focus spin+full run+hold); fi
 case "${CONTINUITY_CASE:-}" in
     '') ;;
+    held) cases=(spin+hold run+hold) ;;
     spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold) cases=("$CONTINUITY_CASE") ;;
     *) echo "Expected one of ${cases[*]}" >&2; exit 2 ;;
 esac
@@ -49,6 +50,7 @@ wait_for() {
 
 run_case() (
     set -e
+    local scenario="$1"
     local mode=${1%+*} stimulus=${1#*+} a= b= catpid= first= second=
     local duration=13
     if [[ "$stimulus" == hold ]]; then duration=16; fi
@@ -59,6 +61,18 @@ run_case() (
             kill -TERM "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
         done
+        # Export timing only. Never copy the disposable app, any images
+        # or arbitrary application / system diagnostics into CI artifacts.
+        if [[ -n "${CONTINUITY_REPORT:-}" ]]; then
+            local dest="$CONTINUITY_REPORT/$scenario" log
+            mkdir -p "$dest"
+            for log in main peer cues; do
+                if [[ -f "$log.log" ]]; then cp "$log.log" "$dest/"; fi
+            done
+            if [[ -f cat.log ]]; then
+                grep -E '(^sample spin-layer | sample continuity )' cat.log > "$dest/cat.log" || true
+            fi
+        fi
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM

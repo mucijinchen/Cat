@@ -165,18 +165,19 @@ Task { @MainActor in
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Never throttle the display path below the panel's peak
-        // refresh rate. The independent path only needs to witness
-        // gaps, using real window samples on its own clock.
-        config.minimumFrameInterval = CMTime(value:1,timescale:independent ? 30 : CMTimeScale(hz))
+        // Leave the display's native cadence intact. A 30 Hz witness on
+        // a 60 Hz monitor can miss both sides of a two-frame interruption.
+        // On high refresh displays use the cheaper independent stream.
+        config.minimumFrameInterval = independent && hz > 60 ? CMTime(value:1,timescale:30) : .zero
         config.backgroundColor = CGColor.clear
-        config.queueDepth = independent ? 4 : 5
+        config.queueDepth = independent ? 5 : 6
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream
         try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
         try await stream.startCapture()
         report("mode \(args[1]) base="+String(format:"%.6f",clock*1000))
         report("wall "+String(format:"%.1f",wall))
+        report("display-rate \(Int(hz)) Hz, minimum interval \(config.minimumFrameInterval.seconds)")
         report("started \(window.windowID) \(config.width)x\(config.height)")
         try await Task.sleep(nanoseconds:UInt64(duration*1e9))
         try await stream.stopCapture()
