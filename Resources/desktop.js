@@ -14,10 +14,10 @@ let frameCount = 0, started = 0, worst = 0;
 let recoveryTimer = null, recoverUntil = 0;
 
 // During WKWebView startup the display callback can miss several refreshes
-// while ordinary tasks continue to run. Race only the first half second of
-// visible desktop frames. The winner always cancels the other callback.
+// while ordinary tasks continue to run. Limit recovery to the first half
+// second and active rolls on the visible Mac desktop. Never poll at rest.
 function nextFrame(now, recovered) {
-    if (now >= recoverUntil || document.hidden !== false) {
+    if (!recoverUntil || (now >= recoverUntil && cat.state !== 'roll') || document.hidden !== false) {
         frame = requestAnimationFrame(tick);
         return;
     }

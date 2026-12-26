@@ -135,6 +135,13 @@ function checkPixels(layer,dpr) {
     d.input(320,240);
     for(let i=0;i<40;i++)assert.ok(d.tick());
     assert.deepEqual(d.pending(),[true,false]);
+    // A roll can start well after the initial WebKit warm-up.
+    d.w.input(320,240,'orange',.64,'scroll',0,32);
+    assert.equal(d.tick().state,'roll');
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.equal(d.timeout().state,'roll');
+    for(let i=0;i<150;i++)assert.ok(d.tick());
+    assert.deepEqual(d.pending(),[true,false]);
     d.w.muciStop();
     d.w.chrome={webview:{}};
     d.input(320,240);d.tick();
