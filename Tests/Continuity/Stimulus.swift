@@ -30,12 +30,19 @@ if stationary {
     func activate(_ b:Bool) {
         if b {window.makeKeyAndOrderFront(nil)}
         let target = b ? NSRunningApplication.current : other
+        // A and B are the two disposable helpers in this test.
+        if !b {app.yieldActivation(to:other)}
         _ = target.activate(options:.activateIgnoringOtherApps)
         later(0.25) {log((b ? "B " : "A ") + String(target.isActive))}
     }
-    later(0.6) {activate(true)}
+    // Bracket the actual requests using the same monotonic clock as Sampler.
+    later(0.6) {log("begin"); activate(true)}
     let full = args[1]=="full"
     if full {
+        for (name,event) in [(NSWindow.didEnterFullScreenNotification,"entered"),
+                             (NSWindow.didExitFullScreenNotification,"exited")] {
+            _ = NotificationCenter.default.addObserver(forName:name,object:window,queue:.main) { _ in log(event) }
+        }
         later(1.45) {log("enter"); window.toggleFullScreen(nil)}
         for (i,t) in [3.15,4.85].enumerated() {
             later(t) {activate(i==1)}
@@ -48,6 +55,9 @@ if stationary {
     } else {
         for i in 1...10 {later(0.6+Double(i)*0.72) {activate(i%2==0)}}
     }
-    later(8.8) {window.orderOut(nil);exit(0)}
+    later(8.8) {
+        window.orderOut(nil)
+        later(0.25) {log("end"); exit(0)}
+    }
 }
 app.run()

@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from analyse_capture import compare, draw_summary, main, parse, summary
+from analyse_capture import layer_summary, action_summary, compare, draw_summary, main, parse, summary
 
 
 def frame(t, image=1, lag=1, scan=None):
@@ -51,6 +51,17 @@ class CaptureTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             draw_summary([line+"1001 1000"], 1000, gap)
 
+    def test_layer_is_independent_of_screen_samples(self):
+        a = stream(1000, frame(0), frame(10), frame(60), frame(75))
+        b = stream(1001, frame(0), frame(9), frame(59), frame(74))
+        window = action_summary(a, b, ["1005 begin", "1070 end"])
+        layer = layer_summary(["sample spin-layer 1020000/1 1030000/1 1040000/2 1050000/3"], a, b, window)
+        self.assertEqual(layer["screen_window_or_layer_ms"], 15)  # Last pair straddles end.
+        self.assertEqual((layer["within_gap"],layer["objects_in_gap"]), (4,3))
+        self.assertEqual(window["image_gap"]["ms"], 50)
+        with self.assertRaises(ValueError):
+            layer_summary(["sample spin-layer 1030000/1 1020000/2"],a,b,window)
+
     def test_entry_and_scan(self):
         data = stream(0, frame(0, lag=-1, scan=3), frame(20, lag=8, scan=1.25))
         row = summary(data, 50)
@@ -75,6 +86,42 @@ class CaptureTest(unittest.TestCase):
             compare(a, stream(1000, frame(0), frame(40)))
         with self.assertRaises(ValueError):
             compare(a, parse([frame(0), frame(40)]))
+
+    def test_action_uses_real_bracketing_samples(self):
+        a = stream(1000, frame(0), frame(70), frame(120), frame(178), frame(220), "15 SPACE", "160 SPACE")
+        b = stream(1100, frame(0), frame(20), frame(52), frame(78), "90 status 90 1", frame(120))
+        row = action_summary(a, b, ["1110 begin", "1150 B true", "1190 end"])
+        self.assertEqual(row["spaces"], 1)
+        self.assertEqual(row["image_gap"], dict(ms=42, start=178, end=220))
+        self.assertEqual(row["unobserved"]["ms"], 32)
+        self.assertEqual(compare(a, b)["image_gap"]["ms"], 70)
+        for cues in ([], ["1110 begin"], ["1110 begin", "1100 end"],
+                     ["1090 begin", "1190 end"], ["1110 begin", "1221 end"],
+                     ["1110 begin", "1111 begin", "1190 end"]):
+            with self.assertRaises(ValueError):
+                action_summary(a, b, cues)
+
+    def test_action_gate_keeps_full_run_and_ignores_idle_as_pixels(self):
+        files = {"cues": "1100 begin\n1240 end", "app": "desktopUI sample continuity draws 1900 2000 2250"}
+        def check(gap, limit):
+            files["test"] = "\n".join(["0 mode live base=1000", "0 wall 2000",
+                                       "0 display 100", "1 refresh 120", "120 status 120 1",
+                                       *(frame(t, t) for t in [0, 70, 100, 100+gap, 170, 210, 240, 280])])
+            cmd = ["analyse_capture", "test", "test", "--json", "--cues", "cues",
+                   "--app-log", "app", "--max-action-gap-ms", str(limit), "--max-gap-ms", "90"]
+            out = io.StringIO()
+            with patch.object(Path, "read_text", lambda p: files[str(p)]), \
+                 patch.object(sys, "argv", cmd), contextlib.redirect_stdout(out), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                code = main()
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["combined"]["image_gap"]["ms"], 70)
+            self.assertEqual(result["action"]["image_gap"]["ms"], gap)
+            self.assertEqual(result["app"]["draws"], 3)
+            return code
+        self.assertEqual(check(40, 40), 0)
+        self.assertEqual(check(42, 40), 1)
+        self.assertEqual(check(42, 42), 0)
 
     def test_cli_regression_limits(self):
         text = "\n".join([frame(0), "20 status 20 1", frame(40), frame(50), "50 SPACE"])

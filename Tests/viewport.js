@@ -10,6 +10,7 @@ function desktop(windows=false) {
     const paint = new Proxy({}, {get: () => noop});
     const surface = () => ({style:{}, getContext:()=>paint, cloneNode:surface});
     const canvas = surface();
+    canvas.cloneNode = () => ({...surface(), toDataURL:()=>canvas.toDataURL()});
     const w = vm.createContext({
         performance:{now:()=>now}, innerWidth:800, innerHeight:600, devicePixelRatio:2,
         document:{querySelector:()=>canvas, body:{append:v=>{ball=v}},
@@ -340,15 +341,16 @@ console.log('PASS bounded native travel, reversal, stop, toys, motion settings, 
     for(let i=0;i<92;i++) d.tick();
     const before=paints;
     d.tick(106);
-    assert.equal(paints-before,6);
+    assert.ok(paints>before && paints<=before+3);
+    const after=paints;
     assert.deepEqual(d.pending(),[true,true]);
-    const frames=d.messages.filter(s=>s.startsWith('spin ') && s!=='spin off');
+    const frames=d.messages.filter(s=>/^spin [0-9]/.test(s));
     const times=frames.slice(-7).map(m=>Number(m.split(' ')[1]));
     assert.ok(times.slice(1).every((t,i)=>t>times[i] && t-times[i]<.025));
     d.w.desktopOptions({reduced:true});
     assert.equal(d.messages.at(-1),'spin off');
     d.tick();
-    assert.equal(paints,before+6);
+    assert.equal(paints,after);
     d.w.desktopOptions({reduced:false});
     d.tick();
     assert.ok(d.w.desktopSpin.active());
@@ -363,6 +365,92 @@ console.log('PASS bounded native travel, reversal, stop, toys, motion settings, 
     assert.equal(other.w.desktopSpin,undefined);
 }
 console.log('PASS isolated spin playback, bounded catch-up, cancellation and WebView2');
+
+// Inspect encoded poses, not just their timestamps. The original clip's
+// eye phase runs at three cycles per spin during the handoff.
+for (const firstMs of [1000/120,1000/60,50,100]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.input(400,300); d.tick();
+    const poses=[];
+    let pose;
+    d.w.CatRig.draw=(_,p)=>{pose=p};
+    d.canvas.toDataURL=()=>{
+        poses.push({yaw:pose.root.yaw,time:pose.eyes.phase*3.6/(6*Math.PI)});
+        return 'data:image/png;base64,AA==';
+    };
+    d.run("let starts=[]; sound.change=s=>{if(s==='spinFall')starts.push(performance.now())}");
+    d.run("cat.trigger('spinFall')");
+    d.tick(firstMs);
+    const start=d.run('performance.now()');
+    for(let i=0;i<11;i++) d.tick();
+    d.tick(20); d.tick();
+    assert.deepEqual(Array.from(d.run('starts')),[start]);
+    assert.ok(poses.length>=14);
+    assert.ok(poses.every((p,i)=>!i || p.time>poses[i-1].time),firstMs);
+    assert.ok(Math.abs(poses[11].time-11/60)<.001);
+    assert.ok(Math.abs(poses[12].time-.2)<.001);
+    assert.ok(poses[12].yaw>poses[11].yaw);
+}
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.input(400,300); d.tick();
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.canvas.cloneNode=()=>({getContext:()=>null});
+    d.run("cat.trigger('spinFall')");
+    for(let i=0;i<20;i++) assert.equal(d.tick().state,'spinFall');
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.ok(d.messages.includes('spin off'));
+    assert.ok(/^spin [0-9]/.test(d.messages.at(-1)));
+}
+console.log('PASS continuous live-to-preview poses, late entry, sound onset and missing preview canvas');
+
+// Enter a spin from a moving pet. The future controller must not
+// change the live clip, restart audio or turn the pointer in advance.
+for (const rate of [60,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.input(400,300); d.tick();
+    d.run("let fallCalls=0; sound.change=s=>{if(s==='spinFall')fallCalls++}");
+    d.input(510,430); d.tick();
+    d.run("cat.trigger('spinFall')");
+    const first=d.tick(1000/rate);
+    const start=d.run('performance.now()');
+    assert.equal(first.state,'spinFall');
+    let lastSent=-1, ahead=0, blocked=false;
+    const order=[];
+    while(d.run('cat.state')==='spinFall') {
+        const age=d.run('performance.now()')-start;
+        let step=1000/rate;
+        if(!blocked && age>=1910) {
+            assert.ok(lastSent*1000-age>155);
+            assert.ok(order.some(t=>Math.abs(t-2.05)<1e-6));
+            blocked=true;
+            step=152;
+        }
+        const live=d.tick(step);
+        while(d.messages.length) {
+            const msg=d.messages.shift();
+            if(!/^spin [0-9]/.test(msg))continue;
+            const time=Number(msg.split(' ')[1]);
+            assert.ok(time>lastSent && (lastSent<0 || time-lastSent < .026),[rate,time,lastSent].join(','));
+            lastSent=time;
+            ahead=Math.max(ahead,time*1000-age-step);
+            order.push(time);
+        }
+        assert.ok(age<3620);
+        assert.deepEqual([live.hotspot.x,live.hotspot.y],[510,430]);
+    }
+    const end=d.run('performance.now()')-start;
+    assert.ok(end>=3560 && end<=3610);
+    assert.equal(d.run('fallCalls'),1);
+    assert.ok(ahead>=160 && ahead<=181);
+    assert.ok(lastSent<3.6 && lastSent>3.58);
+    assert.equal(d.w.desktopSpin.active(),false);
+}
+console.log('PASS no delayed spin timeline or duplicate sound at 60/120Hz after 152ms block');
 {
     const d=desktop();
     d.w.document.hidden=false;

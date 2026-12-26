@@ -6,6 +6,7 @@ describes the stream, without providing pixel evidence. Repeated pixels alone
 cannot distinguish a deliberately stationary subject from a renderer stall.
 """
 import argparse
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 import json
 import math
@@ -176,6 +177,67 @@ def compare(primary, witness):
                 image_gap=largest(combined), unobserved=largest(sorted(combined+idle)))
 
 
+def action_summary(primary, witness, cues):
+    """Keep real samples bracketing the stimulus, including any gap crossing its edges."""
+    markers = [(row[1], number(row[0])) for row in map(str.split, cues)
+               if len(row) == 2 and row[1] in ("begin", "end")]
+    if [name for name, _ in markers] != ["begin", "end"] or markers[1][1] <= markers[0][1]:
+        raise ValueError("expected one ordered begin/end pair in stimulus log")
+    if primary.base is None or witness.base is None:
+        raise ValueError("action window requires both capture epochs")
+    start, end = (value - primary.base for _, value in markers)
+    images, idle, counts = [], [], []
+    for name, stream in (("primary", primary), ("witness", witness)):
+        delta = stream.base - primary.base
+        times = [f.pts + delta for f in stream.frames]
+        if times[0] > start or times[-1] < end:
+            raise ValueError(f"{name} does not cover entire action window")
+        samples = times[bisect_left(times, start):bisect_right(times, end)]
+        if len(samples) < 2 or samples[0] == samples[-1]:
+            raise ValueError(f"{name} has insufficient action samples")
+        counts.append(len(samples))
+        images.extend(times)
+        idle.extend(t + delta for t in stream.idle)
+
+    def spanning_gap(times):
+        times = sorted(times)
+        # Never insert the begin/end markers as if they were delivered images.
+        return largest(times[bisect_right(times, start)-1:bisect_left(times, end)+1])
+
+    return dict(start=round(start, 3), end=round(end, 3),
+                primary_frames=counts[0], witness_frames=counts[1],
+                spaces=sum(start <= t <= end for t in primary.spaces),
+                image_gap=spanning_gap(images), unobserved=spanning_gap(images + idle))
+
+
+def layer_summary(lines, primary, witness, action):
+    """Report observed presentation contents separately from WindowServer samples."""
+    samples = []
+    for line in lines:
+        if not line.startswith("sample spin-layer "):
+            continue
+        for record in line.split()[2:]:
+            stamp, identity = record.split("/")
+            t = number(stamp)/1000-primary.base
+            key = int(identity)
+            if key <= 0 or (samples and (t <= samples[-1][0] or key < samples[-1][1])):
+                raise ValueError("invalid presentation-layer record")
+            samples.append((t, key))
+    start, end = action["start"], action["end"]
+    in_window = [(t,k) for t,k in samples if start <= t <= end]
+    gap = action["image_gap"]
+    inside = [(t,k) for t,k in in_window if gap["start"] < t < gap["end"]]
+    # These are actual layer observations. An identity change does not
+    # establish a pixel change or prove the monitor displayed that image.
+    times = sorted(f.pts + (stream.base-primary.base) for stream in (primary,witness)
+                   for f in stream.frames)
+    times = sorted(times + [t for t,_ in in_window])
+    coverage = largest(times[bisect_right(times,start)-1:bisect_left(times,end)+1])
+    return dict(readings=len(in_window), image_objects=len({k for _,k in in_window}),
+                within_gap=len(inside), objects_in_gap=len({k for _,k in inside}),
+                screen_window_or_layer_ms=coverage["ms"])
+
+
 def draw_summary(lines, wall, gap):
     # Use only recorded draws. Neither their time nor their count can
     # establish whether WindowServer actually displayed those images.
@@ -204,6 +266,9 @@ def describe(name, row):
         lag = row["at_image_gap"]
         detail = (f"delay={lag['delay_before_ms']}→{lag['delay_after_ms']} "
                   f"arrival_delta={lag['arrival_delta_ms']}")
+    elif name == "action":
+        detail = (f"window=[{row['start']},{row['end']}] spaces={row['spaces']} "
+                  f"primary_frames={row['primary_frames']} witness_frames={row['witness_frames']}")
     else:
         detail = (f"offset={row['offset_ms']} samples_in_primary_gap={row['in_primary_gap']} "
                   f"new_images={row['new_images_in_primary_gap']}")
@@ -224,7 +289,16 @@ def main():
     p.add_argument("--max-change-ms", type=number, help="require new image content within this interval on each stream")
     p.add_argument("--min-spaces", type=int, default=0)
     p.add_argument("--app-log", type=Path, help="compare app draw timestamps without filling image gaps")
+    p.add_argument("--cues", type=Path, help="Stimulus log with monotonic begin/end markers")
+    p.add_argument("--max-action-gap-ms", type=number, help="limit combined image gaps overlapping the stimulus")
+    p.add_argument("--require-layer", action="store_true", help="require presentation images for spin tests")
     args = p.parse_args()
+    if args.require_layer and not (args.cues and args.app_log):
+        p.error("--require-layer needs --app-log and --cues")
+    if args.cues and not args.witness:
+        p.error("--cues requires a witness capture")
+    if args.max_action_gap_ms is not None and (not args.cues or args.max_action_gap_ms <= 0):
+        p.error("--max-action-gap-ms requires --cues and a positive limit")
     if args.split_ms <= 0:
         p.error("--split-ms must be positive")
     try:
@@ -234,15 +308,26 @@ def main():
             witness = parse(args.witness.read_text().splitlines())
             out["witness"] = summary(witness, args.split_ms)
             out["combined"] = compare(primary, witness)
+            if args.cues:
+                out["action"] = action_summary(primary, witness, args.cues.read_text().splitlines())
         if args.app_log:
-            gap = out.get("combined", out["primary"])["image_gap"]
-            out["app"] = draw_summary(args.app_log.read_text().splitlines(), primary.wall, gap)
+            lines = args.app_log.read_text().splitlines()
+            gap = out.get("action", out.get("combined", out["primary"]))["image_gap"]
+            out["app"] = draw_summary(lines, primary.wall, gap)
+            if args.cues:
+                out["layer"] = layer_summary(lines, primary, witness, out["action"])
     except (OSError, ValueError) as error:
         p.error(str(error))
 
     errors = []
+    if args.require_layer and out["layer"]["image_objects"] < 2:
+        errors.append("missing native spin layer evidence")
     if len(primary.spaces) < args.min_spaces:
         errors.append("insufficient SPACE events")
+    elif args.cues and out["action"]["spaces"] < args.min_spaces:
+        errors.append("insufficient SPACE events inside action window")
+    if args.max_action_gap_ms is not None and out["action"]["image_gap"]["ms"] > args.max_action_gap_ms:
+        errors.append(f"action image gap exceeds {args.max_action_gap_ms:g} ms")
     coverage = out.get("combined", out["primary"])
     if args.max_gap_ms is not None and coverage["image_gap"]["ms"] > args.max_gap_ms:
         errors.append("remaining image gap exceeds limit")
@@ -250,8 +335,8 @@ def main():
         errors.append("unobserved interval exceeds limit")
     for name, row in out.items():
         if not args.json:
-            if name == "app":
-                print("app", row)
+            if name in ("app", "layer"):
+                print(name, row)
             else:
                 describe(name, row)
         if row.get("blank") or row.get("no_foreground"):

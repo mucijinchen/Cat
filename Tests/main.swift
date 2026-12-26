@@ -16,13 +16,48 @@ for bad in ["https://example.com/mucijinchen/Cat/releases/tag/v2.0.0","https://g
     check(CatRelease.publicTag(URL(string:bad))==nil,"忽略非目标发布页")
 }
 let presentationTimes = (0...216).map { i in
-    Double(i)/60 + SpinPlayback.delay(Double(i)/216)
+    SpinPlayback.frameTime(start:0,clipTime:Double(i)/60)
 }
 check(presentationTimes.first == 0 && presentationTimes.last == 3.6, "转晕启停时间不变")
 check(zip(presentationTimes,presentationTimes.dropFirst()).allSatisfy {
     $1 > $0 && $1-$0 < 0.020
 }, "转晕播放时钟单调且平滑")
-check(SpinPlayback.delay(0.44) > 0.12 && SpinPlayback.delay(0.5) <= 0.145, "原地转晕中段的短时缓存有界")
+check(zip(0...216,presentationTimes).allSatisfy { abs(Double($0)/60 - $1) < 1e-8 },
+      "转晕预绘不增加显示延迟")
+check(abs(SpinPlayback.frameTime(start:123,clipTime:3.6*0.57) - 125.052) < 0.000001,
+      "转晕着地时间与原动作一致")
+// Drive a real, detached Core Animation layer on a deterministic clock.
+// No screen or audio resources are needed for this test.
+do {
+    let host = NSView(frame:NSRect(x:0,y:0,width:64,height:64))
+    let web = NSView(frame:host.bounds)
+    host.wantsLayer = true
+    web.wantsLayer = true
+    host.addSubview(web)
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil, pixelsWide:2,pixelsHigh:2,
+        bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
+        bytesPerRow:0,bitsPerPixel:0)!
+    bitmap.setColor(.red,atX:0,y:0)
+    let png = bitmap.representation(using:.png,properties:[:])!.base64EncodedString()
+    let now = CACurrentMediaTime()
+    let spin = SpinPlayback(clock:{now})
+    spin.accept("spin begin",in:web)
+    for i in 0...10 {
+        spin.accept("spin \(Double(i)/60) 10 20 1 \(png)",in:web)
+    }
+    spin.display(web,now:now+0.0167)
+    let surface = host.layer?.sublayers?.first { $0 !== web.layer }
+    let motion = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
+    check(motion?.calculationMode == .discrete && motion?.fillMode == .forwards &&
+          motion?.isRemovedOnCompletion == false && web.layer?.opacity == 0,
+          "预绘结束后保持末帧，避免恢复旧图")
+    spin.display(web,now:now+0.19)
+    check(surface?.contents != nil && surface?.animation(forKey:"Cat.spin.poses") == nil &&
+          web.layer?.opacity == 0, "主线程恢复即取最新姿势并清除已播放动画")
+    spin.display(web,now:now+0.31)
+    check(web.layer?.opacity == 1 && surface?.superlayer == nil && surface?.contents == nil,
+          "预绘超时恢复实时画布并释放图像")
+}
 testSound(check)
 testSheetStep(check)
 let c = CatConfig()

@@ -15,29 +15,94 @@
         // Keep any already clipped edge at the edge of the viewport.
         return Math.max(Math.min(0,ball+span-side), Math.min(Math.max(0,ball),d));
     }
-    // The stationary spin cannot rely on translation to cover a missed
-    // WebKit commit. Only the local pet bitmap goes to the Mac renderer.
-    let spinStart = null;
-    function stopSpin() {
-        if (spinStart !== null) report('spin off');
-        spinStart = null;
+    // The main controller stays on the sound clock. A second controller
+    // with no listeners only computes future poses of the fixed spin clip.
+    // Its pointer, position and input never reach the live cat.
+    let spin = null;
+    function canPlay() {
+        return !reduced && !marker && !held && !pinned && !yarn &&
+            document.hidden === false && !!canvas.toDataURL;
     }
-    function sampleSpin(p,t) {
-        if (p.state !== 'spinFall' || reduced || marker || held || pinned || yarn ||
-            document.hidden !== false || !canvas.toDataURL) return stopSpin();
+    function stopSpin() {
+        if (spin) report('spin off');
+        spin = null;
+    }
+    function beginSpin(entry) {
+        stopSpin();
+        if (!canPlay()) return;
+        const start = performance.now();
+        report('spin begin');
+        const preview = CatController.create({heading:cat._.yaw, scale:window.muciScale || 0.64});
+        preview.trigger('spinFall');
+        spin = {start,preview,entry,live:entry,step:0,buffer:canvas.cloneNode(false),controller:cat};
+    }
+    function advanceSpin(dt) {
+        if (!spin.preview) return dt;
+        // Ease out the already-consumed first step during the wind-up.
+        // Keep advancing on every tick and meet the sound clock before
+        // the turn starts at 180 ms, without shifting future pose times.
+        const age = (performance.now()-spin.start)/1000;
+        const target = age + spin.entry*Math.max(0,1-age/.15);
+        const gap = Math.max(.001,Math.min(.35,target-spin.live));
+        spin.live += gap;
+        return gap;
+    }
+    function sendPose(image, seconds, p) {
         let url;
-        try { url = canvas.toDataURL(); } catch { return stopSpin(); }
-        if (!url.startsWith('data:image/png;base64,')) return stopSpin();
-        if (spinStart === null) spinStart = t;
-        report(['spin',(t-spinStart)/1000,CatClips.clips.spinFall.duration,p.originX,p.originY,ratio,
-            url.slice(url.indexOf(',')+1)].join(' '));
+        try { url = image.toDataURL(); } catch { return false; }
+        if (!url.startsWith('data:image/png;base64,')) return false;
+        report(['spin',seconds,p.originX,p.originY,ratio,url.slice(url.indexOf(',')+1)].join(' '));
+        return true;
+    }
+    function sampleSpin(p) {
+        if (p.state !== 'spinFall' || !canPlay()) return stopSpin();
+        // Rejoining after visibility/settings changes must not restart a
+        // clip or its sound. Use current frames for the rest of this spin.
+        if (!spin || spin.controller !== cat) {
+            stopSpin();
+            spin = {start:performance.now(),controller:cat};
+            report('spin begin');
+        }
+        const elapsed = (performance.now()-spin.start)/1000;
+        const length = CatClips.clips.spinFall.duration;
+        if (!spin.preview || elapsed < 0.2 || elapsed >= length) {
+            if (!sendPose(canvas,elapsed,p)) stopSpin();
+            return;
+        }
+        // The first 200 ms include the incoming gait and inertia. By
+        // then the spin is deterministic. Render at the original 60 Hz
+        // clip times, never shifting presentation to a later timestamp.
+        const limit = Math.min(length-0.001, elapsed+Math.min(0.18,(elapsed-0.2)*0.75));
+        const buffer = spin.buffer;
+        if (buffer.width !== canvas.width) buffer.width = canvas.width;
+        if (buffer.height !== canvas.height) buffer.height = canvas.height;
+        const g = buffer.getContext('2d');
+        if (!g) return stopSpin();
+        let sent = 0;
+        while ((spin.step+1)/60 <= limit && sent < 3) {
+            const time = ++spin.step/60;
+            const next = spin.preview.update(1/60,time*1000);
+            // Advance pose math past stale work without encoding missed frames.
+            if (time < Math.max(0.2,elapsed-1/60)) continue;
+            if (next.state !== 'spinFall') return stopSpin();
+            g.setTransform(ratio,0,0,ratio,0,0);
+            g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
+            g.save();
+            g.translate(-p.originX,-p.originY);
+            // Only the pose comes from the preview. Use the live camera.
+            CatRig.draw(g,next.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,viewportWidth,viewportHeight]});
+            g.restore();
+            if (!sendPose(buffer,time,p)) return stopSpin();
+            sent++;
+        }
+        if (!sent) report(['spin origin',p.originX,p.originY].join(' '));
     }
     if (!window.chrome?.webview) {
-        window.desktopSpin = {active:() => spinStart !== null, sample:sampleSpin};
+        window.desktopSpin = {active:() => spin !== null, begin:beginSpin, advance:advanceSpin};
         window.desktopMotion = moveSurface;
     }
     function moveSurface(p,t) {
-        sampleSpin(p,t);
+        sampleSpin(p);
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
         const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);
         const place = (node,a,b,correction) => {

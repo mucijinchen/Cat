@@ -67,6 +67,14 @@ function syncViewport(replay = true) {
 }
 window.addEventListener?.('resize',()=>syncViewport());
 
+function stepCat(dt,now) {
+    const before = cat.state;
+    const p = cat.update(dt,now);
+    // The state callback has just started the sound. The controller
+    // already advanced by dt, even on a late first display callback.
+    if (p.state==='spinFall' && before!==p.state) window.desktopSpin?.begin(dt);
+    return p;
+}
 function tick(now,recovered = false) {
     if (!syncViewport()) {
         if (cat) frame = requestAnimationFrame(tick);
@@ -88,35 +96,35 @@ function tick(now,recovered = false) {
         }
     }
     // Match the supplied overlay's first visible pose and animation clock.
+    let p;
     if (last === null) {
-        cat.update(.05,now);
+        const first = stepCat(.05,now);
+        if (first.state==='spinFall' && window.desktopSpin?.active()) p=first;
         last = 0;
     }
-    let dt = Math.min(.1, Math.max(.001, (now-last)/1000));
+    const elapsed = Math.max(.001, (now-last)/1000);
+    let dt = Math.min(.1,elapsed);
     last = now;
     // Sit ignores up to 3.5 pt. Sleeping uses 2 pt. A residual distance
     // from the last drag is not new motion when the threshold changes.
     const tune=CatController.TUNE, wake=tune.wakePx;
     if (!freshMotion && (cat.state==='lieDown' || cat.state==='sleep')) tune.wakePx=Math.max(wake,3.5);
     freshMotion=false;
-    let p;
     try {
-        if (dt > .03 && cat.state === 'spinFall' && window.desktopSpin?.active()) {
-            // A late callback must not leave a hole later in the playback
-            // queue. Render real intermediate poses without replaying input,
-            // sound, or scheduling another animation loop.
-            const n = Math.min(6,Math.ceil(dt*60));
-            dt /= n;
-            for (let i=n-1; i>0; i--) {
-                const t = now-i*dt*1000;
-                const pose = cat.update(dt,t);
-                if (pose.state === 'spinFall') {
-                    paintCat(pose);
-                    window.desktopSpin.sample(pose,t);
-                }
-            }
-        } else if (dt > .05) { dt /= 2; cat.update(dt,now); }
-        p = cat.update(dt,now);
+        if (p) dt=.05;
+        else if (cat.state === 'spinFall' && window.desktopSpin?.active()) {
+            // Do not lose clip time after a >100 ms WebKit stall. The
+            // preview already delivered intermediate poses to the display.
+            const gap = window.desktopSpin.advance(Math.min(elapsed,0.35));
+            const n = gap > .03 ? Math.ceil(gap*60) : 1;
+            dt = gap/n;
+            for (let i=n-1; i>0; i--) cat.update(dt,now-i*dt*1000);
+        } else if (dt > .05) {
+            dt /= 2;
+            const first = stepCat(dt,now);
+            if (first.state==='spinFall' && window.desktopSpin?.active()) p=first;
+        }
+        if (!p) p = stepCat(dt,now);
     }
     finally { tune.wakePx=wake; }
     sound.frame(p.state);

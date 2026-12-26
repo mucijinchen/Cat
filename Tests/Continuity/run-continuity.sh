@@ -6,6 +6,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/../../Scripts/tools.sh"
 archive="$PWD/dist/Cat.zip"
 [[ -f "$archive" ]] || { echo "Build dist/Cat.zip first" >&2; exit 2; }
+peer=${CONTINUITY_PEER:-window}
+action_limit=${CONTINUITY_MAX_ACTION_GAP_MS:-40}
+case "$peer" in
+    live|window) ;;
+    *) echo "CONTINUITY_PEER must be live or window" >&2; exit 2 ;;
+esac
 cases=(spin+focus spin+full run+focus run+full)
 case "${CONTINUITY_CASE:-}" in
     '') ;;
@@ -33,6 +39,7 @@ wait_for() {
 }
 
 run_case() (
+    set -e
     local mode=${1%+*} stimulus=${1#*+} a= b= catpid= first= second= spaces=0
     cleanup() {
         local pid
@@ -44,7 +51,7 @@ run_case() (
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    echo "Testing $1"
+    echo "Testing $1 (peer=$peer, action image gap limit=${action_limit}ms)"
     mkdir "$work/$1"
     cd "$work/$1"
     ditto -x -k "$archive" .
@@ -58,16 +65,19 @@ run_case() (
     codesign --verify --strict --deep Cat.app
 
     "$work/Stimulus" > stationary.log 2>&1 & a=$!
-    ./Cat.app/Contents/MacOS/Cat --measure -OpenedStudio.v1 YES -AutoUpdateCheck NO \
+    ./Cat.app/Contents/MacOS/Cat --measure --measure-layer -OpenedStudio.v1 YES -AutoUpdateCheck NO \
         -MuciCat.Settings.v1 test > cat.log 2>&1 & catpid=$!
     wait_for cat.log "sample continuity active $mode" "$catpid"
     sleep 0.7
-    "$work/SamplerA" live "$catpid" 11.5 > main.log 2>&1 & first=$!
+    # Avoid negotiating two capture sessions in lockstep. Each uses
+    # the actual sample clock, not this launch offset, for alignment.
+    "$work/SamplerB" "$peer" "$catpid" 13 > peer.log 2>&1 & second=$!
+    sleep 0.12
+    "$work/SamplerA" live "$catpid" 13 > main.log 2>&1 & first=$!
     wait_for main.log ' started ' "$first"
-    "$work/SamplerB" live "$catpid" 11.5 > peer.log 2>&1 & second=$!
     wait_for peer.log ' started ' "$second"
     # Exercise only once both streams have attached.
-    sleep 0.2
+    sleep 0.8
     "$work/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
     wait "$b"; b=
     local pid
@@ -79,8 +89,16 @@ run_case() (
 
     if [[ "$stimulus" == full ]]; then
         spaces=4
-        grep -q 'full-active false' cues.log
-        grep -q 'full-active true' cues.log
+        # A submitted request does not establish that a transition occurred.
+        awk '$2=="entered" {entered=1}
+             entered && $2=="full-active" && $3=="false" {left=1}
+             left && $2=="full-active" && $3=="true" {returned=1}
+             returned && $2=="exited" {exited=1}
+             END { exit !exited }' cues.log || {
+            echo "ERROR incomplete full-screen sequence" >&2
+            cat cues.log >&2
+            exit 1
+        }
     else
         # Check actual alternating test-window activations and Cat's notification path.
         local changes edges
@@ -99,9 +117,25 @@ run_case() (
              $2=="frame" {if (!frames++) start=$3; end=$3}
              END {if (blank || end-start<8800) {print "Blank or incomplete capture", FILENAME; exit 1}}' "$log"
     done
-    python3 -B "$here/analyse_capture.py" main.log peer.log --app-log cat.log --min-spaces "$spaces" \
+    local layer_flag=""
+    if [[ "$mode" == spin ]]; then layer_flag=--require-layer; fi
+    python3 -B "$here/analyse_capture.py" main.log peer.log $layer_flag --app-log cat.log --min-spaces "$spaces" \
+        --cues cues.log --max-action-gap-ms "$action_limit" \
         --max-gap-ms 90 --split-ms 90 --max-hold-ms 90 --max-change-ms 90
 )
 
-for scenario in "${cases[@]}"; do run_case "$scenario"; done
+# Keep results from every scenario, including failures. The inner subshell
+# is fail-fast, while the driver returns non-zero if any case failed.
+failed=0
+for scenario in "${cases[@]}"; do
+    set +e
+    run_case "$scenario"
+    result=$?
+    set -e
+    if (( result )); then
+        echo "FAILED $scenario (exit $result)" >&2
+        failed=1
+    fi
+done
+if (( failed )); then exit 1; fi
 if [[ "${CONTINUITY_KEEP:-0}" != 1 ]]; then rm -rf -- "$work"; fi

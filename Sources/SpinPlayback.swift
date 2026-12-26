@@ -1,81 +1,166 @@
 import AppKit
 import ImageIO
 
-// The spin is stationary and follows a fixed timeline. A position animation
-// cannot move its limbs when the WebKit surface stops committing. Play back
-// actual poses on the native display clock, keeping a short queue around the
-// middle of the clip. Both ends stay in sync with the controller.
+// The audio source starts on the live controller's transition to spinFall.
+// The web renderer sends a lightweight start event in that same callback.
+// All times below are original clip times, including the prefetched poses.
 final class SpinPlayback {
     private struct Frame {
         let time: Double
-        let rect: CGRect
+        let size: CGSize
         let image: CGImage
     }
-
+    private let clock: () -> Double
+    init(clock: @escaping () -> Double = CACurrentMediaTime) {
+        self.clock = clock
+    }
     private let surface = CALayer()
     private var frames = [Frame]()
     private var start: Double?
-    private var lastSample = 0.0
+    private var origin = CGPoint.zero
+    private var lastArrival = 0.0
+    private var lastShown = -Double.infinity
+    private var lastOrigin: CGPoint?
+    private static let poses = "Cat.spin.poses"
+    private var scheduledUntil = 0.0
 
-    // Ramp up and drain smoothly. Pose spacing stays positive and the
-    // original clip duration, trigger time and input handling are unchanged.
-    static func delay(_ progress: Double) -> Double {
-        guard progress > 0, progress < 1 else { return 0 }
-        let x = sin(.pi * progress)
-        return 0.145 * x * x
+    // Opt-in test evidence for the pet's own presentation layer. Keep it
+    // distinct from the two external screen/window streams. No image, mouse
+    // coordinates or other window contents are exported.
+    private let traceLayer = CommandLine.arguments.contains("--measure-layer") &&
+        CommandLine.arguments.contains("--measure")
+    private var observed: AnyObject?
+    private var serial = 0
+    private var readings = [String]()
+
+    func observe() {
+        guard traceLayer, surface.superlayer != nil,
+              let visible = surface.presentation(), !visible.isHidden,
+              visible.opacity > 0, let contents = visible.contents else { return }
+        let image = contents as AnyObject
+        guard CFGetTypeID(image) == CGImage.typeID else { return }
+        if image !== observed {
+            observed = image
+            serial += 1
+        }
+        readings.append("\(Int64(CACurrentMediaTime()*1e6))/\(serial)")
+        if readings.count >= 16 { flushReadings() }
+    }
+
+    private func flushReadings() {
+        guard !readings.isEmpty else { return }
+        print("sample spin-layer",readings.joined(separator:" "))
+        fflush(stdout)
+        readings.removeAll(keepingCapacity:true)
+    }
+
+    static func frameTime(start: Double, clipTime: Double) -> Double {
+        start + clipTime
     }
 
     func accept(_ message: String, in web: NSView) {
         if message == "spin off" { stop(web); return }
-        let fields = message.split(separator:" ",maxSplits:6)
-        guard fields.count == 7, let elapsed = Double(fields[1]), let length = Double(fields[2]),
-              let x = Double(fields[3]), let y = Double(fields[4]), let scale = Double(fields[5]),
-              (0...8).contains(elapsed), (1...8).contains(length), (0.5...4).contains(scale),
-              x.isFinite, y.isFinite, fields[6].utf8.count < 2_000_000,
-              let data = Data(base64Encoded:String(fields[6])),
+        let now = clock()
+        if message == "spin begin" {
+            stop(web)
+            start = now
+            lastArrival = now
+            return
+        }
+        guard let start else { return }
+        let fields = message.split(separator:" ",maxSplits:5)
+        guard fields.count >= 4, let x = Double(fields[2]), let y = Double(fields[3]),
+              x.isFinite, y.isFinite else { stop(web); return }
+        origin = CGPoint(x:x,y:y)
+        lastArrival = now
+        if fields[1] == "origin" {
+            display(web,now:now)
+            return
+        }
+        guard fields.count == 6, let elapsed = Double(fields[1]), (0...8).contains(elapsed),
+              let scale = Double(fields[4]), (0.5...4).contains(scale),
+              fields[5].utf8.count < 2_000_000,
+              let data = Data(base64Encoded:String(fields[5])),
               let source = CGImageSourceCreateWithData(data as CFData,nil),
               let image = CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary),
               image.width <= 1600, image.height <= 1600 else { stop(web); return }
-        let now = CACurrentMediaTime()
-        if start == nil || elapsed < lastSample { start = now-elapsed; frames.removeAll() }
-        guard let start else { return }
-        lastSample = elapsed
-        let w = Double(image.width)/scale, h = Double(image.height)/scale
-        let top = web.superview?.isFlipped == true ? y : web.bounds.height-y-h
-        let rect = CGRect(x:x,y:top,width:w,height:h)
-        let time = start + elapsed + Self.delay(elapsed/length)
-        frames.append(Frame(time:time,rect:rect,image:image))
-        // Bound both the length and decoded memory, including large pets.
+        let time = Self.frameTime(start:start,clipTime:elapsed)
+        guard time > lastShown && time > (frames.last?.time ?? -Double.infinity) else { return }
+        let size = CGSize(width:Double(image.width)/scale,height:Double(image.height)/scale)
+        frames.append(Frame(time:time,size:size,image:image))
+        // Keep the next due frame even if an oversized preview would
+        // exceed our maximum decoded footprint. Drop farthest predictions.
         while frames.count > 20 || frames.reduce(0, { $0 + $1.image.bytesPerRow * $1.image.height }) > 48*1024*1024 {
-            frames.removeFirst()
+            frames.removeLast()
         }
-        display(web,now:now)
+        display(web,now:clock())
     }
 
     func display(_ web:NSView,now:Double) {
-        guard let start else { return }
-        if now-start-lastSample > 0.30 { stop(web); return }
-        guard let index = frames.lastIndex(where: { $0.time <= now }),
-              let host = web.superview?.layer, let layer = web.layer else { return }
-        let frame = frames[index]
-        frames.removeFirst(index+1)
+        guard start != nil else { return }
+        if now-lastArrival > 0.30 { stop(web); return }
+        guard let host = web.superview?.layer, let layer = web.layer else { return }
+        let index = frames.lastIndex(where: { $0.time <= now })
+        guard index != nil || (surface.superlayer != nil && lastOrigin != origin) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        surface.frame = frame.rect
-        surface.contents = frame.image
+        if let i = index {
+            let frame = frames[i]
+            lastShown = frame.time
+            surface.contents = frame.image
+            surface.bounds = CGRect(origin:.zero, size:frame.size)
+            frames.removeFirst(i+1)
+        }
+        let top = web.superview?.isFlipped == true ? origin.y : web.bounds.height-origin.y-surface.bounds.height
+        surface.frame = CGRect(x:origin.x,y:top,width:surface.bounds.width,height:surface.bounds.height)
+        lastOrigin = origin
         if surface.superlayer == nil {
             host.addSublayer(surface)
             layer.opacity = 0
+        }
+        // Send upcoming images to the compositor in one transaction.
+        // The model continues to track the due frame, so a discarded
+        // animation always falls back to the current pose. Refill before
+        // expiry rather than restarting the animation on every display tick.
+        if scheduledUntil > 0 && lastShown >= scheduledUntil {
+            surface.removeAnimation(forKey:Self.poses)
+            scheduledUntil = 0
+        }
+        if let current = surface.contents, let last = frames.last,
+           scheduledUntil - now < 0.10 && last.time - scheduledUntil > 0.035 &&
+           last.time - now > 0.065 {
+            let duration = last.time - now + 1.0/60
+            let animation = CAKeyframeAnimation(keyPath:"contents")
+            // If the main thread stalls beyond the last queued pose, keep
+            // it visible until the model catches up. Otherwise Core Animation
+            // could briefly restore an older model image at animation end.
+            animation.fillMode = .forwards
+            animation.isRemovedOnCompletion = false
+            animation.calculationMode = .discrete
+            animation.beginTime = surface.convertTime(now,from:nil)
+            animation.duration = duration
+            animation.values = [current] + frames.map { $0.image as Any }
+            animation.keyTimes = [NSNumber(value:0)] + frames.map {
+                NSNumber(value:($0.time-now)/duration)
+            }
+            surface.add(animation,forKey:Self.poses)
+            scheduledUntil = last.time
         }
         CATransaction.commit()
     }
 
     func stop(_ web:NSView) {
         guard start != nil else { return }
+        flushReadings()
+        observed = nil
         start = nil
+        lastShown = -Double.infinity
+        lastOrigin = nil
         frames.removeAll()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        scheduledUntil = 0
+        surface.removeAnimation(forKey:Self.poses)
         surface.removeFromSuperlayer()
         surface.contents = nil
         web.layer?.opacity = 1

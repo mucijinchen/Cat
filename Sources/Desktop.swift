@@ -343,6 +343,7 @@ final class DesktopController: NSObject {
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
+    spin.observe()
     spin.display(web,now:CACurrentMediaTime())
     flushWheel()
     if testing { displayUpdates += 1 } else { move() }
