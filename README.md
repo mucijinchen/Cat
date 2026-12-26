@@ -1,18 +1,29 @@
 # Cat
 
-**[Windows x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.2/Cat-Windows-x64.zip)** · **[macOS 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.2/Cat.zip)** · [Cat 1.9.2 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.2) · [English](#english)
+**[下载 Windows 1.9.6 · x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat-Windows-x64.zip)** · **[下载 macOS 1.9.6 · 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat.zip)** · [1.9.6 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.6) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
+## 1.9.6 更新
+
+这次更新主要解决 Windows 后台运行时的点击和退出问题。macOS 通用版同步到 1.9.6，保留原有设置和交互方式。
+
+- **桌面点击**　Windows 版移除了全局鼠标钩子。桌面宠物层不接收点击，指针下方的应用可以正常操作。
+- **后台退出**　托盘图标暂时消失时会自动重试注册，也可以直接双击 `Exit Cat.cmd` 退出。
+- **试玩场**　拖动时切换宠物、切页、锁屏或最小化，不再残留抓握动作。恢复后，桌面和试玩场会重新切换焦点。
+- **声音**　修复恢复互动后第一次调整音量可能漏掉猫叫，以及翻滚时播放中断的问题。
+
 ## 安装
 
 ### Windows 10 / 11 · x64
 
-1. 下载 **[Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.2/Cat-Windows-x64.zip)**。如果已运行旧版，请先右击任务栏通知区域的猫图标，选择「退出 Cat」。
-2. 右击压缩包，选择「全部解压」。打开解压后的 **Cat** 文件夹，双击 **Cat.exe**。请将 `WebView2Loader.dll` 和 `web` 文件夹与程序放在一起。
-3. 在右上角选择宠物和外观。关闭窗口后宠物仍留在桌面。左击托盘猫图标可重新打开试玩场，右击可暂停或退出。
+1. 下载 **[Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat-Windows-x64.zip)**，右击选择「全部解压」，解压到新目录。请保留 `WebView2Loader.dll` 和 `web` 文件夹。
+2. 如果正在使用旧版，先右击任务栏通知区域的猫图标，选择「退出 Cat」。托盘找不到图标时，双击新目录中的 **Exit Cat.cmd**。若旧版仍无响应，按 `Ctrl + Shift + Esc`，在任务管理器中确认并结束旧版 `Cat.exe`。
+3. 打开解压后的 **Cat** 文件夹，双击 **Cat.exe**。如果「设置」提示登录启动仍指向旧目录，请关闭再开启「登录时启动」。
+
+**关闭面板后，宠物会继续在桌面运行。** 左击托盘猫图标可重新打开面板，右击可暂停或退出。要从命令行退出，在 Cat 目录打开 PowerShell，运行 `.\Cat.exe --quit`。
 
 Windows 版使用系统的 WebView2。若提示缺少运行时，请从[微软官网](https://developer.microsoft.com/microsoft-edge/webview2/)安装 Evergreen Runtime，再打开 Cat。无需安装 Node.js。
 
@@ -27,17 +38,17 @@ Windows 版使用系统的 WebView2。若提示缺少运行时，请从[微软�
 Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 ```
 
-`49f427a490d17c0193b8210575160f826abf6170626a49fc61176eceb833af82`
+`8126d1e15e480756985ef2a8709b53e18e7ff9725065215062d27cbe384045eb`
 
 </details>
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.2/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
+1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
 2. 升级前先从菜单栏猫脸退出旧版。双击压缩包，把 **Cat.app** 拖到「应用程序」，打开它。旧版偏好设置会保留。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
-> 1.9.2 使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
+> macOS 版使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
 
 <details>
 <summary>校验 Cat.zip · SHA-256</summary>
@@ -46,7 +57,7 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`3f23ffe5c0c66b907f241dabbad9b12c1be8867cfe013ccd8e594c90b859856a`
+`8831a403c8535703d531f1eb1f43ccb48d7ddb520f1267d66c5a898d3dce2a63`
 
 </details>
 
@@ -64,7 +75,7 @@ shasum -a 256 ~/Downloads/Cat.zip
 | 按住约 0.22 秒或拖动毛线球 | 抓握、拖动，松开后球会滚动 |
 | 轻轻来回移动或快速摇晃 | 呼噜转身或转晕 |
 | 停下指针 | 默认约 1 秒坐下，2.2 秒趴下，3.7 秒入睡 |
-| 调节系统音量 | 根据音量变化发出不同强度的叫声。需要启用音效且输出设备支持音量通知 |
+| 调节系统音量 | 根据音量变化发出不同强度的叫声。需要启用音效，且输出设备支持读取音量 |
 
 ## 观察每一步
 
@@ -79,7 +90,7 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 | 功能 | Windows | macOS |
 | --- | --- | --- |
-| 跟随与翻滚 | Raw Input 驱动移动，补收系统滚轮消息并去重。触控板是否在其他应用中触发翻滚取决于驱动 | 跟随显示器刷新，使用系统滚动事件 |
+| 跟随与翻滚 | 通过 Raw Input 接收鼠标移动、按键和滚轮事件。触控板能否在其他应用中触发翻滚取决于驱动 | 跟随显示器刷新，使用系统滚动事件 |
 | 声音 | 监听默认输出设备，通知不可用时轮询。WebView2 音频暂停时改用 Windows 原生播放 | 监听 Core Audio 音量和静音通知。试玩场也有模拟音量滑块 |
 | 桌面操作 | 托盘菜单，关闭面板后释放面板视图。可在试玩场拖动毛线球 | 菜单栏操作，支持指定应用自动暂停、启动应用时显示加载动作和桌面毛线球拖拽 |
 | 试玩场 | 动作按钮、毛线球和模拟音量 | 另有虚拟文件操作演示和骨骼慢走演示 |
@@ -88,8 +99,8 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 ## 更新与隐私
 
-- **Windows** 在设置中可关闭每日 GitHub 更新检查，也可从托盘菜单手动检查。鼠标钩子只转发滚动量，不拦截输入。音量互动只读取默认输出设备的音量与静音状态，无需麦克风。
-- **macOS** 在菜单栏中可手动检查更新或关闭每日自动检查。GitHub API 不可用时，1.9.1 会通过公开发布页和安装包响应确认最新版本。详见[验收报告](验收报告.md)。
+- **Windows** 在设置中可关闭每日 GitHub 更新检查，也可从托盘菜单手动检查。自动检查发现新版本时会显示托盘通知。音量互动只读取默认输出设备的音量与静音状态，无需麦克风。
+- **macOS** 在菜单栏中可手动检查更新或关闭每日自动检查。GitHub API 不可用时，会检查公开发布页及 Mac 安装包是否可下载。
 - 更新请求不上传指针轨迹或设置。发现新版时由你选择是否打开发布页，应用不会自动下载安装。关闭自动检查后仍可离线使用宠物。
 
 ## English
@@ -98,11 +109,13 @@ Cat is a desktop pet for Windows and macOS that walks, runs, rolls and falls asl
 
 ### Windows 10 / 11 x64
 
-[Download Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.2/Cat-Windows-x64.zip) and extract the entire archive. Open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Click the tray icon to reopen the playground or right-click to pause or quit.
+[Download Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat-Windows-x64.zip) and extract the entire archive into a new folder. Quit the previous version, then open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
+
+If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or run `.\Cat.exe --quit` from PowerShell. If an older build is unresponsive, use Task Manager to end its Cat.exe process. If startup still points to the old folder, switch **登录时启动** off and back on. Some touchpad drivers send scroll events only to the active window. You can still roll the pet inside the playground.
 
 ### macOS
 
-1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.2/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
+1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
@@ -111,10 +124,13 @@ Cat is a desktop pet for Windows and macOS that walks, runs, rolls and falls asl
 
 ### Windows x64
 
-使用 Zig 0.14.1、Node.js 24、Python 3 和 curl。构建时会校验 WebView2 SDK 和原版动画资源。详见 [Windows 构建与自检说明](Windows/README.md)。
+使用 Zig 0.14.1、Node.js 24、Python 3 和 curl。将环境变量 `ZIG` 设为 `zig.exe` 的完整路径，让构建和音量测试使用同一工具链。构建时会校验 WebView2 SDK 和动画资源。详见 [Windows 构建与自检说明](Windows/README.md)。
 
 ```sh
 node Windows/test.cjs
+node Windows/studio-test.cjs
+node Windows/audio-test.cjs
+python Windows/volume-test.py
 node Windows/build.mjs
 node Windows/engine-test.cjs
 ```
