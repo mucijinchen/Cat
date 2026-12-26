@@ -102,12 +102,23 @@ extension CatApp {
             await test(w,"!!yarn && !ballCanvas.hidden","菜单放出的毛线球保持可见")
             desk.hideToy()
             await test(w,"!yarn && ballCanvas.hidden","菜单收球")
+            // A delayed WKWebView query can arrive after a 420 ms swat ends.
+            // Record the state and the actual impact during each input instead.
+            await test(w, """
+                (() => {
+                    window.catCheckHits = [];
+                    window.catCheckUnsubscribe = cat.on('hit', hit => {
+                        window.catCheckHits.push(cat.state + '/' + hit.side);
+                    });
+                    return true;
+                })()
+                ""","开始记录落爪")
             for (button,name) in [("left","pawLeft"), ("right","pawRight"), ("both","pawBoth")] {
                 desk.move(button,at:next,leftPressed:false)
-                await wait(0.16)
-                await test(w,"cat.state==='\(name)'","上游动作 " + name)
-                await wait(0.45)
+                await wait(0.61)
+                await test(w,"window.catCheckHits.splice(0).join(',')==='\(name)/\(button)'","上游动作 " + name)
             }
+            w.send("window.catCheckUnsubscribe(); delete window.catCheckUnsubscribe; delete window.catCheckHits")
             w.send("cat.meow(0.7)")
             await wait(0.12)
             await test(w,"cat.state==='meow'","调用实际喵叫动作")

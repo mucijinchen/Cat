@@ -57,7 +57,7 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`8831a403c8535703d531f1eb1f43ccb48d7ddb520f1267d66c5a898d3dce2a63`
+`60b7b97562c5704fc231ec6c04a79990fefd686f33da8a760b4f75821ef44640`
 
 </details>
 
