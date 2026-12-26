@@ -69,7 +69,8 @@ do {
     bitmap.setColor(.red,atX:0,y:0)
     let png = bitmap.representation(using:.png,properties:[:])!.base64EncodedString()
     let now = CACurrentMediaTime()
-    let spin = SpinPlayback(clock:{now})
+    var progress = 0.0
+    let spin = SpinPlayback(clock:{now+progress})
     spin.accept("spin begin",in:web)
     for i in 0...10 {
         spin.accept("spin \(Double(i)/60) 10 20 1 \(png)",in:web)
@@ -80,10 +81,29 @@ do {
     check(motion?.calculationMode == .discrete && motion?.fillMode == .forwards &&
           motion?.isRemovedOnCompletion == false && web.layer?.opacity == 0,
           "预绘结束后保持末帧，避免恢复旧图")
-    spin.display(web,now:now+0.19)
+    // Two final 60 Hz poses arrive after the preceding batch was scheduled.
+    // Even if the UI thread stops just before the last two frames, both
+    // must already be available to the compositor at their original times.
+    progress = 0.080
+    for i in 11...12 {
+        spin.accept("spin \(Double(i)/60) 10 20 1 \(png)",in:web)
+    }
+    progress = 0.101
+    spin.display(web,now:now+progress)
+    let extended = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
+    let deadlines = extended?.keyTimes?.map {
+        (extended?.beginTime ?? 0) - now + $0.doubleValue * (extended?.duration ?? 0)
+    } ?? []
+    check([11,12].allSatisfy { frame in
+        deadlines.contains { abs($0 - Double(frame)/60) < 1e-6 }
+    }, "最后一两帧也提前交给合成器，保留原时间戳")
+    check(deadlines.count == extended?.values?.count && !deadlines.isEmpty &&
+          zip(deadlines,deadlines.dropFirst()).allSatisfy { $0 < $1 },
+          "追加末帧时不重复或倒放已提交的姿势")
+    spin.display(web,now:now+0.215)
     check(surface?.contents != nil && surface?.animation(forKey:"Cat.spin.poses") == nil &&
           web.layer?.opacity == 0, "主线程恢复即取最新姿势并清除已播放动画")
-    spin.display(web,now:now+0.31)
+    spin.display(web,now:now+0.41)
     check(web.layer?.opacity == 1 && surface?.superlayer == nil && surface?.contents == nil,
           "预绘超时恢复实时画布并释放图像")
 }

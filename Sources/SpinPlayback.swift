@@ -101,7 +101,12 @@ final class SpinPlayback {
         if now-lastArrival > 0.30 { stop(web); return }
         guard let host = web.superview?.layer, let layer = web.layer else { return }
         let index = frames.lastIndex(where: { $0.time <= now })
-        guard index != nil || (surface.superlayer != nil && lastOrigin != origin) else { return }
+        // The final one or two poses extend a previous batch by less than
+        // 35 ms. Send them before the batch expires, even if no new pose is
+        // due on this tick. A delayed UI callback must not strand the tail.
+        let extending = scheduledUntil > 0 && scheduledUntil - now < 0.10 &&
+            (frames.last?.time ?? 0) > scheduledUntil
+        guard index != nil || (surface.superlayer != nil && (lastOrigin != origin || extending)) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let i = index {
@@ -127,8 +132,7 @@ final class SpinPlayback {
             scheduledUntil = 0
         }
         if let current = surface.contents, let last = frames.last,
-           scheduledUntil - now < 0.10 && last.time - scheduledUntil > 0.035 &&
-           last.time - now > 0.065 {
+           extending || (scheduledUntil == 0 && last.time - now > 0.065) {
             let duration = last.time - now + 1.0/60
             let animation = CAKeyframeAnimation(keyPath:"contents")
             // If the main thread stalls beyond the last queued pose, keep
