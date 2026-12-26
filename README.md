@@ -1,25 +1,23 @@
 # Cat
 
-**[下载 Windows 1.9.6 · x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat-Windows-x64.zip)** · **[下载 macOS 1.9.6 · 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat.zip)** · [1.9.6 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.6) · [English](#english)
+**[下载 Windows 1.9.7 · x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)** · **[下载 macOS 1.9.7 · 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip)** · [1.9.7 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.7) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
-## 1.9.6 更新
+## 1.9.7 更新
 
-这次更新主要解决 Windows 后台运行时的点击和退出问题。macOS 通用版同步到 1.9.6，保留原有设置和交互方式。
-
-- **桌面点击**　Windows 版移除了全局鼠标钩子。桌面宠物层不接收点击，指针下方的应用可以正常操作。
-- **后台退出**　托盘图标暂时消失时会自动重试注册，也可以直接双击 `Exit Cat.cmd` 退出。
-- **试玩场**　拖动时切换宠物、切页、锁屏或最小化，不再残留抓握动作。恢复后，桌面和试玩场会重新切换焦点。
-- **声音**　修复恢复互动后第一次调整音量可能漏掉猫叫，以及翻滚时播放中断的问题。
+- **Mac 流畅度**　减少启动、轻微移动和连续翻滚时的停顿。密集滚动时保留每次输入和换向顺序。
+- **跨屏跟随**　修复切换到更大屏幕时宠物停在原屏幕边缘的问题，并改善不同缩放比例下宠物与毛线球的对齐。
+- **Windows 试玩场**　修复窗口失去焦点后仍响起音效、切回桌面后首次试听无声，以及同时按多个鼠标键后拖动未结束的问题。
+- **互动设置**　恢复互动默认值时保留当前宠物、音效开关和音量。
 
 ## 安装
 
 ### Windows 10 / 11 · x64
 
-1. 下载 **[Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat-Windows-x64.zip)**，右击选择「全部解压」，解压到新目录。请保留 `WebView2Loader.dll` 和 `web` 文件夹。
+1. 下载 **[Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)**，右击选择「全部解压」，解压到新目录。请保留 `WebView2Loader.dll` 和 `web` 文件夹。
 2. 如果正在使用旧版，先右击任务栏通知区域的猫图标，选择「退出 Cat」。托盘找不到图标时，双击新目录中的 **Exit Cat.cmd**。若旧版仍无响应，按 `Ctrl + Shift + Esc`，在任务管理器中确认并结束旧版 `Cat.exe`。
 3. 打开解压后的 **Cat** 文件夹，双击 **Cat.exe**。如果「设置」提示登录启动仍指向旧目录，请关闭再开启「登录时启动」。
 
@@ -38,13 +36,13 @@ Windows 版使用系统的 WebView2。若提示缺少运行时，请从[微软�
 Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 ```
 
-`8126d1e15e480756985ef2a8709b53e18e7ff9725065215062d27cbe384045eb`
+`3aff4f6b2a34a3d55951c320d00e1c91de0347adb3c07bbd0b179fab2d375105`
 
 </details>
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
+1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
 2. 升级前先从菜单栏猫脸退出旧版。双击压缩包，把 **Cat.app** 拖到「应用程序」，打开它。旧版偏好设置会保留。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
@@ -57,7 +55,7 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`60b7b97562c5704fc231ec6c04a79990fefd686f33da8a760b4f75821ef44640`
+`228db5ab9b772ac87a7eb719bd85b118509e5df8b1240b2a54996d2afdc92ce0`
 
 </details>
 
@@ -109,13 +107,13 @@ Cat is a desktop pet for Windows and macOS that walks, runs, rolls and falls asl
 
 ### Windows 10 / 11 x64
 
-[Download Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat-Windows-x64.zip) and extract the entire archive into a new folder. Quit the previous version, then open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
+[Download Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip) and extract the entire archive into a new folder. Quit the previous version, then open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
 
 If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or run `.\Cat.exe --quit` from PowerShell. If an older build is unresponsive, use Task Manager to end its Cat.exe process. If startup still points to the old folder, switch **登录时启动** off and back on. Some touchpad drivers send scroll events only to the active window. You can still roll the pet inside the playground.
 
 ### macOS
 
-1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.6/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
+1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
