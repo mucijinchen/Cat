@@ -21,10 +21,10 @@
      clearTimeout(holdTimer);motion.clear();last=null;
      if(was)receive({stop:true});
    }else{
-     receive({state});
+     receive({state:{...state,audio:cfg.audio&&cfg.volume>0}});
      if(last)receive({input:[last.x,last.y,'',0,0]});
    }
-   post('flags:'+Number(active)+Number(cfg.audio)+Number(cfg.paused)+Number(toy)+':'+cfg.coat);
+   post('flags:'+Number(active)+Number(cfg.audio&&cfg.volume>0)+Number(cfg.paused)+Number(toy)+':'+cfg.coat);
    post('sync:'+JSON.stringify({...hardware,state,animals}));
  }
  function save(v){
@@ -36,7 +36,7 @@
    try{
      const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=20',{credentials:'omit',signal:AbortSignal.timeout(9000)});
      if(!r.ok)throw Error();
-     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.1','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
+     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.2','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
      if(newer||manual)post(newer?'newer':'current');
    }catch{if(manual)post('offline')}
  }
@@ -44,6 +44,7 @@
    if(m.hardware){
      hardware=m.hardware;
      if(!initialized){
+       if(hardware.test)cfg=clean({...cfg,coat:'black',fullRoll:true},animals);
        initialized=true;
        if(!hardware.test){
          try{cfg=clean(JSON.parse(localStorage.getItem('preferences'))||{},animals)}catch{}
@@ -60,7 +61,7 @@
    if(m.command==='updates')update(true);
    if('inside'in m){inside=m.inside;publish()}
    if('locked'in m){locked=m.locked;publish()}
-   if('voice'in m&&cfg.audio&&!locked&&!cfg.paused){
+   if('voice'in m&&cfg.audio&&cfg.volume>0&&!locked&&!cfg.paused){
      if(inside)post('sync:'+JSON.stringify({voice:m.voice}));else receive(m);
    }
    if(m.point&&active){

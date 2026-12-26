@@ -29,7 +29,8 @@ function option(group,key,title,range){
  $(group).append(label);
 }
 option('follow','size','宠物大小',[32,92,2,' px']);option('follow','distance','跟随距离',[0,60,1,' px']);option('follow','speed','跟随速度',[.5,2,.05,'×']);
-option('rest','rest','休息等待',[.5,6,.25,'×']);option('rest','fullRoll','始终完整翻滚');option('rest','petting','允许轻轻抚摸');option('rest','debug','显示落爪位置');
+option('follow','chase','追逐模式');option('follow','sensitivity','摇晃灵敏度',[.65,1.7,.05,'×']);
+option('rest','rest','休息等待',[.5,4,.1,'×']);option('rest','fullRoll','始终完整翻滚');option('rest','petting','允许轻轻抚摸');option('rest','debug','显示落爪位置');
 option('audio','audio','启用音效');option('audio','volume','音效音量',[0,1,.01,'']);option('desk','updates','每天自动检查更新');
 function select(list,items){list.replaceChildren(...items.map(([name,key])=>new Option(name,key)))}
 function update(m){

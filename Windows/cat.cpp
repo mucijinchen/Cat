@@ -12,6 +12,7 @@
 #include <wtsapi32.h>
 #include <strsafe.h>
 #include "pets.h"
+#include "input.h"
 
 constexpr UINT TRAY=WM_APP+1,OPEN=TRAY+1,INFO=OPEN+1;
 constexpr wchar_t site[]=L"https://cat.internal/";
@@ -121,32 +122,62 @@ void hardware(){
  testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",startup()?L"true":L"false");
  desk.send(m);
 }
-void volume(){
- static ULONGLONG retry,last;
- static float prev=-1;
- const auto now=GetTickCount64();
- if(!devices||testing||locked||paused||!enabled){prev=-1;return;}
- if(now>=retry){
-  retry=now+4000;
-  IMMDevice* dev=nullptr;
-  bool had=output;
-  if(output){output->Release();output=nullptr;}
-  if(SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&dev))){
-   dev->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,(void**)&output);
-   dev->Release();
-  }
-  if(had!=bool(output)){prev=-1;hardware();}
+constexpr UINT VOL_CHANGED=WM_APP+10,WHEEL_PACKET=WM_APP+11;
+struct EndpointListener final:IAudioEndpointVolumeCallback {
+ HWND window=nullptr;
+ HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out)override{
+  if(!out)return E_POINTER;
+  *out=nullptr;
+  if(id!=IID_IUnknown&&id!=__uuidof(IAudioEndpointVolumeCallback))return E_NOINTERFACE;
+  *out=static_cast<IAudioEndpointVolumeCallback*>(this);AddRef();return S_OK;
  }
+ ULONG STDMETHODCALLTYPE AddRef()override{return 2;}
+ ULONG STDMETHODCALLTYPE Release()override{return 1;}
+ HRESULT STDMETHODCALLTYPE OnNotify(AUDIO_VOLUME_NOTIFICATION_DATA*)override{
+  PostMessageW(window,VOL_CHANGED,0,0);return S_OK;
+ }
+} listener;
+VolumeGate gate;
+LPWSTR endpointID;
+bool subscribed,pendingVolume,boundOnce;
+void unbind(){
+ if(output){
+  if(subscribed)output->UnregisterControlChangeNotify(&listener);
+  output->Release();output=nullptr;
+ }
+ subscribed=false;
+ CoTaskMemFree(endpointID);endpointID=nullptr;
+}
+void volume(bool notification=false){
+ static ULONGLONG retry;
+ const auto now=GetTickCount64();
+ if(!devices||testing||locked||paused||!enabled){gate.valid=false;return;}
+ // Also check the default endpoint on every notification. A delayed callback
+ // from an old output cannot apply its scalar to the new output.
+ if(notification||now>=retry){
+  retry=now+1000;
+  IMMDevice* dev=nullptr;LPWSTR id=nullptr;
+  bool had=output;
+  if(SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&dev)))dev->GetId(&id);
+  if(!id||!endpointID||lstrcmpW(id,endpointID)){
+   unbind();
+   gate.reset(now,boundOnce);
+   if(id&&SUCCEEDED(dev->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,(void**)&output))){
+    endpointID=id;id=nullptr;boundOnce=true;
+    subscribed=SUCCEEDED(output->RegisterControlChangeNotify(&listener));
+   }
+  }
+  if(dev)dev->Release();
+  CoTaskMemFree(id);
+  if(had!=bool(output))hardware();
+ }else if(subscribed)return;
  if(!output)return;
  float v;BOOL mute;
  if(FAILED(output->GetMasterVolumeLevelScalar(&v))||FAILED(output->GetMute(&mute))){
-  output->Release();output=nullptr;prev=-1;hardware();return;
+  unbind();gate.valid=false;hardware();return;
  }
- if(mute)v=0;
- if(prev>=0&&(v-prev>.0001f||prev-v>.0001f)&&now-last>=180){
-  desk.send(v>prev?L"{\"voice\":1}":L"{\"voice\":0}");last=now;
- }
- prev=v;
+ int voice=gate.update(v,mute!=FALSE,now);
+ if(voice>=0)desk.send(voice?L"{\"voice\":1}":L"{\"voice\":0}");
 }
 void sample(PCWSTR action,int dx,int dy){
  if(!active||locked)return;
@@ -167,6 +198,29 @@ void sample(PCWSTR action,int dx,int dy){
   (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change);
  desk.send(m);
 }
+HHOOK wheelHook;
+WheelPairs pairs;
+void wheel(int d,bool horizontal,DWORD t,bool hook){
+ if(!active||locked||!pairs.accept(t,d,horizontal,hook))return;
+ int v=WheelPairs::pixels(d,horizontal);
+ sample(L"scroll",horizontal?v:0,horizontal?0:v);
+}
+// Some touchpads deliver only synthesized wheel messages. Observe wheel
+// deltas only, never block delivery or perform rendering on the hook stack.
+LRESULT CALLBACK observeWheel(int code,WPARAM type,LPARAM data){
+ if(code==HC_ACTION&&(type==WM_MOUSEWHEEL||type==WM_MOUSEHWHEEL)&&active&&!locked){
+  auto p=(MSLLHOOKSTRUCT*)data;
+  PostMessageW(desk.h,WHEEL_PACKET,MAKEWPARAM(HIWORD(p->mouseData),type==WM_MOUSEHWHEEL),p->time);
+ }
+ return CallNextHookEx(nullptr,code,type,data);
+}
+void motion(){
+ static LARGE_INTEGER freq{},last{};
+ if(!freq.QuadPart)QueryPerformanceFrequency(&freq);
+ LARGE_INTEGER t;QueryPerformanceCounter(&t);
+ if((t.QuadPart-last.QuadPart)*240<freq.QuadPart)return;
+ last=t;sample();
+}
 void raw(LPARAM l){
  RAWINPUT r{};UINT size=sizeof(r);
  if(GetRawInputData((HRAWINPUT)l,RID_INPUT,&r,&size,sizeof(RAWINPUTHEADER))==(UINT)-1||r.header.dwType!=RIM_TYPEMOUSE)return;
@@ -176,8 +230,9 @@ void raw(LPARAM l){
  if(f&RI_MOUSE_LEFT_BUTTON_UP)sample(L"up");
  if(f&RI_MOUSE_RIGHT_BUTTON_DOWN)sample(L"right");
  if(f&RI_MOUSE_MIDDLE_BUTTON_DOWN)sample(L"both");
- if(f&RI_MOUSE_WHEEL)sample(L"scroll",0,d);
- if(f&RI_MOUSE_HWHEEL)sample(L"scroll",d,0);
+ if(f&RI_MOUSE_WHEEL)wheel(d,false,GetMessageTime(),false);
+ if(f&RI_MOUSE_HWHEEL)wheel(d,true,GetMessageTime(),false);
+ if(!f)motion();
 }
 void tab(){
  wchar_t m[64];StringCchPrintfW(m,64,L"{\"page\":\"%s\"}",page);ui.send(m);
@@ -189,6 +244,26 @@ void message(bool main,PCWSTR s){
   if(!main)pendingTab=true;
   hardware();
   if(main){if(!quiet)PostMessageW(desk.h,OPEN,0,0);}
+  return;
+ }
+ if(testing&&main&&!wcsncmp(s,L"probe:",6)){
+  // Test only our WebView bridge. Never move the cursor or change system sound.
+  const auto cmd=s+6;
+  if(!lstrcmpW(cmd,L"micro")){
+   static int i=0;wchar_t line[100];
+   StringCchPrintfW(line,100,L"{\"point\":[%.1f,320,\"\",0,0]}",400.0+.5*i++);
+   desk.send(line);
+  }else if(!lstrcmpW(cmd,L"up")||!lstrcmpW(cmd,L"down")){
+   int d=cmd[0]=='u'?32:-32;
+   DWORD now=GetTickCount();
+   wheel(d,false,now,true);wheel(d,false,now,false);
+  }else{
+   static VolumeGate simulated;
+   auto t=GetTickCount64();
+   if(!simulated.valid)simulated.update(.5f,false,t);
+   int v=simulated.update(cmd[0]=='l'?.8f:.25f,false,t);
+   if(v>=0)desk.send(v?L"{\"voice\":1}":L"{\"voice\":0}");
+  }
   return;
  }
  if(testing&&!wcsncmp(s,L"diagnostic:",11)){report(s);return;}
@@ -373,6 +448,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_DISPLAYCHANGE:monitor=nullptr;previous.x=LONG_MIN;break;
  case WM_MOVE:if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();break;
+ case WHEEL_PACKET:wheel((SHORT)LOWORD(w),HIWORD(w)!=0,(DWORD)l,true);return 0;
+ case VOL_CHANGED:
+  if(!pendingVolume)pendingVolume=SetTimer(h,6,26,nullptr)!=0;
+  return 0;
  case WM_INPUT:if(main&&!testing&&active)raw(l);break;
  case WM_WTSSESSION_CHANGE:
   if(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK){
@@ -382,7 +461,8 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_TIMER:
   if(w==1&&!testing)sample();
-  if(w==2)volume();
+  if(w==2&&!pendingVolume)volume();
+  if(w==6){KillTimer(h,6);pendingVolume=false;volume(true);}
   if(w==4&&testing){
    KillTimer(h,4);recordMemory(L"Panel open");
    PostMessageW(ui.h,WM_CLOSE,0,0);SetTimer(h,5,4000,nullptr);
@@ -413,6 +493,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  testing=!lstrcmpW(cmd,L"--self-check");quiet=!lstrcmpW(cmd,L"--tray");
+ if(testing&&!inputChecks())return 2;
  if(testing){FILE* f=_wfopen(L"selfcheck.txt",L"w");if(f)fclose(f);report(L"Cat Win32 + WebView2");}
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))return 1;
@@ -453,7 +534,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  WTSRegisterSessionNotification(desk.h,NOTIFY_FOR_THIS_SESSION);
  if(!testing){
   CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
-  volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,120,nullptr);
+  listener.window=desk.h;
+  wheelHook=SetWindowsHookExW(WH_MOUSE_LL,observeWheel,instance,0);
+  volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,50,nullptr);
  }else SetTimer(desk.h,3,60000,nullptr);
  HRESULT hr=create(nullptr,data,nullptr,&environmentReady);
  if(FAILED(hr)){
@@ -464,11 +547,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ if(wheelHook)UnhookWindowsHookEx(wheelHook);
  WTSUnRegisterSessionNotification(desk.h);
  if(!testing)Shell_NotifyIconW(NIM_DELETE,&tray);
  ui.close();desk.close();
  if(root)root->Release();if(target)target->Release();if(comp)comp->Release();
- if(env)env->Release();if(output)output->Release();if(devices)devices->Release();
+ if(env)env->Release();unbind();if(devices)devices->Release();
  DestroyWindow(ui.h);DestroyWindow(desk.h);CoUninitialize();CloseHandle(mutex);
  return (int)msg.wParam;
 }

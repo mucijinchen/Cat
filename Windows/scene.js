@@ -67,7 +67,7 @@
     if(e.clientX<0||e.clientX>innerWidth||e.clientY<0||e.clientY>innerHeight)listen(false)});
    addEventListener('pointercancel',()=>listen(false));
    addEventListener('pointermove',e=>{if(cat){if(!focus)listen(true);muciPlay.move(e.clientX,e.clientY,down)}});
-   addEventListener('wheel',e=>{if(!cat)return;e.preventDefault();muciPlay.scroll(e.clientX,e.clientY,e.deltaX,e.deltaY)},{passive:false});
+   addEventListener('wheel',e=>{if(!cat)return;e.preventDefault();const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1;muciPlay.scroll(e.clientX,e.clientY,e.deltaX*unit,e.deltaY*unit)},{passive:false});
  }
  post({loaded:page});
 })();

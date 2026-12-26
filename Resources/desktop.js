@@ -4,13 +4,20 @@
 Object.assign(CatController.TUNE, {wakePx:2, runWakePx:0});
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
-const ratio = devicePixelRatio;
+let ratio = devicePixelRatio;
 canvas.width = canvas.height = 300 * ratio;
 ctx.scale(ratio, ratio);
 let cat, last, lastMove, frame, reported, freshMotion=false;
 let canvasX, canvasY;
 let frameCount = 0, started = 0, worst = 0;
 function tick(now) {
+    // A WebView can move between displays without reloading the page.
+    if (ratio !== devicePixelRatio) {
+        ratio = devicePixelRatio;
+        ballCanvas.width = ballCanvas.height = Math.round(300 * ratio);
+        brush.setTransform(ratio,0,0,ratio,0,0);
+        canvasX = canvasY = undefined;
+    }
     if (!started) started = now;
     if (now > started + 500) {
         frameCount++;
@@ -76,6 +83,7 @@ function input(x,y,coat,scale,action,dx,dy) {
         cat.on('hit',h=>sound.paw(h.side));
         cat.on('state',s=>sound.change(s.state,s.prev));
         cat.on('meow',m=>sound.meow(m.loud));
+        frameCount = started = worst = 0;
         last = null;
         frame = requestAnimationFrame(tick);
     }

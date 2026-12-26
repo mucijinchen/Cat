@@ -16,14 +16,41 @@
    if(window.CatModels){
     await until(()=>!!cat);
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
-    for(let i=0;i<12;i++){
-     cat.scroll(0,i%2?32:-32,performance.now());
-     await wait(45);
-     if(cat.state!=='roll')throw Error('roll');
-    }
     await until(()=>sound.diagnostics().decoded===43);
+    const probe=s=>chrome.webview.postMessage('probe:'+s);
+    const render=CatRig.draw,rows=[];
+    CatRig.draw=(c,p,o)=>{
+     const result=render(c,p,o);
+     rows.push([performance.now(),p.root.pitch,cat.state]);return result;
+    };
+    function stats(label){
+     let worst=0,long=0,flips=0,sign=0,roll=0;
+     for(let i=1;i<rows.length;i++){
+      const gap=rows[i][0]-rows[i-1][0];
+      worst=Math.max(worst,gap);if(gap>25)long++;
+      if(rows[i][2]!=='roll')continue;
+      roll++;
+      const delta=rows[i][1]-rows[i-1][1],angle=Math.atan2(Math.sin(delta),Math.cos(delta));
+      if(Math.abs(angle)>.0001){if(sign*angle<0)flips++;sign=Math.sign(angle)}
+     }
+     log(label+' frames='+rows.length+' maxMs='+worst.toFixed(1)+' over25='+long+' flips='+flips+' roll='+roll);
+     if(rows.length<10||label==='roll'&&(flips!==7||roll<rows.length-5))throw Error(label+' discontinuity');
+     rows.length=0;
+    }
+    probe('micro');await wait(700);rows.length=0;
+    for(let i=0;i<48;i++){probe('micro');await wait(75)}
+    stats('micro');
+    for(let i=0;i<144;i++){probe(Math.floor(i/18)%2?'up':'down');await wait(27)}
+    stats('roll');CatRig.draw=render;
+    if(!sound.diagnostics().loops.includes('roll'))throw Error('missing roll loop');
+    await wait(1400);
+    const voices=[];cat.on('meow',m=>voices.push(m.loud));
+    probe('louder');await until(()=>cat.state==='meow'&&voices.length===1);
+    await wait(850);probe('softer');await until(()=>voices.length===2);
+    if(voices.join(',')!=='1,0')throw Error('voice direction');
+    log('43 decoded, volume up/down OK, muted='+sound.diagnostics().muted);
    }else{
-    await wait(2000);
+    await wait(16000);
     const pixels=()=>{
      const c=scene.contentDocument?.querySelector('canvas');
      return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);

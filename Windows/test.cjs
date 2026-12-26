@@ -3,7 +3,7 @@ const a=[],p=tracker((_,action)=>a.push(action));
 p.step({x:0,y:0},'left',0,0,0);p.step({x:.1,y:.1},'',0,0,220);p.step({x:9,y:0},'',0,0,300);p.step({x:0,y:0},'up');
 assert.deepEqual(a,['left','hold','release','drag','drop']);
 const s=clean({size:400,coat:'bad',audio:0,volume:-5},[]);
-assert.equal(s.size,92);assert.equal(s.volume,0);assert.equal(s.coat,'black');assert.equal(s.audio,true);
+assert.equal(s.size,92);assert.equal(s.volume,0);assert.equal(s.coat,'orange');assert.equal(s.audio,true);
 const fs=require('node:fs'),vm=require('node:vm');
 const outgoing=[],frames=[],timers=[];
 let message;

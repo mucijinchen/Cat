@@ -1,6 +1,6 @@
 'use strict';
-const defaults={coat:'black',size:52,speed:1,rest:1,distance:9,volume:.5,audio:true,fullRoll:true,petting:true,debug:false,updates:true,paused:false};
-const ranges={size:[32,92],speed:[.5,2],rest:[.5,6],distance:[0,60],volume:[0,1]};
+const defaults={coat:'orange',size:48,chase:false,sensitivity:1,speed:1,rest:1,distance:9,volume:.65,audio:true,fullRoll:false,petting:true,debug:false,updates:true,paused:false};
+const ranges={size:[32,92],speed:[.5,2],rest:[.5,4],sensitivity:[.65,1.7],distance:[0,60],volume:[0,1]};
 function clean(source,animals){
   const state={...defaults};
   for(const [k,v] of Object.entries(source||{})){
