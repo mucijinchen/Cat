@@ -15,7 +15,7 @@ DIST = ROOT / "dist"
 APP_ZIP = DIST / "MuciCat.zip"
 SOURCE_ZIP = DIST / "MuciCat-source.zip"
 INCLUDE = (
-    "Vendor", "Sources", "Scripts", "Resources", "Tests", "README.md", "素材与许可.md",
+    "Docs/Screenshots", "Vendor", "Sources", "Scripts", "Resources", "Tests", "README.md", "素材与许可.md",
     "验收报告.md", "验收记录/1.8.2", "dist/MuciCat.png", ".gitignore",
 )
 
