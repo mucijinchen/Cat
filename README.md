@@ -1,17 +1,17 @@
 # Cat
 
-**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.7 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg)** · [1.9.7 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.7) · [English](#english)
+**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.8 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.8/Cat.dmg)** · [macOS 1.9.8 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.8) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
-## 1.9.7 更新
+## macOS 1.9.8 更新
 
-- **Mac 流畅度**　减少启动、轻微移动和连续翻滚时的停顿。密集滚动时保留每次输入和换向顺序。
-- **跨屏跟随**　修复切换到更大屏幕时宠物停在原屏幕边缘的问题，并改善不同缩放比例下宠物与毛线球的对齐。
-- **Windows 试玩场**　修复窗口失去焦点后仍响起音效、切回桌面后首次试听无声，以及同时按多个鼠标键后拖动未结束的问题。
-- **互动设置**　恢复互动默认值时保留当前宠物、音效开关和音量。
+- **启动器与桌面空间**　打开或关闭应用启动器、切换桌面空间或进出全屏时，改善宠物和毛线球的连续显示，减少切换时的闪烁和停顿。
+- **保持拖动**　屏幕布局未变时，Cat 会忽略重复的显示器通知，避免中断正在进行的毛线球拖动。
+
+本次仅更新 macOS 版。Windows 安装版和便携版继续使用 1.9.7。
 
 ## 安装
 
@@ -57,9 +57,19 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip)。
-2. 升级前先从菜单栏猫脸退出旧版。双击 **Cat.dmg**，将左侧的 **Cat** 拖到右侧的「应用程序」文件夹。推出磁盘映像，再从「应用程序」打开 Cat。旧版偏好设置会保留。
+1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.8/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.8/Cat.zip)。
+2. 如果已开启「登录时自动启动」且要更换安装位置，请先在旧版设置中关闭该选项，注销旧版登录项。点击菜单栏猫脸，选择「退出 Cat」。双击 **Cat.dmg**，将左侧的 **Cat** 拖到右侧的「应用程序」文件夹。升级时替换旧版。推出磁盘映像，再从「应用程序」打开 Cat。旧版偏好设置会保留。如需登录时自动启动，可在新版设置中重新开启。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
+
+本机复测打开和关闭启动台、左右切换桌面时，未复现猫猫消失后要移动指针才能恢复的问题。另一个场景仍有短暂停顿。在调度中心展开或收起所有窗口的总览时，猫猫可能停在原地约 0.3 秒。
+
+为让宠物在空间切换时保持可见，Cat 1.9.8 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
+
+如遇显示异常，可先从菜单栏退出 Cat，再在「终端」运行以下命令，仅本次启动禁用 SkyLight 悬浮层。下次正常打开 Cat 即可恢复默认行为。
+
+~~~sh
+open -a Cat --args -CatUseAppKitSpaces YES
+~~~
 
 > macOS 版使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
 
@@ -70,7 +80,7 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 shasum -a 256 ~/Downloads/Cat.dmg
 ```
 
-`e31eb63ae6c1828e673f61af399ac4a83855cd33255243693b419360d12c3212`
+`ab3792bdc2a21ad0d6d02c1e42703c042656869c8dfdbcb16660261377914443`
 
 </details>
 
@@ -81,7 +91,7 @@ shasum -a 256 ~/Downloads/Cat.dmg
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`228db5ab9b772ac87a7eb719bd85b118509e5df8b1240b2a54996d2afdc92ce0`
+`740a971f43c64b140e2d4f204964b5e209aaac3198c4deed9da92ff1ab53cabf`
 
 </details>
 
@@ -141,10 +151,16 @@ If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or 
 
 ### macOS
 
-1. [Download Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip) is also available.
+1. [Download Cat.dmg 1.9.8](https://github.com/mucijinchen/Cat/releases/download/v1.9.8/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.9.8](https://github.com/mucijinchen/Cat/releases/download/v1.9.8/Cat.zip) is also available.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
+
+Version 1.9.8 improves how the pet stays visible when you open the app launcher or switch Spaces. It reduces pauses and keeps a yarn drag in progress when macOS sends repeated display notifications without a layout change.
+
+The separate Mission Control window overview may briefly hold the last frame for about 0.3 seconds during its transition.
+
+Cat uses a private macOS SkyLight API for its overlay. The API may change in future macOS releases. Cat falls back to standard AppKit windows if the API is unavailable. To use AppKit for one session, quit Cat and run `open -a Cat --args -CatUseAppKitSpaces YES` in Terminal. Launch Cat normally to restore the default.
 
 ## 构建与验证
 

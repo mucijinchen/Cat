@@ -6,13 +6,14 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const noop = () => {};
 function desktop() {
     let now = 1000, next, ball, pose, timer;
-    const messages = [], listeners = [];
+    const messages = [], listeners = [], visibility = [];
     const paint = new Proxy({}, {get: () => noop});
     const surface = () => ({style:{}, getContext:()=>paint, cloneNode:surface});
     const canvas = surface();
     const w = vm.createContext({
         performance:{now:()=>now}, innerWidth:800, innerHeight:600, devicePixelRatio:2,
-        document:{querySelector:()=>canvas, body:{append:v=>{ball=v}}},
+        document:{querySelector:()=>canvas, body:{append:v=>{ball=v}},
+            addEventListener:(type,f)=>{if(type==='visibilitychange')visibility.push(f)}},
         webkit:{messageHandlers:{status:{postMessage:text=>messages.push(text)}}},
         requestAnimationFrame:f=>{assert.ok(!next);next=f;return 1},
         cancelAnimationFrame:()=>{next=null},
@@ -53,7 +54,14 @@ function desktop() {
         w.innerHeight=height;
         for(const listener of listeners) listener();
     }
-    return {w,canvas,ball,messages,input,tick,resize,run,timeout,
+    function showAfter(ms) {
+        now+=ms;
+        w.document.hidden=false;
+        pose=null;
+        for (const f of visibility) f();
+        return pose;
+    }
+    return {w,canvas,ball,messages,input,tick,resize,run,timeout,showAfter,
             pending:()=>[!!next,!!timer]};
 }
 
@@ -155,6 +163,28 @@ function checkPixels(layer,dpr) {
     d.w.muciStop();
     d.w.chrome={webview:{}};
     d.input(320,240);d.tick();
+    assert.deepEqual(d.pending(),[true,false]);
+}
+{
+    const d=desktop();
+    d.w.document.hidden=true;
+    d.input(301,199);
+    assert.ok(d.showAfter(120)); // no new pointer sample or animation callback
+    assert.equal(d.messages.filter(m=>m==='drawn').length,1);
+    assert.deepEqual(d.pending(),[true,true]);
+    const original=d.run('cat');
+    d.w.document.hidden=true;
+    assert.equal(d.timeout(),null);
+    assert.ok(d.showAfter(650));
+    assert.equal(original,d.run('cat'));
+    assert.equal(d.showAfter(2),null);
+    assert.ok(d.tick());
+    d.w.muciStop();
+    assert.equal(d.showAfter(50),null);
+    assert.deepEqual(d.pending(),[false,false]);
+    d.w.chrome={webview:{}};
+    d.input(20,30);
+    assert.equal(d.showAfter(100),null);
     assert.deepEqual(d.pending(),[true,false]);
 }
 console.log('PASS viewport recovery, zero-size startup, DPR alignment and desktop frame recovery/cancellation');

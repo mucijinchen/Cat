@@ -51,11 +51,81 @@ extension CatApp {
             let visible = await until { w.isReady && desk.drawn }
             check(visible, "上游桌面首帧 " + (w.lastFailure ?? ""))
             guard visible else { desk.stop(); model.sound.stop(); exit(1) }
+            let presented = await until { desk.onScreen == true }
+            check(presented,"窗口合成器中可见桌面层")
+            print("桌面窗口模式", desk.usesOverlaySpace ? "独立显示层" : "AppKit")
             let mid = NSPoint(x:desk.panel.frame.midX,y:desk.panel.frame.midY)
             let next = NSPoint(x:mid.x+56,y:mid.y+15)
             check(desk.panel.isVisible && desk.panel.ignoresMouseEvents && !desk.panel.isKeyWindow && !desk.panel.isOpaque, "透明桌面层穿透且不占焦点")
             check(desk.installedMonitors == 2,"已安装本地和跨应用鼠标观察")
             let pixels = "Array.prototype.some.call(ctx.getImageData(0,0,canvas.width,canvas.height).data, (x,i)=>i%4===3 && x>0)"
+            // Post only to this process. Do not move the system pointer or switch the user's Space.
+            @MainActor func screenChanged() {
+                NotificationCenter.default.post(name:NSApplication.didChangeScreenParametersNotification,object:NSApp)
+            }
+            @MainActor func spaceChanged() {
+                NSWorkspace.shared.notificationCenter.post(name:NSWorkspace.activeSpaceDidChangeNotification,object:NSWorkspace.shared)
+            }
+            @MainActor func checkSameDisplay(dragging: Bool) async {
+                let phase = dragging ? "拖球" : "静止放球"
+                let panel = desk.panel, number = panel.windowNumber, rect = panel.frame
+                let clock = desk.displayUpdates
+                var stayedVisible = true
+                let visibility = panel.observe(\.isVisible, options:[.new]) { _, change in
+                    if change.newValue == false { stayedVisible = false }
+                }
+                defer { visibility.invalidate() }
+                // Watch the real drawing callback. A replacement controller can look identical.
+                await test(w, """
+                    (() => {
+                      if (!cat || !yarn || !reported || ballCanvas.hidden || held !== \(dragging)) return false;
+                      const q = window.spaceProbe = {
+                        cat, yarn, lastMove, draw:drawYarn, stop:window.muciStop, stops:0, frames:0,
+                        last:performance.now(), worst:0, intact:true
+                      };
+                      window.muciStop = () => { q.stops++; q.stop(); };
+                      drawYarn = (p,dt,t) => {
+                        q.draw(p,dt,t);
+                        const now = performance.now();
+                        q.worst = Math.max(q.worst,now-q.last);
+                        q.last = now;
+                        q.frames++;
+                        q.intact &&= cat===q.cat && yarn===q.yarn && held===\(dragging) && !ballCanvas.hidden &&
+                                     q.lastMove===lastMove && (!held || (grabbed && p.state==='stretch'));
+                      };
+                      return true;
+                    })()
+                    """,phase+"时开始记录同屏切换")
+                var intact = true
+                for i in 1...120 {
+                    if i.isMultiple(of:2) { screenChanged() } else { spaceChanged() }
+                    if !panel.isVisible || panel.windowNumber != number || panel.frame != rect ||
+                       w.window !== panel || !desk.drawn || desk.dragging != dragging ||
+                       (!dragging && !desk.toyVisible) { intact = false }
+                    if i.isMultiple(of:10) { await wait(0.03) }
+                }
+                check(intact && stayedVisible && desk.onScreen == true && desk.displayUpdates > clock,
+                      phase+"时连续 120 次同屏通知保持窗口可见、显示时钟和拖动状态")
+                let result = """
+                    (() => {
+                      const q = window.spaceProbe;
+                      if (!q) return [];
+                      drawYarn = q.draw;
+                      window.muciStop = q.stop;
+                      delete window.spaceProbe;
+                      return [q.stops,q.frames,Math.max(q.worst,performance.now()-q.last),
+                        q.intact && q.cat===cat && q.yarn===yarn && held===\(dragging) &&
+                        reported && !ballCanvas.hidden && \(pixels)];
+                    })()
+                    """
+                guard let row = try? await w.evaluateJavaScript(result) as? [Any], row.count == 4 else {
+                    check(false,phase+"时同屏切换记录丢失")
+                    return
+                }
+                print(phase,"同屏通知 / 停绘调用 / 实绘帧 / 最长间隔 (ms)",120,row[0],row[1],row[2])
+                check((row[0] as? Int) == 0 && (row[1] as? Int ?? 0) > 1 && row[3] as? Bool == true,
+                      phase+"时原控制器与毛线球连续绘制，无清屏重建")
+            }
             await test(w,"!!cat && CatRig.coat === 'orange' && " + pixels,"橘猫画布有实际像素")
             model.config.black = true
             model.config.fullRoll = true
@@ -76,11 +146,14 @@ extension CatApp {
             }
             model.config.select("black")
             model.paused = true
+            spaceChanged()
+            screenChanged()
+            await wait(0.08)
             await test(w,"cat===null && !held && ballCanvas.hidden","暂停取消动画与拖动")
-            check(!desk.panel.isVisible && desk.fps == nil, "暂停收起面板并清除统计")
+            check(!desk.panel.isVisible && !desk.drawn && desk.fps == nil, "暂停后切换空间不恢复桌面层")
             model.paused = false
-            await wait(0.2)
-            check(desk.panel.isVisible && desk.drawn, "恢复桌面层")
+            let resumed = await until { desk.panel.isVisible && desk.drawn }
+            check(resumed, "恢复桌面层")
             await test(w,"!!cat && " + pixels, "恢复后重新绘制")
             desk.move("left",at:mid,leftPressed:true)
             await wait(0.24)
@@ -94,12 +167,14 @@ extension CatApp {
             desk.move(at:next,leftPressed:true)
             await wait(0.44)
             await test(w,"held && grabbed && !!yarn && !ballCanvas.hidden && cat.state==='stretch'","拖动触发上游双爪抓球")
+            await checkSameDisplay(dragging:true)
             desk.move(at:next,leftPressed:false)
             await wait(1.05)
             await test(w,"!held && !yarn && ballCanvas.hidden","放手后毛线球自动淡出")
             desk.showToy()
             await wait(1.06)
             await test(w,"!!yarn && !ballCanvas.hidden","菜单放出的毛线球保持可见")
+            await checkSameDisplay(dragging:false)
             desk.hideToy()
             await test(w,"!yarn && ballCanvas.hidden","菜单收球")
             // A delayed WKWebView query can arrive after a 420 ms swat ends.

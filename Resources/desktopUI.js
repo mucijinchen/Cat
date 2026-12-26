@@ -13,6 +13,19 @@
         state = lastBox = null;
         frameCount = started = worst = 0;
     };
+    // WebKit may defer a display callback while its host changes Spaces.
+    // Re-arm it when the page is visible, even with a stationary pointer.
+    // Keep the last bitmap, the same controller and exactly one draw loop.
+    document.addEventListener?.('visibilitychange', () => {
+        if (document.hidden || !cat || window.chrome?.webview) return;
+        const now = performance.now();
+        if (last !== null && now - last < 20) return;
+        if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+        cancelAnimationFrame(frame);
+        recoverUntil = Math.max(recoverUntil,now+200);
+        tick(now,true);
+    });
     window.pinBall = show => {
         pinned = show;
         lastBox = null;

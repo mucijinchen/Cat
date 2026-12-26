@@ -13,7 +13,7 @@ func overlay(_ rect: NSRect, level: Int) -> NSPanel {
   panel.hasShadow = false
   panel.hidesOnDeactivate = false
   panel.ignoresMouseEvents = true
-  panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+  panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
   panel.level = .init(rawValue: Int(CGWindowLevelForKey(.cursorWindow)) + level)
   panel.animationBehavior = .none
   panel.isReleasedWhenClosed = false
@@ -88,6 +88,9 @@ final class DesktopController: NSObject {
   private var longPress = false
   private(set) var dragging = false
   private var timer: CADisplayLink?
+  private var overlaySpace: OverlaySpace?
+  private var visibilityCheck: DispatchWorkItem?
+  var usesOverlaySpace: Bool { overlaySpace != nil }
   private var monitors = [Any]()
   private var observers: [(NotificationCenter,NSObjectProtocol)] = []
   private var sleeping = false, locked = false, excluded = false, running = false
@@ -121,6 +124,7 @@ final class DesktopController: NSObject {
   func start() {
     guard !running else { return }
     running = true
+    overlaySpace = OverlaySpace()
     let mask: NSEvent.EventTypeMask = [
       .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown,
       .scrollWheel,
@@ -154,7 +158,7 @@ final class DesktopController: NSObject {
         }
         observers.append((center,token))
     }
-    watch(NSApplication.didChangeScreenParametersNotification) { d,_ in d.reconnect() }
+    watch(NSApplication.didChangeScreenParametersNotification) { d,_ in d.updateDisplay() }
     watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in d.reconnect() }
     watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in d.evaluateFocus() }
     watch(NSWorkspace.didLaunchApplicationNotification,ws) { d,note in
@@ -199,15 +203,36 @@ final class DesktopController: NSObject {
           refresh()
       }
   }
+  // Opening the app launcher can send hundreds of display notifications
+  // without changing any screen bounds. Never order the panel out, clear
+  // the WebKit canvas, or restart the current gesture in that case.
+  private func updateDisplay() {
+    guard !paused, web.isReady else { return }
+    if let screen, panel.frame == screen, panel.isVisible,
+       NSScreen.screens.contains(where: { $0.frame == screen }) { return }
+    // Re-evaluate even a stationary pointer after a resolution change or
+    // unplug. Bypass the cached bounds, which may refer to a removed screen.
+    let point = testing ? previous ?? NSEvent.mouseLocation : NSEvent.mouseLocation
+    previous = nil
+    move(at:point, leftPressed:testing ? pressOrigin != nil : nil, remap:true)
+  }
+
   private func reconnect() {
     evaluateFocus()
     refresh()
+    verifyVisibility()
   }
 
   func refresh() {
-    restore()
-    guard !paused, web.isReady else { return }
-    timer?.isPaused = false
+    guard !paused, web.isReady else {
+      if screen != nil || panel.isVisible { restore() }
+      return
+    }
+    if timer?.isPaused == true { timer?.isPaused = false }
+    if screen != nil {
+      updateDisplay()
+      return
+    }
     if testing {
       let bounds = NSScreen.main?.frame ?? .zero
       move(at:NSPoint(x:bounds.midX,y:bounds.midY),leftPressed:false)
@@ -215,6 +240,8 @@ final class DesktopController: NSObject {
   }
 
   func restore() {
+    visibilityCheck?.cancel()
+    visibilityCheck = nil
     timer?.isPaused = true
     wheel = ScrollBatch()
     panel.orderOut(nil)
@@ -240,6 +267,7 @@ final class DesktopController: NSObject {
     for (center,token) in observers { center.removeObserver(token) }
     observers.removeAll()
     restore()
+    overlaySpace = nil
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
@@ -285,7 +313,7 @@ final class DesktopController: NSObject {
   }
   func move(
     _ action: String = "", _ dx: CGFloat = 0, _ dy: CGFloat = 0, at eventPoint: NSPoint? = nil,
-    leftPressed: Bool? = nil
+    leftPressed: Bool? = nil, remap: Bool = false
   ) {
     guard web.isReady, !paused else { return }
     let p = eventPoint ?? NSEvent.mouseLocation
@@ -308,18 +336,22 @@ final class DesktopController: NSObject {
     if toyVisible {
       for handle in handles where handle.ignoresMouseEvents != left { handle.ignoresMouseEvents = left }
     }
-    guard let frame = screen.flatMap({ ScreenMap.contains(p,in:$0) ? $0 : nil }) ??
+    let cached = remap ? nil : screen
+    guard let frame = cached.flatMap({ ScreenMap.contains(p,in:$0) ? $0 : nil }) ??
       ScreenMap.frame(for:p,in:NSScreen.screens.map(\.frame)) else { return }
-    let switched = screen != frame
+    let switched = screen != frame || remap
     let batchScroll = !switched && p == previous && action == "scroll" &&
         !dragging && !wasDragging && longPress == wasHeld
     if !batchScroll { flushWheel() }
     previous = p
     if switched {
-      let movingAcrossDisplays = screen != nil
+      let movingAcrossDisplays = screen != nil && screen != frame
       screen = frame
-      panel.setFrame(frame, display:true)
-      panel.orderFrontRegardless()
+      if panel.frame != frame {
+        panel.setFrame(frame, display:true)
+        if panel.isVisible { overlaySpace?.keepLive(panel) }
+      }
+      show(panel)
       handles.forEach { $0.orderOut(nil) }
       if movingAcrossDisplays { web.send("muciStop()") }
     }
@@ -336,6 +368,40 @@ final class DesktopController: NSObject {
       web.send(packet)
     }
     if switched && toyVisible { web.send("pinBall(true)") }
+  }
+
+  private func show(_ window: NSPanel) {
+    guard !window.isVisible else { return }
+    window.orderFrontRegardless()
+    overlaySpace?.include(window)
+    if window === panel { verifyVisibility() }
+  }
+
+  // An ordered-in window can still be absent from the compositor. Check
+  // only our panel, outside the animation, and tolerate a transient miss.
+  var onScreen: Bool? {
+    guard panel.windowNumber > 0,
+          let info = CGWindowListCopyWindowInfo(.optionIncludingWindow,
+              CGWindowID(panel.windowNumber)) as? [[String:Any]] else { return nil }
+    return info.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
+  }
+
+  private func verifyVisibility(retry: Bool = true) {
+    guard overlaySpace != nil, !paused, panel.isVisible, visibilityCheck == nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.visibilityCheck = nil
+      guard self.overlaySpace != nil, !self.paused, self.panel.isVisible,
+            self.onScreen == false else { return }
+      if retry { self.verifyVisibility(retry:false); return }
+      // Leave the model, WebView, animation and gesture state intact.
+      let visible = ([self.panel] + self.handles).filter { $0.isVisible }
+      visible.forEach { $0.orderOut(nil) }
+      self.overlaySpace = nil
+      visible.forEach { $0.orderFrontRegardless() }
+    }
+    visibilityCheck = work
+    DispatchQueue.main.asyncAfter(deadline:.now() + 0.65,execute:work)
   }
 
   func showToy() {
@@ -363,7 +429,7 @@ final class DesktopController: NSObject {
         let handle = handles[i]
         handle.setFrame(NSRect(x:x-r,y:y-r,width:2*r,height:2*r),display:true)
         handle.ignoresMouseEvents = NSEvent.pressedMouseButtons != 0
-        if !handle.isVisible { handle.orderFrontRegardless() }
+        show(handle)
       }
     }
   }
