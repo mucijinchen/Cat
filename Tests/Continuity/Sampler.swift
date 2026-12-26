@@ -53,6 +53,7 @@ struct Reading {
 final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label:"cat.test.samples",qos:.userInteractive)
     private var samples = [Reading]()
+    private var primed = false
     override init() { super.init(); samples.reserveCapacity(2400) }
     func stream(_ stream:SCStream, didStopWithError error:Error) {
         report("STOP "+error.localizedDescription)
@@ -90,6 +91,13 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         reading.end = ms()
+        // A process can be running long before the capture service has
+        // delivered a pixel. Keep all warm-up data, including any blanks.
+        // Emit this one-shot notification off the sample queue.
+        if !primed && reading.opacity > 0 {
+            primed = true
+            DispatchQueue.main.async { report("pixels ready") }
+        }
     }
     func write() {
         let readings = queue.sync { samples }

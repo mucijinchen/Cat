@@ -6,6 +6,13 @@ import WebKit
 extension CatApp {
     func checkIntegration() {
         Task { @MainActor in
+            // Synthetic input is time-sensitive even when the accessory
+            // app is in the background. Do not let App Nap coalesce the
+            // wheel sequence into a series of stops and fresh starts.
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],
+                reason:"Check Cat's native input and rendering cadence")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             var passed = true
             func check(_ ok:Bool, _ label:String) {
                 print(ok ? "✓" : "✕",label)
@@ -419,10 +426,34 @@ extension CatApp {
                 await wait(0.075)
             }
             w.send("audit.phase='翻滚'")
-            for i in 0..<144 {
-                desk.move("scroll",0,(i/18)%2 == 0 ? 32 : -32,at:NSPoint(x:next.x+24,y:next.y),leftPressed:false)
-                await wait(0.027)
+            // Pace real Swift -> WebKit inputs on a fixed clock. Repeated
+            // Task.sleep calls can accumulate scheduler delay past the
+            // controller's 160 ms end-of-scroll timeout on a slow host.
+            // Keep all 144 events and audit the actual input intervals.
+            let wheelTiming: (Int, Double, Double) = await withCheckedContinuation { done in
+                let pulse = DispatchSource.makeTimerSource(flags:.strict,queue:.main)
+                var index = 0
+                var first = 0.0, previous = 0.0, worst = 0.0
+                pulse.setEventHandler {
+                    let now = CACurrentMediaTime()
+                    if index == 0 { first = now }
+                    else { worst = max(worst,now-previous) }
+                    previous = now
+                    desk.move("scroll",0,(index/18)%2 == 0 ? 32 : -32,
+                              at:NSPoint(x:next.x+24,y:next.y),leftPressed:false)
+                    index += 1
+                    if index == 144 {
+                        pulse.setEventHandler {}
+                        pulse.cancel()
+                        done.resume(returning:(index,now-first,worst))
+                    }
+                }
+                pulse.schedule(deadline:.now(),repeating:.milliseconds(27),leeway:.milliseconds(1))
+                pulse.resume()
             }
+            print("滚动样本 \(wheelTiming.0) 个，用时 \(Int(wheelTiming.1*1000)) 毫秒，最大输入间隔 \(Int(wheelTiming.2*1000)) 毫秒")
+            check(wheelTiming.0 == 144 && wheelTiming.2 < 0.16,"滚动输入不中断")
+            await wait(0.027)
             await test(w,"sound.diagnostics().loops.includes('roll')","翻滚循环在播放")
             w.send("audit.phase='停止'")
             await wait(1.5)

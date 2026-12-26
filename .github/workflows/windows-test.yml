@@ -31,6 +31,14 @@ jobs:
           bash Scripts/check-app.sh
       - name: Exercise focus and Spaces without requesting capture permissions
         run: bash Tests/Continuity/run-continuity.sh --activation
+      - name: Check for a hosted screen capture session
+        run: |
+          if swift -e 'import CoreGraphics; import Darwin; exit(CGPreflightScreenCaptureAccess() ? 0 : 1)'; then
+            CONTINUITY_CASE=spin+hold bash Tests/Continuity/run-continuity.sh
+            CONTINUITY_CASE=run+hold bash Tests/Continuity/run-continuity.sh
+          else
+            echo "Hosted screen capture unavailable. Image timing needs a separate display test."
+          fi
       - name: Check AppKit compatibility mode
         run: .build/Cat.app/Contents/MacOS/Cat --self-check -CatUseAppKitSpaces YES
   windows:

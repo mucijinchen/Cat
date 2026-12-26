@@ -89,15 +89,20 @@ run_case() (
         echo "AppKit transitions verified (no screen metrics)"
         exit 0
     fi
-    # Avoid negotiating two capture sessions in lockstep. Each uses
-    # the actual sample clock, not this launch offset, for alignment.
-    "$work/SamplerB" "$peer" "$catpid" "$duration" > peer.log 2>&1 & second=$!
+    # Dispatch order does not imply attachment order. On a cold launch
+    # the second executable can beat the first by hundreds of milliseconds.
+    # Let the independent stream deliver foreground pixels before asking
+    # WindowServer for a second stream, and keep the complete warm-up logs.
+    "$work/SamplerB" "$peer" "$catpid" "$((duration+1))" > peer.log 2>&1 & second=$!
+    wait_for peer.log 'pixels ready' "$second"
     sleep 0.12
     "$work/SamplerA" live "$catpid" "$duration" > main.log 2>&1 & first=$!
-    wait_for main.log ' started ' "$first"
+    wait_for main.log 'pixels ready' "$first"
     wait_for peer.log ' started ' "$second"
-    # Exercise only once both streams have attached.
-    sleep 0.8
+    # Protect the first activation against cold WebKit, signing and
+    # capture start-up. This wait is outside the stimulus. Both streams
+    # still have to bracket all actions including the final window exit.
+    sleep 1.25
     "$work/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
     wait "$b"; b=
     local pid
