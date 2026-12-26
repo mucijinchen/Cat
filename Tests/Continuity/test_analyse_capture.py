@@ -106,7 +106,7 @@ class CaptureTest(unittest.TestCase):
         def check(gap, limit):
             files["test"] = "\n".join(["0 mode live base=1000", "0 wall 2000",
                                        "0 display 100", "1 refresh 120", "120 status 120 1",
-                                       *(frame(t, t) for t in [0, 70, 100, 100+gap, 170, 210, 240, 280])])
+                                       *(frame(t, int(t)) for t in [0, 70, 100, 100+gap, 170, 210, 240, 280])])
             cmd = ["analyse_capture", "test", "test", "--json", "--cues", "cues",
                    "--app-log", "app", "--max-action-gap-ms", str(limit), "--max-gap-ms", "90"]
             out = io.StringIO()
@@ -116,10 +116,11 @@ class CaptureTest(unittest.TestCase):
                 code = main()
             result = json.loads(out.getvalue())
             self.assertEqual(result["combined"]["image_gap"]["ms"], 70)
-            self.assertEqual(result["action"]["image_gap"]["ms"], gap)
+            self.assertAlmostEqual(result["action"]["image_gap"]["ms"], gap)
             self.assertEqual(result["app"]["draws"], 3)
             return code
         self.assertEqual(check(40, 40), 0)
+        self.assertEqual(check(40.0004, 40), 1)
         self.assertEqual(check(42, 40), 1)
         self.assertEqual(check(42, 42), 0)
 

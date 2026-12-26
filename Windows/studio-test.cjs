@@ -1,6 +1,6 @@
 // Exercise the actual studio routing, including deliveries queued by old frames.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const state={coat:'black',audio:true,volume:.7},sent=[],host=[];
+const state={...require('./state.cjs').defaults,coat:'black',audio:true,volume:.7},sent=[],host=[];
 let deliver,route;
 const elements={};
 const blank=()=>({dataset:{},previousElementSibling:{},classList:{toggle(){}},append(){},replaceChildren(){},
@@ -9,7 +9,7 @@ const context=vm.createContext({
  catHost:{send:(...m)=>host.push(m),receive:f=>deliver=f},
  chrome:{webview:{postMessage:v=>host.push(v)}},Option:class {},
  document:{body:blank(),querySelectorAll(){return []},getElementById:id=>elements[id]??=blank(),createElement:blank},
- addEventListener:(_,fn)=>route=(source,data)=>fn({source,data})
+ addEventListener:(k,fn)=>{if(k==='message')route=(source,data)=>fn({source,data:{route:elements.scene.src?.slice('scene.html'.length).split('#')[0],...data}})}
 });
 context.top=context.window=context;
 vm.runInContext(fs.readFileSync('Windows/studio.js','utf8'),context);
@@ -48,7 +48,7 @@ console.log('PASS 100 studio page cycles with delayed focus and audio messages')
  const on=(key,fn)=>events[key]=fn;
  const view={parent,location:{hash:'#play'},performance:{now:()=>0},innerWidth:800,innerHeight:600,
   CatClips:{names:['roll'],clips:{roll:{}}},document:{body:{style:{},addEventListener:on}},addEventListener:on,
-  muciPlay:{place(){},configure(){},cancel(){},trigger(){calls.push('roll')},meow(){calls.push('meow')},audioFocus:v=>calls.push('audio:'+v)},
+  muciDemoEnabled:()=>true,muciPlay:{visible(){},place(){},configure(){},cancel(){},trigger(){calls.push('roll')},meow(){calls.push('meow')},audioFocus:v=>calls.push('audio:'+v)},
   setTimeout(f){timers.add(f);return f},clearTimeout(f){timers.delete(f)}};
  view.window=view;
  vm.runInNewContext(fs.readFileSync('Windows/scene.js','utf8'),view);

@@ -12,6 +12,7 @@ function desktop(windows=false) {
     const canvas = surface();
     canvas.cloneNode = () => ({...surface(), toDataURL:()=>canvas.toDataURL()});
     const w = vm.createContext({
+        muciNativeMotion:!windows, muciMeasuring:true,
         performance:{now:()=>now}, innerWidth:800, innerHeight:600, devicePixelRatio:2,
         document:{querySelector:()=>canvas, body:{append:v=>{ball=v}},
             addEventListener:(type,f)=>{if(type==='visibilitychange')visibility.push(f)}},

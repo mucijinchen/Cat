@@ -41,6 +41,122 @@ enum ScreenMap {
     static func cocoaPoint(_ global: CGPoint, primary: CGRect) -> CGPoint {
         CGPoint(x:global.x,y:primary.maxY-global.y)
     }
+    static func viewport(for frame: CGRect, backingScale: CGFloat) -> String {
+        guard frame.width.isFinite, frame.width > 0, frame.height.isFinite, frame.height > 0,
+              backingScale.isFinite, backingScale > 0 else { return "null" }
+        return "{width:\(frame.width),height:\(frame.height),dpr:\(backingScale)}"
+    }
+}
+
+// Only a real down starts a gesture. Display-link samples may advance or end
+// that gesture, never adopt a button already held when the overlay reappears.
+struct DesktopGesture {
+  enum Target { case pointer, ball, tail }
+  init() {}
+  private var origin: CGPoint?
+  private var started: TimeInterval = 0
+  private var target: Target = .pointer
+  private var active = false
+  var onToy: Bool { origin != nil && target != .pointer }
+  var dragging: Bool { onToy && active }
+  var pressed: Bool { origin != nil }
+  var holding: Bool { active && !onToy }
+  private var temporaryOnMove = false
+
+  mutating func cancel() -> String {
+    defer { self = DesktopGesture() }
+    return active ? (onToy ? "cancel" : "release") : ""
+  }
+
+  mutating func sample(_ action: String, at p: CGPoint, down: Bool, now: TimeInterval,
+                       hit: Target = .pointer, allowDrag: Bool = true, temporary: Bool = false) -> String {
+    if action == "cancel" { return cancel() }
+    if action == "auxiliary" {
+      self = DesktopGesture()
+      return "right"
+    }
+    if action == "left" && down {
+      // A press begun with grabbing disabled remains a tap. Re-enabling
+      // dragging midway through that press must not manufacture a hold.
+      if hit == .pointer && !allowDrag {
+        self = DesktopGesture()
+        return "left"
+      }
+      origin = p
+      started = now
+      target = hit
+      temporaryOnMove = temporary && hit == .pointer
+      active = false
+      return onToy ? "" : "left"
+    }
+    guard let origin else { return action }
+    if !onToy && !allowDrag { return cancel() }
+    let moved = hypot(p.x - origin.x, p.y - origin.y) > 4
+    if !down {
+      defer { self = DesktopGesture() }
+      if active { return onToy ? "drop" : "release" }
+      return onToy && !moved ? "tap" : action
+    }
+    if !active && (moved || (!onToy && now >= started + 0.22)) {
+      // Legacy profiles can still drag out a temporary ball. A hold
+      // first, or a press outside an existing toy, never steals it.
+      if moved && temporaryOnMove { target = .ball }
+      active = true
+      switch target {
+      case .pointer: return "hold"
+      case .ball: return "drag"
+      case .tail: return "dragTail"
+      }
+    }
+    return action
+  }
+
+  // A button-up missed by the monitor or a long hold can first be observed
+  // in a wheel or secondary-button packet. Forward both parts in order.
+  mutating func commands(_ action: String, at p: CGPoint, down: Bool, now: TimeInterval,
+                         hit: Target, allowDrag: Bool, temporary: Bool = false) -> [String] {
+    let event = sample(action,at:p,down:down,now:now,hit:hit,allowDrag:allowDrag,temporary:temporary)
+    var result = event.isEmpty ? [] : [event]
+    if action != event && (action == "scroll" || action == "right" || action == "both") {
+      result.append(action)
+    }
+    return result
+  }
+}
+
+// Screen sleep and system sleep can nest. The first wake notification
+// must not restore a click target while the other reason is still active.
+struct DesktopPowerState {
+  var systemAsleep = false
+  var screensAsleep = false
+  var sleeping: Bool { systemAsleep || screensAsleep }
+}
+
+// The renderer sends "drawn" on its first frame and "fps" about every 3.5 s,
+// including during sleep. Two full reporting periods plus startup headroom
+// distinguish a stalled page from ordinary idle throttling.
+struct DesktopFrameWatch {
+  private var deadline: TimeInterval?
+  mutating func observe(at time: TimeInterval) { deadline = time + 10 }
+  mutating func suspend() { deadline = nil }
+  func expired(at time: TimeInterval) -> Bool {
+    guard let deadline else { return false }
+    return time >= deadline
+  }
+}
+
+// Use the same oval for the native event gate and for lock-on at mouse-down.
+// Leave a distant handle armed for the first click after a fast movement.
+enum ToyHitArea {
+  static func contains(_ p: CGPoint, in rect: CGRect) -> Bool {
+    guard !rect.isEmpty, rect.contains(p) else { return false }
+    let x = 2 * (p.x - rect.midX) / rect.width
+    let y = 2 * (p.y - rect.midY) / rect.height
+    return x*x + y*y <= 1
+  }
+  static func passesThrough(_ p: CGPoint, in rect: CGRect, pressed: Bool) -> Bool {
+    pressed || (rect.contains(p) && !contains(p, in:rect))
+  }
 }
 
 // Keep the first wheel event immediate. Send bursts at a fixed pointer
@@ -76,17 +192,23 @@ final class DesktopController: NSObject {
   private let onReading: (String) -> Void
   let panel = overlay(.zero, level: -1)
   let web = CursorWeb(frame:.zero,extra:"desktopUI")
-  private let handles = [overlay(.zero,level:0),overlay(.zero,level:0)]
+  let handles = [overlay(.zero,level:0),overlay(.zero,level:0)]
   private(set) var toyVisible = false
   private(set) var drawn = false
   private(set) var fps: String?
   private var screen: NSRect?
   private var previous: NSPoint?
+  private var gesture = DesktopGesture()
+  private var frames = DesktopFrameWatch()
+  private var toyEpoch: UInt64 = 0
+  private var configuredCoat: String?
+  private var configuredScale: Double?
+  private(set) var rendererError: String?
   private var wheel = ScrollBatch()
-  private var pressOrigin: NSPoint?
-  private var pressedAt = 0.0
-  private var longPress = false
-  private(set) var dragging = false
+  private var backingScale: CGFloat?
+  var dragging: Bool { gesture.dragging }
+  private var longPress: Bool { gesture.holding }
+  let mark = CursorMarker()
   private var timer: CADisplayLink?
   private var overlaySpace: OverlaySpace?
   private var visibilityCheck: DispatchWorkItem?
@@ -94,9 +216,12 @@ final class DesktopController: NSObject {
   private let spin = SpinPlayback()
   private var lastFrameGuard = -Double.infinity
   var usesOverlaySpace: Bool { overlaySpace != nil }
+  private var watchdog: Timer?
   private var monitors = [Any]()
   private var observers: [(NotificationCenter,NSObjectProtocol)] = []
-  private var sleeping = false, locked = false, excluded = false, running = false
+  private var power = DesktopPowerState()
+  private var sleeping: Bool { power.sleeping }
+  private var locked = false, excluded = false, running = false
   private var confirmed = false
   private var paused: Bool { !running || model.paused || sleeping || locked || excluded || model.insideLab }
   private var coat: String { model.config.choice }
@@ -112,14 +237,16 @@ final class DesktopController: NSObject {
     super.init()
     for handle in handles { handle.contentView = ToyHandle() }
     web.onReady = { [weak self] in
-      self?.syncOptions()
-      self?.refresh()
+      guard let self, self.running else { return }
+      self.syncOptions()
+      self.model.desktopBecameReady()
+      self.refresh()
     }
     web.onMessage = { [weak self] message in self?.received(message) }
     web.onFailure = { [weak self] error in
-      self?.restore()
-      self?.model.inputStatus = error
-      self?.onReading(error)
+      guard let self, self.running else { return }
+      self.rendererError = error
+      self.restore()
     }
     // During Mission Control, macOS can snapshot even a stationary panel
     // while WebKit continues drawing. A behind-window material keeps this
@@ -181,6 +308,10 @@ final class DesktopController: NSObject {
         observers.append((center,token))
     }
     watch(NSApplication.didChangeScreenParametersNotification) { d,_ in d.updateDisplay() }
+    watch(NSWindow.didChangeOcclusionStateNotification) { d,note in
+        guard let window = note.object as? NSWindow, window === d.panel else { return }
+        d.updateFrameWatch()
+    }
     watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in
       d.reconnect()
       d.protectFrames()
@@ -190,22 +321,19 @@ final class DesktopController: NSObject {
       d.protectFrames()
     }
     watch(NSWorkspace.didLaunchApplicationNotification,ws) { d,note in
-        guard d.model.config.launchReaction && !d.paused,
+        guard !d.testing, d.model.config.launchReaction && !d.paused,
               let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.activationPolicy == .regular, app != .current else { return }
         d.web.send("if(cat) cat.trigger('loading')")
     }
     watch(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,ws) { d,_ in d.applySettings() }
-    for name in [NSWorkspace.screensDidSleepNotification,NSWorkspace.willSleepNotification] {
-        watch(name,ws) { d,_ in d.sleeping = true; d.refresh() }
-    }
-    for name in [NSWorkspace.screensDidWakeNotification,NSWorkspace.didWakeNotification] {
-        watch(name,ws) { d,_ in d.sleeping = false; d.reconnect() }
-    }
+    watch(NSWorkspace.screensDidSleepNotification,ws) { d,_ in d.power.screensAsleep = true; d.refresh() }
+    watch(NSWorkspace.willSleepNotification,ws) { d,_ in d.power.systemAsleep = true; d.refresh() }
+    watch(NSWorkspace.screensDidWakeNotification,ws) { d,_ in d.power.screensAsleep = false; d.resumeSession() }
+    watch(NSWorkspace.didWakeNotification,ws) { d,_ in d.power.systemAsleep = false; d.resumeSession() }
     watch(NSWorkspace.sessionDidResignActiveNotification,ws) { d,_ in d.locked = true; d.refresh() }
-    watch(NSWorkspace.sessionDidBecomeActiveNotification,ws) { d,_ in d.locked = false; d.reconnect() }
-    evaluateFocus()
-    refresh()
+    watch(NSWorkspace.sessionDidBecomeActiveNotification,ws) { d,_ in d.locked = false; d.resumeSession() }
+    reconnect()
   }
 
   func applySettings() {
@@ -217,6 +345,14 @@ final class DesktopController: NSObject {
 
   private func syncOptions() {
     flushWheel()
+    if model.config.mark == .system { mark.clear() }
+    if !model.config.enabled(.drag) && gesture.pressed && !gesture.onToy { cancelGesture() }
+    if configuredCoat != coat || configuredScale != scale {
+      if configuredCoat != coat || gesture.onToy { cancelGesture() }
+      invalidateHandles()
+      configuredCoat = coat
+      configuredScale = scale
+    }
     web.send("window.muciScale=\(scale); desktopOptions(\(model.config.cursorOptions))")
   }
 
@@ -231,7 +367,7 @@ final class DesktopController: NSObject {
       // live desktop layer during that handoff. A session lock, sleep,
       // authentication UI or user exclusion never waits for this check.
       if login && activation && !explicit && !paused && panel.isVisible &&
-          !toyVisible && pressOrigin == nil {
+          !toyVisible && !gesture.pressed {
           guard loginCheck == nil else { return }
           wheel = ScrollBatch()
           let check = DispatchWorkItem { [weak self] in
@@ -264,12 +400,12 @@ final class DesktopController: NSObject {
   private func updateDisplay() {
     guard !paused, web.isReady else { return }
     if let screen, panel.frame == screen, panel.isVisible,
-       NSScreen.screens.contains(where: { $0.frame == screen }) { return }
+       NSScreen.screens.contains(where: { $0.frame == screen && $0.backingScaleFactor == backingScale }) { return }
     // Re-evaluate even a stationary pointer after a resolution change or
     // unplug. Bypass the cached bounds, which may refer to a removed screen.
     let point = testing ? previous ?? NSEvent.mouseLocation : NSEvent.mouseLocation
     previous = nil
-    move(at:point, leftPressed:testing ? pressOrigin != nil : nil, remap:true)
+    move(at:point, leftPressed:testing ? gesture.pressed : nil, remap:true)
   }
 
   // App activation can lead the actual Space change by several frames.
@@ -287,6 +423,16 @@ final class DesktopController: NSObject {
     evaluateFocus()
     refresh()
     verifyVisibility()
+  }
+
+  private func resumeSession() {
+    guard running, !locked, !sleeping else { return }
+    let previouslyExcluded = excluded
+    reconnect()
+    // AppModel resets the audio baseline itself on an exclusion transition.
+    if !previouslyExcluded && !excluded && !model.paused {
+      model.sound.resumeReactions()
+    }
   }
 
   func refresh() {
@@ -313,21 +459,27 @@ final class DesktopController: NSObject {
     visibilityCheck = nil
     timer?.isPaused = true
     wheel = ScrollBatch()
+    mark.clear()
+    backingScale = nil
+    suspendFrameWatch()
     panel.orderOut(nil)
-    handles.forEach { $0.orderOut(nil) }
+    invalidateHandles()
     previous = nil
-    pressOrigin = nil
-    longPress = false
-    dragging = false
+    gesture = DesktopGesture()
     screen = nil
     drawn = false
     fps = nil
 
-    onReading(paused ? "Cat · 桌面互动已暂停" : "Cat")
+    onReading(rendererError ?? (paused ? "Cat · 桌面互动已暂停" : "Cat"))
     if web.isReady {
       let transient = running && excluded && !model.paused && !model.insideLab && !locked && !sleeping
-      web.send(transient ? "muciStop(true)" : "muciStop()")
+      web.send("window.muciEpoch=\(toyEpoch); muciStop(\(transient))")
     }
+  }
+
+  func retryRenderer() {
+    guard running else { return }
+    web.retryRenderer()
   }
 
   func stop() {
@@ -339,6 +491,7 @@ final class DesktopController: NSObject {
     for (center,token) in observers { center.removeObserver(token) }
     observers.removeAll()
     restore()
+    web.stopRecovery()
     overlaySpace = nil
   }
 
@@ -351,13 +504,37 @@ final class DesktopController: NSObject {
   private func flushWheel() {
     if let script = wheel.drain() { web.send(script) }
   }
+  private var awaitingFrames: Bool {
+    !paused && web.isReady && screen != nil && panel.isVisible && panel.occlusionState.contains(.visible)
+  }
+  private func updateFrameWatch() {
+    guard awaitingFrames else { suspendFrameWatch(); return }
+    frames.observe(at:CACurrentMediaTime())
+    guard watchdog == nil else { return }
+    // Check independently of CADisplayLink. The display link can itself
+    // stop at the same time as WebKit after a monitor change.
+    let check = Timer(timeInterval:1,repeats:true) { [weak self] timer in
+      guard let self, self.watchdog === timer else { timer.invalidate(); return }
+      guard self.awaitingFrames else { self.suspendFrameWatch(); return }
+      if self.frames.expired(at:CACurrentMediaTime()) { self.web.reportStall() }
+    }
+    check.tolerance = 0.1
+    watchdog = check
+    RunLoop.main.add(check,forMode:.common)
+  }
+  private func suspendFrameWatch() {
+    frames.suspend()
+    watchdog?.invalidate()
+    watchdog = nil
+  }
   func previewSound(_ happy:Bool) {
     web.send("CatRig.coat='\(coat)'; " + (happy ? "sound.preview()" : "sound.meow(1)"))
   }
-  func meow(_ loud: Bool = true) {
-    guard running, !model.paused, !sleeping, !locked, !excluded, loginCheck == nil else { return }
-    if model.insideLab { model.lab?.volumeChanged(loud) }
-    else { web.send("if(cat) cat.meow(\(loud ? 1 : 0))") }
+  func meow(_ loud: Bool = true) { meow(loud ? 1 : 0, manual: true) }
+  func meow(_ level: Int, manual: Bool = false) {
+    guard running, loginCheck == nil, !testing || manual, !model.paused, !sleeping, !locked, !excluded else { return }
+    if model.insideLab { model.lab?.volumeChanged(level, manual: manual) }
+    else { web.send("window.muciMeow(\(level),\(manual))") }
   }
   private func event(_ e:NSEvent, global:Bool = false) {
     guard !testing, !paused, loginCheck == nil else { return }
@@ -365,13 +542,10 @@ final class DesktopController: NSObject {
       confirmed = true
       model.inputStatus = "已收到来自其他应用的鼠标事件。"
     }
-    if toyVisible && e.type == .leftMouseDown && handles.contains(where: { $0 === e.window }) {
-      web.send("tapBall()")
-    }
     // The mouse can already be elsewhere by the time a global monitor runs.
     // Use the actual event hotspot for a strike, then resume upstream polling.
     let point: NSPoint
-    if let window = e.window {
+    if !global, let window = e.window {
       point = window.convertPoint(toScreen:e.locationInWindow)
     } else if let q = e.cgEvent?.location, let main = NSScreen.screens.first {
       point = ScreenMap.cocoaPoint(q,primary:main.frame)
@@ -380,46 +554,61 @@ final class DesktopController: NSObject {
     case .scrollWheel: move("scroll", e.scrollingDeltaX, -e.scrollingDeltaY, at:point)
     case .leftMouseUp: move(at:point, leftPressed:false)
     case .leftMouseDragged: move(at:point, leftPressed:true)
-    case .leftMouseDown: move(e.modifierFlags.contains(.control) ? "right" : "left", at:point, leftPressed:true)
+    case .leftMouseDown:
+      move(e.modifierFlags.contains(.control) ? "auxiliary" : "left", at:point,
+           leftPressed:true, downWindow:global ? nil : e.window)
     case .rightMouseDown: move("right", at:point)
-    default: move("both", at:point)
+    case .otherMouseDown where e.buttonNumber == 2: move("both", at:point)
+    default: break
+    }
+  }
+
+  private func target(at p: CGPoint, window: NSWindow?) -> DesktopGesture.Target {
+    guard toyVisible, let i = handles.firstIndex(where: { $0 === window && $0.isVisible }) else {
+      return .pointer
+    }
+    guard ToyHitArea.contains(p, in:handles[i].frame) else { return .pointer }
+    return i == 0 ? .ball : .tail
+  }
+  private func cancelGesture() {
+    flushWheel()
+    let action = gesture.cancel()
+    if !action.isEmpty {
+      web.send("if(cat && lastMove) input(lastMove.x,lastMove.y,CatRig.coat,window.muciScale,'\(action)',0,0)")
+    }
+  }
+  private func invalidateHandles() {
+    toyEpoch &+= 1
+    for handle in handles {
+      handle.ignoresMouseEvents = true
+      handle.orderOut(nil)
     }
   }
   func move(
     _ action: String = "", _ dx: CGFloat = 0, _ dy: CGFloat = 0, at eventPoint: NSPoint? = nil,
-    leftPressed: Bool? = nil, remap: Bool = false
+    leftPressed: Bool? = nil, downWindow: NSWindow? = nil, remap: Bool = false
   ) {
     guard web.isReady, !paused, loginCheck == nil else { return }
     let p = eventPoint ?? NSEvent.mouseLocation
     let left = leftPressed ?? (NSEvent.pressedMouseButtons & 1 != 0)
-    let wasDragging = dragging, wasHeld = longPress
-    if left {
-      if let start = pressOrigin {
-        if hypot(p.x - start.x, p.y - start.y) > 4 { dragging = true }
-        else if !dragging && CACurrentMediaTime()-pressedAt >= 0.22 { longPress = true }
-      } else {
-        pressOrigin = p
-        pressedAt = CACurrentMediaTime()
-      }
-    } else {
-      dragging = false
-      longPress = false
-      pressOrigin = nil
-    }
-    guard p != previous || !action.isEmpty || dragging != wasDragging || longPress != wasHeld || (toyVisible && !left && handles[0].ignoresMouseEvents) else { return }
+    // Resume hit testing on button-up even if the pointer has not moved.
     if toyVisible {
-      for handle in handles where handle.ignoresMouseEvents != left { handle.ignoresMouseEvents = left }
+      let pressing = left || NSEvent.pressedMouseButtons > 1
+      for handle in handles where handle.isVisible {
+        let pass = ToyHitArea.passesThrough(p, in:handle.frame, pressed:pressing)
+        if handle.ignoresMouseEvents != pass { handle.ignoresMouseEvents = pass }
+      }
     }
+    guard remap || p != previous || !action.isEmpty || gesture.pressed else { return }
     let cached = remap ? nil : screen
     guard let frame = cached.flatMap({ ScreenMap.contains(p,in:$0) ? $0 : nil }) ??
       ScreenMap.frame(for:p,in:NSScreen.screens.map(\.frame)) else { return }
     let switched = screen != frame || remap
-    let batchScroll = !switched && p == previous && action == "scroll" &&
-        !dragging && !wasDragging && longPress == wasHeld
-    if !batchScroll { flushWheel() }
-    previous = p
+    var prepare = ""
     if switched {
+      flushWheel()
       stopMotion()
+      mark.clear()
       let movingAcrossDisplays = screen != nil && screen != frame
       screen = frame
       if panel.frame != frame {
@@ -427,22 +616,39 @@ final class DesktopController: NSObject {
         if panel.isVisible { overlaySpace?.keepLive(panel) }
       }
       show(panel)
-      handles.forEach { $0.orderOut(nil) }
-      if movingAcrossDisplays { web.send("muciStop()") }
+      updateFrameWatch()
+      invalidateHandles()
+      gesture = DesktopGesture()
+      // WKWebView's first layout and its backing-scale notification are
+      // asynchronous. Tell the renderer which physical viewport to await.
+      let dpr = NSScreen.screens.first(where: { $0.frame == frame })?.backingScaleFactor ?? panel.backingScaleFactor
+      backingScale = dpr
+      if movingAcrossDisplays { prepare = "muciStop(); " }
+      else if remap { prepare = "muciHideMark(); if(cat && lastMove) input(lastMove.x,lastMove.y,CatRig.coat,window.muciScale,'cancel',0,0); " }
+      prepare += "window.muciExpectedViewport=" + ScreenMap.viewport(for:frame,backingScale:dpr) + "; "
     }
+    if gesture.pressed && (action == "left" || action == "auxiliary") { cancelGesture() }
+    let hit = action == "left" ? target(at:p,window:downWindow) : .pointer
+    let wasDragging = gesture.dragging
+    let commands = gesture.commands(action, at:p, down:left, now:CACurrentMediaTime(),
+                                    hit:hit, allowDrag:model.config.enabled(.drag),
+                                    temporary:model.config.dragBall && !toyVisible)
+    guard switched || p != previous || !commands.isEmpty else { return }
+    let batchScroll = !switched && p == previous && commands == ["scroll"] &&
+        !gesture.pressed && !wasDragging
+    if !batchScroll { flushWheel() }
+    previous = p
+    mark.move(to:p,in:frame)
+    if wasDragging != gesture.dragging { invalidateHandles() }
     // Preserve the exact event coordinate in the local WebKit viewport.
-    let command: String
-    if dragging { command = "drag" }
-    else if wasDragging { command = "drop" }
-    else if longPress != wasHeld { command = longPress ? "hold" : "release" }
-    else { command = action }
-    let packet = "input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy))"
-    if batchScroll {
-      if let script = wheel.append(packet) { web.send(script) }
-    } else {
-      web.send(packet)
+    var input = prepare + "window.muciEpoch=\(toyEpoch); "
+    for command in (commands.isEmpty ? [""] : commands) {
+      input += "input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy));"
     }
-    if switched && toyVisible { web.send("pinBall(true)") }
+    if switched && toyVisible { input += " pinBall(true)" }
+    if batchScroll {
+      if let script = wheel.append(input) { web.send(script) }
+    } else { web.send(input) }
   }
 
   private func show(_ window: NSPanel) {
@@ -481,13 +687,16 @@ final class DesktopController: NSObject {
 
   func showToy() {
     guard !paused, loginCheck == nil else { return }
+    if gesture.onToy { cancelGesture() }
+    invalidateHandles()
     toyVisible = true
-    web.send("pinBall(true)")
+    web.send("window.muciEpoch=\(toyEpoch); pinBall(true)")
   }
   func hideToy() {
+    if gesture.onToy { cancelGesture() }
     toyVisible = false
-    handles.forEach { $0.orderOut(nil) }
-    web.send("pinBall(false)")
+    invalidateHandles()
+    web.send("window.muciEpoch=\(toyEpoch); pinBall(false)")
   }
 
   private static let motionKey = "Cat.motion"
@@ -547,26 +756,41 @@ final class DesktopController: NSObject {
   }
 
   private func received(_ info:String) {
-    guard !paused else { return }
-    if info.hasPrefix("spin ") {
-      // Only accept frames produced by the current renderer. The JS
-      // side ends playback before showing or dragging the ball.
+    guard !paused, web.isReady else { return }
+    if info.hasPrefix("mark ") {
+      if model.config.mark == .system || info == "mark off" { mark.clear() }
+      else if let screen, let point = previous { mark.accept(info, at:point, in:screen, view:web.superview) }
+    } else if info.hasPrefix("spin ") {
       spin.accept(info,in:web)
     } else if info.hasPrefix("motion ") {
       continueMotion(info)
     } else if info.hasPrefix("fps ") {
+      updateFrameWatch()
       fps = info
       onReading("Cat · " + info.replacingOccurrences(of:"worstMs",with:"最长帧间隔 (ms)"))
     } else if info == "drawn" {
+      updateFrameWatch()
       drawn = true
-    } else if info.hasPrefix("ball "), let screen, toyVisible, !dragging {
-      let data = info.split(separator:" ").dropFirst().compactMap { Double($0).map { CGFloat($0) } }
-      guard data.count == 5 && data.allSatisfy(\.isFinite) else { return }
+      if rendererError != nil {
+        rendererError = nil
+        onReading("Cat")
+      }
+    } else if info.hasPrefix("ball "), let screen, toyVisible, !gesture.dragging {
+      let parts = info.split(separator:" ")
+      guard parts.count == 7, UInt64(parts[1]) == toyEpoch else { return }
+      let data = parts.dropFirst(2).compactMap { Double($0).map { CGFloat($0) } }
+      guard data.count == 5, data.allSatisfy(\.isFinite), data[2] > 0 else { return }
       for (i, r) in [min(31, max(6,data[2]*0.83)),5].enumerated() {
         let x = screen.minX + data[i*3], y = screen.maxY - data[i*3+1]
         let handle = handles[i]
+        guard ScreenMap.contains(NSPoint(x:x,y:y),in:screen) else {
+          handle.ignoresMouseEvents = true
+          handle.orderOut(nil)
+          continue
+        }
         handle.setFrame(NSRect(x:x-r,y:y-r,width:2*r,height:2*r),display:true)
-        handle.ignoresMouseEvents = NSEvent.pressedMouseButtons != 0
+        handle.ignoresMouseEvents = ToyHitArea.passesThrough(previous ?? NSEvent.mouseLocation, in:handle.frame,
+                                                            pressed:gesture.pressed || NSEvent.pressedMouseButtons != 0)
         show(handle)
       }
     }

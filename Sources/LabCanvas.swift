@@ -1,6 +1,40 @@
 import AppKit
 import WebKit
 
+// A playground interaction belongs to its original button until the matching
+// release or cancellation. Other buttons cannot take over a moving toy.
+struct LabPointerCapture {
+    private(set) var owner: Int?
+    private var missingSince: TimeInterval?
+    var active: Bool { owner != nil }
+    mutating func begin(_ button: Int) -> Bool {
+        guard !active, (0...2).contains(button) else { return false }
+        owner = button
+        missingSince = nil
+        return true
+    }
+    mutating func end(_ button: Int) -> Bool {
+        guard owner == button else { return false }
+        cancel()
+        return true
+    }
+    mutating func cancel() {
+        owner = nil
+        missingSince = nil
+    }
+    func held(in buttons: Int) -> Bool {
+        guard let owner else { return false }
+        return (buttons & (1 << owner)) != 0
+    }
+    // AppKit's physical button state can precede dispatch of mouseUp. Keep
+    // ordinary fast throws intact while recovering a genuinely missing event.
+    mutating func missedRelease(buttons: Int, at time: TimeInterval) -> Bool {
+        guard active, !held(in: buttons) else { missingSince = nil; return false }
+        guard let missingSince else { self.missingSince = time; return false }
+        return time - missingSince >= 0.08
+    }
+}
+
 /// All native input stays inside this surface. CatCursor owns the animated layers.
 final class LabCanvas: LabDisplayView {
     private let model: AppModel
@@ -8,7 +42,11 @@ final class LabCanvas: LabDisplayView {
     private let mechanism: Bool
     private let web = CursorWeb(frame: .zero, extra: "play")
     private var configuration = ""
+    private(set) var configuredPet: String?
+    private var capture = LabPointerCapture()
     private var pendingDemo: LabDemo?
+    private var demoPet: String?
+    var hasActiveDemo: Bool { session.active != nil }
     private var failure: String?
     private var ballCenter = CGPoint.zero
     private var ballRadius: CGFloat = 0
@@ -80,12 +118,17 @@ final class LabCanvas: LabDisplayView {
         web.onReady = { [weak self] in
             guard let self else { return }
             failure = nil
+            web.isHidden = false
+            displayVisibilityChanged(isDisplaying)
             window?.invalidateCursorRects(for: self)
             if inside { applyCursor() }
             sync(force: true)
             updateAudio()
-            if initialized { place(mechanism ? mid : playPoint, resetToy: true) }
-            if let demo = pendingDemo {
+            if initialized {
+                place(currentPoint ?? (mechanism ? mid : playPoint), resetToy: true)
+                restoreOpening()
+            }
+            if initialized, isDisplaying, let demo = pendingDemo {
                 pendingDemo = nil
                 run(demo)
             }
@@ -95,8 +138,14 @@ final class LabCanvas: LabDisplayView {
         web.onFailure = { [weak self] reason in
             guard let self else { return }
             failure = reason
+            web.isHidden = true
+            capture.cancel()
+            grab = nil
+            ballRadius = 0
+            footReadings.removeAll()
             window?.invalidateCursorRects(for: self)
             session.active = nil
+            updateAudio()
             if inside { NSCursor.arrow.set() }
             needsDisplay = true
         }
@@ -123,6 +172,15 @@ final class LabCanvas: LabDisplayView {
         let options = "muciPlay.configure('\(c.choice)',\(c.cursorScale),\(layers),\(c.cursorOptions))"
         guard force || options != configuration else { return }
         configuration = options
+        if configuredPet != c.pet.id {
+            if demoPet != c.pet.id { pendingDemo = nil }
+            configuredPet = c.pet.id
+            // The new controller has no live grab and will publish its own
+            // ball location. Do not use hit areas from the old controller.
+            cancelCapture()
+            ballRadius = 0
+            footReadings.removeAll()
+        }
         web.send(options)
         needsDisplay = true
     }
@@ -152,14 +210,14 @@ final class LabCanvas: LabDisplayView {
     ]
 
     private func receive(_ message: String) {
-        guard message.hasPrefix("play "),
+        guard isDisplaying, message.hasPrefix("play "),
               let report = try? JSONDecoder().decode(Report.self, from: Data(message.dropFirst(5).utf8)) else { return }
         if let key = report.action, let (action, reason) = Self.states[key] {
 
             let status = LabStatus(action: action, speed: report.speed ?? 0, reason: reason)
             if session.status != status { session.status = status }
         }
-        if let ball = report.ball, ball.count == 3 {
+        if let ball = report.ball, ball.count == 3, ball.allSatisfy(\.isFinite), ball[2] > 0 {
             ballCenter = CGPoint(x: ball[0], y: bounds.height - ball[1])
             ballRadius = ball[2]
         }
@@ -173,14 +231,62 @@ final class LabCanvas: LabDisplayView {
         }
     }
 
+    func shutdown() {
+        invalidate()
+        if session.scene === self { session.scene = nil }
+        pendingDemo = nil
+        web.onReady = nil
+        web.onMessage = nil
+        web.onFailure = nil
+        web.stopRecovery()
+        web.removeFromSuperview()
+    }
+
+    override func displayVisibilityChanged(_ visible: Bool) {
+        web.send("muciPlay.visible(\(visible))")
+        if visible { restoreOpening() }
+        else { ballRadius = 0 }
+    }
+
+    private func restoreOpening() {
+        if isDisplaying, let start = openingAt, now - start < 1.28 {
+            web.send("muciPlay.loading(true)")
+        }
+    }
+
     override func displayTick() { updateScene() }
 
     override func lostFocus() {
-        web.send("muciPlay.cancel(); muciPlay.audioFocus(false)")
+        // A pending demo must not restart interaction after losing focus.
+        // Leaving it active would also send inputs on the next native tick.
+        pendingDemo = nil
+        if session.active != nil { session.active = nil }
+        web.send("muciPlay.cancel()")
+        capture.cancel()
         grab = nil
         fileMenu = nil
         markInside(false)
+        if immersive { window?.invalidateCursorRects(for: self) }
         if initialized { needsDisplay = true }
+    }
+
+    private var currentPoint: CGPoint? {
+        guard hasInteractionFocus, let window else { return nil }
+        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return visibleRect.contains(p) ? p : nil
+    }
+
+    override func gainedFocus() {
+        guard let window else { return }
+        if immersive { window.invalidateCursorRects(for: self) }
+        let point = currentPoint
+        markInside(point != nil)
+        if isDisplaying, initialized, web.isReady, let demo = pendingDemo {
+            pendingDemo = nil
+            run(demo)
+        } else if acceptsInput, let point {
+            web.send("muciPlay.move(\(xy(point)))")
+        }
     }
 
     override func updateTrackingAreas() {
@@ -200,31 +306,47 @@ final class LabCanvas: LabDisplayView {
     }, hotSpot: .zero)
     override func resetCursorRects() {
         super.resetCursorRects()
-        if immersive && web.isReady { addCursorRect(bounds, cursor: Self.blank) }
+        if immersive && hasInteractionFocus && web.isReady { addCursorRect(visibleRect, cursor: Self.blank) }
     }
     private func applyCursor() {
         if inside && immersive && web.isReady { Self.blank.set() } else { NSCursor.arrow.set() }
     }
+    // A demonstration can run while the pointer is over a button. Hold desktop
+    // playback only while this visible, focused scene owns the interaction.
     private func updateAudio() {
-        web.send("muciPlay.audioFocus(\(inside || session.active != nil))")
+        let active = hasInteractionFocus && web.isReady && (inside || capture.active || session.active != nil)
+        if active {
+            model.lab = self
+            model.insideLab = true
+        }
+        web.send("muciPlay.audioFocus(\(active))")
+        if !active && model.lab === self {
+            model.lab = nil
+            model.insideLab = false
+        }
     }
     private func markInside(_ value: Bool) {
-        guard value != inside else { return }
-        inside = value
-        model.insideLab = value
-        updateAudio()
-        if value { model.lab = self }
-        if immersive { applyCursor() }
+        let previous = inside
+        inside = value && hasInteractionFocus
+        if inside != previous || !value || model.lab !== self { updateAudio() }
+        if immersive && inside != previous { applyCursor() }
     }
 
     override func layout() {
         super.layout()
         web.frame = bounds
         guard bounds.width > 330, bounds.height > 172, bounds.size != lastSize else { return }
-        if !initialized { reset() }
+        if !initialized {
+            let waiting = demoPet == model.config.pet.id ? pendingDemo : nil
+            reset()
+            if let waiting { run(waiting) }
+        }
         else {
             panelOrigin = clampPanel(panelOrigin)
             fileMenu = nil
+            // Keep the WebKit (top-left) position valid until the next
+            // bounds report, even on fractional AppKit-only size changes.
+            ballCenter.y += bounds.height - lastSize.height
         }
         if mechanism {
             grid = NSBezierPath()
@@ -244,6 +366,7 @@ final class LabCanvas: LabDisplayView {
 
     func reset() {
         initialized = true
+        cancelCapture()
         sync()
         pendingDemo = nil
         place(mechanism ? mid : playPoint, resetToy: true)
@@ -265,11 +388,24 @@ final class LabCanvas: LabDisplayView {
         needsDisplay = true
     }
 
-    // Native frames are only needed for the virtual progress bar and demo inputs.
+    // Native ticks drive the progress bar, demos and lost-button checks.
     func updateScene() {
-        guard initialized, !isHiddenOrHasHiddenAncestor else { return }
+        guard initialized, isDisplaying, !isHiddenOrHasHiddenAncestor else { return }
         let t = now
-        if let demo = session.active { advance(demo, t) }
+        if capture.missedRelease(buttons: Int(NSEvent.pressedMouseButtons), at: t) {
+            cancelCapture()
+        }
+        if let demo = session.active {
+            // A replacement controller has already dropped its predecessor's
+            // grab. Its next native tick must not feed it the previous pet's
+            // simulated mouse path, file-open signal or late button-up.
+            if demo.canContinue(from: demoPet, in: model.config) {
+                advance(demo, t)
+            } else {
+                if demo == .loading { openingAt = nil }
+                manual()
+            }
+        }
         if let start = openingAt {
             setNeedsDisplay(panel)
             if t - start > 1.28 {
@@ -278,24 +414,25 @@ final class LabCanvas: LabDisplayView {
                 showContents = true
             }
         }
-        if openingAt == nil && session.active == nil { setDisplayRate(0) }
+        if openingAt == nil && session.active == nil && !capture.active { setDisplayRate(0) }
     }
 
-    func volumeChanged(_ loud:Bool) {
-        web.send("muciPlay.meow(\(loud ? 1 : 0))")
+    func volumeChanged(_ level: Int, manual: Bool = false) {
+        web.send("muciPlay.meow(\(level),\(manual))")
     }
+    func volumeChanged(_ loud: Bool) { volumeChanged(loud ? 1 : 0) }
 
-    private func meow(at t: Double) {
-        web.send("muciPlay.meow(\(volume > previousVolume ? 1 : 0))")
+    private func simulateVolume() {
+        volumeChanged(volume == 0 ? -1 : (volume > previousVolume ? 1 : 0))
         previousVolume = volume
     }
 
-    private func changeVolume(_ point: CGPoint, at t: Double) {
+    private func changeVolume(_ point: CGPoint) {
         let value = (min(1, max(0, (point.x - slider.minX) / slider.width)) * 100).rounded() / 100
         guard value != volume else { return }
         volume = value
         setNeedsDisplay(volumePlate)
-        meow(at: t)
+        simulateVolume()
     }
 
     private func openFile(at t: Double) {
@@ -329,7 +466,11 @@ final class LabCanvas: LabDisplayView {
     }
 
     func run(_ item: LabDemo) {
-        guard web.isReady else { pendingDemo = item; return }
+        guard item.available(in: model.config) else { return }
+        demoPet = model.config.pet.id
+        guard initialized, isDisplaying, web.isReady else { pendingDemo = item; return }
+        pendingDemo = nil
+        cancelCapture()
         let t = now
         grab = nil
         selected = nil
@@ -350,7 +491,9 @@ final class LabCanvas: LabDisplayView {
         case .move: break
         case .left, .right, .both:
             let side = item == .left ? "left" : item == .right ? "right" : "both"
-            web.send("muciPlay.down(\(xy(playPoint)),'\(side)')")
+            // A synthetic tap must never cross the ordinary hold threshold
+            // if the display link stalls while its paw is still animating.
+            web.send("muciPlay.down(\(xy(playPoint)),'\(side)');muciPlay.up(\(xy(playPoint)))")
         case .stretch:
             let p = CGPoint(x: bounds.width * 0.31, y: bounds.height * 0.39)
             web.send("muciPlay.down(\(xy(p)),'yarn')")
@@ -360,7 +503,7 @@ final class LabCanvas: LabDisplayView {
         case .roll: web.send("muciPlay.trigger('roll')")
         case .meow:
             volume = volume > 0.7 ? 0.38 : min(1, volume + 0.25)
-            meow(at: t)
+            simulateVolume()
         case .purr: web.send("muciPlay.trigger('purr360')")
         case .spin: web.send("muciPlay.trigger('spinFall')")
         case .rest: web.send("muciPlay.trigger('sit')")
@@ -386,10 +529,6 @@ final class LabCanvas: LabDisplayView {
                 finish = 2.1
             }
         case .left, .right, .both:
-            if age >= 0.32 && previewStep == 0 {
-                previewStep = 1
-                web.send("muciPlay.up(\(xy(playPoint)))")
-            }
             finish = 0.58
         case .stretch:
             if age < 1.10 {
@@ -426,11 +565,45 @@ final class LabCanvas: LabDisplayView {
         if session.active != nil {
             web.send("muciPlay.cancel()")
             session.active = nil
+            updateAudio()
         }
     }
 
     private func location(_ event: NSEvent) -> CGPoint {
         convert(event.locationInWindow, from: nil).kept(in: bounds, margin: 1)
+    }
+
+    private var acceptsInput: Bool {
+        initialized && isDisplaying && hasInteractionFocus && web.isReady
+    }
+    private func cancelCapture() {
+        guard capture.active else { return }
+        capture.cancel()
+        grab = nil
+        web.send("muciPlay.cancel()")
+        updateAudio()
+    }
+    private func beginCapture(_ button: Int) -> Bool {
+        guard acceptsInput else { return false }
+        if capture.active {
+            // A new down of the same button proves the old up was lost.
+            if capture.owner != button && capture.held(in: Int(NSEvent.pressedMouseButtons)) { return false }
+            cancelCapture()
+        }
+        guard capture.begin(button) else { return false }
+        grab = nil
+        markInside(true)
+        manual()
+        setDisplayRate(60)
+        return true
+    }
+    private func endCapture(_ button: Int, event: NSEvent) {
+        guard capture.end(button) else { return }
+        grab = nil
+        let raw = convert(event.locationInWindow, from: nil)
+        web.send("muciPlay.up(\(xy(location(event))))")
+        if !visibleRect.contains(raw) { web.send("muciPlay.leave()") }
+        markInside(visibleRect.contains(raw))
     }
     override func mouseEntered(with event: NSEvent) {
         markInside(true)
@@ -439,10 +612,11 @@ final class LabCanvas: LabDisplayView {
     override func mouseExited(with event: NSEvent) {
         markInside(false)
         menuHover = nil
-        web.send("muciPlay.leave()")
+        if !capture.active { web.send("muciPlay.leave()") }
         if fileMenu != nil || mechanism { needsDisplay = true }
     }
     override func mouseMoved(with event: NSEvent) {
+        guard acceptsInput, !capture.active else { return }
         markInside(true)
         let p = location(event)
         manual()
@@ -454,9 +628,16 @@ final class LabCanvas: LabDisplayView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if failure != nil {
+            if web.canRetry {
+                web.retryRenderer()
+                failure = "正在重新加载动画"
+                needsDisplay = true
+            }
+            return
+        }
+        guard beginCapture(0) else { return }
         let t = now, p = location(event)
-        manual()
-        markInside(true)
         needsDisplay = true
         if event.modifierFlags.contains(.control) {
             startRight(at: p)
@@ -496,7 +677,7 @@ final class LabCanvas: LabDisplayView {
             }
         } else if !mechanism && slider.insetBy(dx: -8, dy: -4).contains(p) {
             grab = .volume
-            changeVolume(p, at: t)
+            changeVolume(p)
             return
         } else if !mechanism {
             selected = fileAt(p)
@@ -522,36 +703,42 @@ final class LabCanvas: LabDisplayView {
         return min(2, Int((fileMenu.maxY - 5 - p.y) / 28))
     }
     override func rightMouseDown(with event: NSEvent) {
-        manual()
+        guard beginCapture(1) else { return }
         startRight(at: location(event))
     }
     override func otherMouseDown(with event: NSEvent) {
-        guard event.buttonNumber == 2 else { return }
-        manual()
+        guard event.buttonNumber == 2, beginCapture(2) else { return }
         web.send("muciPlay.down(\(xy(location(event))),'both')")
     }
     override func mouseDragged(with event: NSEvent) {
-        let t = now, p = location(event)
+        guard acceptsInput, capture.owner == 0 else { return }
+        let p = location(event)
         switch grab {
         case .yarn: break
         case .panel(let offset):
             setNeedsDisplay(panel.insetBy(dx: -24, dy: -24))
             panelOrigin = clampPanel(CGPoint(x: p.x - offset.x, y: p.y - offset.y))
             setNeedsDisplay(panel.insetBy(dx: -24, dy: -24))
-        case .volume: changeVolume(p, at: t)
+        case .volume: changeVolume(p)
         case nil: break
         }
         web.send("muciPlay.move(\(xy(p)),true)")
     }
-    override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
-    override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
-    override func mouseUp(with event: NSEvent) {
-        web.send("muciPlay.up(\(xy(location(event))))")
-        grab = nil
+    private func dragAuxiliary(_ button: Int, event: NSEvent) {
+        guard acceptsInput, capture.owner == button else { return }
+        web.send("muciPlay.move(\(xy(location(event))),true)")
     }
-    override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
-    override func otherMouseUp(with event: NSEvent) { mouseUp(with: event) }
+    override func rightMouseDragged(with event: NSEvent) { dragAuxiliary(1, event: event) }
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber == 2 { dragAuxiliary(2, event: event) }
+    }
+    override func mouseUp(with event: NSEvent) { endCapture(0, event: event) }
+    override func rightMouseUp(with event: NSEvent) { endCapture(1, event: event) }
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { endCapture(2, event: event) }
+    }
     override func scrollWheel(with event: NSEvent) {
+        guard acceptsInput else { return }
         manual()
         web.send("muciPlay.scroll(\(xy(location(event))),\(event.scrollingDeltaX),\(-event.scrollingDeltaY))")
     }
@@ -614,6 +801,9 @@ final class LabCanvas: LabDisplayView {
         }
         if let failure {
             LabInk.text(failure, x: mid.x, y: mid.y, ink: .secondaryLabelColor, align: .center)
+            if web.canRetry {
+                LabInk.text("点按画布重试", x: mid.x, y: mid.y - 24, ink: .labelColor, align: .center)
+            }
         }
     }
 

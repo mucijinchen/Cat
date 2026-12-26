@@ -1,22 +1,23 @@
 (()=>{
- let state,ball=false;
- addEventListener('error',()=>catHost.send('renderFailed'));
+ let state;
  catHost.receive(m=>{
-   if(m.stop){muciStop();if(!m.state)sound.set(false)}
+   if(m.stop){window.muciBusy(false);muciStop();if(!m.state)sound.set(false)}
+   // stopCat clears the old viewport. Install the target dimensions after
+   // that reset and before the host's first pointer sample starts the RAF.
+   if(m.viewport)window.muciExpectedViewport=m.viewport;
    if(m.state){
      state=m.state; window.muciScale=state.scale;
      desktopOptions(state);
    }
    if(m.input){
      const [x,y,a,dx,dy]=m.input;
-     const hadBall=ball&&!!yarn;
      input(x,y,state.coat,state.scale,a,dx,dy);
-     // Switching species rebuilds the controller and clears its toy layer.
-     if(hadBall&&!yarn)pinBall(true);
    }
-   if('toy' in m){ball=m.toy;pinBall(ball)}
-   if('voice' in m)cat?.meow(m.voice);
+   if('busy' in m)window.muciBusy(m.busy);
+   if('toy' in m)pinBall(m.toy);
+   if('voice' in m)window.muciMeow(m.voice,m.preview===true);
  });
- addEventListener('resize',()=>{cat?.setBounds(innerWidth,innerHeight);if(ball)pinBall(true)});
+ // desktop.js and desktopUI.js update bounds on the next animation frame.
+ // Re-pinning here would discard the ball's position and velocity.
  catHost.send('ready');
 })();

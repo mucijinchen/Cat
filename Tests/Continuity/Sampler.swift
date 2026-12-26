@@ -136,7 +136,10 @@ Task { @MainActor in
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
         }
         let cadence = RefreshLog()
-        let link = screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
+        // A second ProMotion display link and a second 60/120 Hz
+        // capture contend with the compositor during full-screen exit.
+        // Keep the refresh diagnostic solely on the display stream.
+        let link = independent ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
         let hz = Float(max(1,screen?.maximumFramesPerSecond ?? 60))
         link?.preferredFrameRateRange = CAFrameRateRange(minimum:min(hz,60),maximum:hz,preferred:hz)
         link?.add(to:.main,forMode:.common)
@@ -148,22 +151,23 @@ Task { @MainActor in
         config.captureResolution = .nominal
         config.ignoreShadowsSingleWindow = true
         config.ignoreShadowsDisplay = true
-        let divisor = independent ? 4 : 3
+        let divisor = independent ? 5 : 4
         config.width = display.width/divisor
         config.height = display.height/divisor
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Limit duplicate display requests on ProMotion. The independent
-        // stream observes original 60 Hz poses at their own cadence.
-        config.minimumFrameInterval = CMTime(value:1,timescale:independent ? 60 : CMTimeScale(hz))
+        // Never throttle the display path below the panel's peak
+        // refresh rate. The independent path only needs to witness
+        // gaps, using real window samples on its own clock.
+        config.minimumFrameInterval = CMTime(value:1,timescale:independent ? 30 : CMTimeScale(hz))
         config.backgroundColor = CGColor.clear
-        config.queueDepth = 8
+        config.queueDepth = independent ? 4 : 5
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream
         try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
         try await stream.startCapture()
-        report("mode \(args[1]) base="+String(format:"%.3f",clock*1000))
+        report("mode \(args[1]) base="+String(format:"%.6f",clock*1000))
         report("wall "+String(format:"%.1f",wall))
         report("started \(window.windowID) \(config.width)x\(config.height)")
         try await Task.sleep(nanoseconds:UInt64(duration*1e9))

@@ -37,7 +37,8 @@ if stationary {
     }
     // Bracket the actual requests using the same monotonic clock as Sampler.
     later(0.6) {log("begin"); activate(true)}
-    let full = args[1]=="full"
+    let extra: Double = args[1] == "hold" ? 2.35 : 0
+    let full = args[1] == "full" || args[1] == "hold"
     if full {
         for (name,event) in [(NSWindow.didEnterFullScreenNotification,"entered"),
                              (NSWindow.didExitFullScreenNotification,"exited")] {
@@ -48,14 +49,14 @@ if stationary {
             later(t) {activate(i==1)}
             later(t+1) {log("full-active "+String(window.isOnActiveSpace))}
         }
-        later(6.55) {
+        later(6.55 + extra) {
             log("exit")
             if window.styleMask.contains(.fullScreen) {window.toggleFullScreen(nil)}
         }
     } else {
         for i in 1...10 {later(0.6+Double(i)*0.72) {activate(i%2==0)}}
     }
-    later(8.8) {
+    later(8.8 + extra) {
         window.orderOut(nil)
         later(0.25) {log("end"); exit(0)}
     }

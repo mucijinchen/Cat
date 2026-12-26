@@ -1,0 +1,7 @@
+# Keep checksum-pinned source identical on macOS and Windows checkouts.
+Vendor/Original/** text eol=lf
+Vendor/CatCursor/** text eol=lf
+Vendor/CatCursor/Assets/** -text
+Resources/paws.js text eol=lf
+Tests/OriginalOverlay.html text eol=lf
+Scripts/*.sh text eol=lf

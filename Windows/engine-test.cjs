@@ -11,7 +11,7 @@ function view(name,hash=''){
  Object.assign(body,{addEventListener:(key,f)=>{e[key]=f},setPointerCapture:id=>captured.add(id),
   hasPointerCapture:id=>captured.has(id),releasePointerCapture:id=>captured.delete(id)});
  const canvas=surface(),parent={postMessage:m=>msg.push(m)};
- const w=vm.createContext({console,location:{hash},parent,document:{body,querySelector:()=>canvas,createElement:surface},
+ const w=vm.createContext({console,Path2D:class {moveTo(){} ellipse(){}},location:{hash},parent,document:{body,querySelector:()=>canvas,createElement:surface},
   addEventListener:(key,f)=>{e[key]=f},innerWidth:1024,innerHeight:640,devicePixelRatio:1.25,
   catHost:{send:(...v)=>msg.push(v),receive:f=>{accept=f}},requestAnimationFrame:f=>{fn=f;return 1},
   performance:{now:()=>t},cancelAnimationFrame:()=>{fn=null},setInterval(){},clearTimeout(){},setTimeout(){}});
@@ -23,12 +23,26 @@ function view(name,hash=''){
 const desktop=view('desktop'),play=view('scene','#play'),bones=view('scene','#joints'),sheet=view('scene','#sheet');
 for(const v of [desktop,play,bones,sheet]){
  for(const {id} of desktop.run('CatModels').flatMap(a=>a.variants)){
-  v.send({state:{...config,coat:id}});
+  v.send({state:{...config,coat:id,mark:'paw',stripes:{orange:{on:true,ink:'#1c7fc4'}}}});
   if(v===desktop)v.send({input:[450,270,'',0,0]});
   v.step();assert.equal(v.run('CatRig.coat'),id);
+  assert.equal(v.run('CatRig.COATS.orange.stripe'),'#1c7fc4');
+  assert.match(v.run('PawPrints.match(CatRig.coat)'),/^#[0-9a-f]{6}$/i);
  }
  assert(v.draws()>0);
 }
+const disabled=['click','drag','scroll','shake','purr','rest','meow'];
+for(const v of [play,bones]){
+ v.send({state:{...config,off:disabled}});
+ const mask=Array.from(v.msg.filter(m=>m.disabledDemos).at(-1).disabledDemos);
+ assert.deepEqual(mask.map((off,i)=>off?i:-1).filter(i=>i>=0),[3,5,6,7,8,9,10,11,12,13,14,15]);
+ const count=v.msg.length;
+ for(const trigger of [3,6,10,11,12,13,14,15])v.send({trigger});
+ v.send({simulate:1});
+ assert.equal(v.msg.length,count,'disabled demo must not take audio focus');
+ v.send({state:config});assert(!v.msg.filter(m=>m.disabledDemos).at(-1).disabledDemos.some(Boolean));
+}
+console.log('PASS actual demo flags on both interactive pages, disabled commands preserve audio focus');
 for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  sheet.send({index:i,direction,active:false,bone:true});sheet.send({step:1});sheet.send({step:-1});
 }
@@ -51,11 +65,13 @@ for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  e.pointermove({...p,buttons:0}); // no up, capture still reported
  assert(!run('held')&&!captured.size);
  e.pointerleave({...p,buttons:0});assert(!inside());
- // A chorded mouse releases the primary button through pointermove.
- const chord=grip();
- e.pointermove({...chord,buttons:3});assert(run('held'));
+ const chord=grip();e.pointermove({...chord,buttons:3});
+ assert(run('held')&&captured.has(1));
  e.pointermove({...chord,buttons:2});assert(!run('held')&&!captured.size);
  e.pointerup({...chord,button:2,buttons:0});assert(!run('held'));
+ e.pointerdown({...chord,button:3,buttons:8});assert(!run('held')&&!captured.size);
+ const late=grip();e.pointerup({...late,buttons:0,button:2});
+ assert(!run('held')&&!captured.size&&!inside());
  const gone=grip();captured.clear();e.pointerleave(gone);
  assert(!run('held')&&!inside());
  grip();play.send({state:{...config,coat:'mainecoon'}});
@@ -98,14 +114,14 @@ for(const coat of ['black','mainecoon','orange']){
  desktop.send({state:{...config,coat}});
  desktop.send({input:[450,270,'',0,0]});desktop.step();
  assert(desktop.run('!!yarn && !ballCanvas.hidden'),coat+' lost the pinned ball');
- if(coat==='black')assert(desktop.run('yarn===originalBall'));
+ assert(desktop.run('yarn===originalBall'),'changing species must retain the parked ball');
 }
 desktop.send({toy:false});
 assert(desktop.run('!yarn && ballCanvas.hidden'));
 const motion=desktop.run('CatConfig.tracker')(({x,y},action,dx,dy)=>desktop.send({input:[x,y,action,dx,dy]}));
 const start={x:450,y:270},end={x:465,y:270};
 motion.step(start,'left');motion.step(end);desktop.step();
-assert(desktop.run('held'));
+assert(desktop.run("!held&&!yarn&&cat.state==='stretch'"),'ordinary movement must not spawn a toy');
 motion.step(end,'left');motion.step(end,'up');
 assert(desktop.run('!held'));
 for(let i=0;i<90;i++)desktop.step();
@@ -122,4 +138,4 @@ for(let i=0;i<360;i++){
  if(pitch)dir=Math.sign(pitch);
 }
 assert.equal(flips,11);desktop.send({stop:true});assert(desktop.run('cat===null'));
-console.log('4 surfaces × 66 coats, 16 actions × 8 directions, 360 rolling frames, pause passed',flips);
+console.log('4 surfaces × 66 coats with paw matching and custom stripes, 16 actions × 8 directions, 360 rolling frames, pause passed',flips);

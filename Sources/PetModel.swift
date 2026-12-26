@@ -4,6 +4,7 @@ struct PetModel {
     let title: String
     let scale: Double
     let variants: [(id: String, title: String)]
+    var id: String { variants[0].id == "black" ? "cat" : variants[0].id }
     static let all: [PetModel] = [
         PetModel(title:"短毛猫",scale:1,variants:[("black","黑色"),("orange","橘色"),("cat-grey","灰色"),("cat-white","白色"),("cat-cream","奶油"),("cat-brown","棕色")]),
         PetModel(title:"缅因猫",scale:1.1,variants:[("mainecoon","棕虎斑"),("mainecoon-silver","银虎斑"),("mainecoon-red","红色"),("mainecoon-smoke","烟黑"),("mainecoon-blue","蓝色"),("mainecoon-white","白色")]),
@@ -35,7 +36,16 @@ extension CatConfig {
         default: return pet.title
         }
     }
+    func choice(for animal: PetModel) -> String {
+        if pet.id == animal.id { return choice }
+        if let key = last[animal.id], animal.variants.contains(where: { $0.id == key }) { return key }
+        return animal.variants[0].id
+    }
     mutating func select(_ id: String) {
+        guard let target = PetModel.all.first(where: { $0.variants.contains { $0.id == id } }) else { return }
+        let current = pet.id
+        last[current] = choice
+        last[target.id] = id
         black = id == "black"
         variant = ["black","orange"].contains(id) ? nil : id
     }

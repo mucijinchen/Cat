@@ -33,7 +33,7 @@ struct {
  int count=0,last=-1;
  void send(const wchar_t* value){
   ++count;
-  last=!wcscmp(value,L"{\"voice\":1}")?1:!wcscmp(value,L"{\"voice\":0}")?0:-1;
+  last=!wcscmp(value,L"{\"voice\":1}")?1:!wcscmp(value,L"{\"voice\":0}")?0:!wcscmp(value,L"{\"voice\":-1}")?VolumeGate::animationOnly:-1;
   assert(last!=-1);
  }
 } desk;
@@ -70,11 +70,11 @@ int main(){
   // A paused app can resume well inside the 1 s endpoint discovery interval.
   // Changes while inactive must not trigger a sound or invert its direction.
   readAfter(1100);
-  paused=i%3==0;locked=i%3==1;enabled=i%3!=2;
+  paused=i%2==0;locked=!paused;
   endpoint.level=i%2?.9f:.1f;
   readAfter(50);
   assert(!gate.valid&&desk.count==i);
-  paused=locked=false;enabled=true;
+  paused=locked=false;
   readAfter(50);
   assert(gate.valid&&gate.level==endpoint.level&&desk.count==i);
   endpoint.level=.5f;
@@ -101,11 +101,24 @@ int main(){
  readAfter(450);
  assert(desk.count==103&&desk.last==0);
  endpoint.muted=true;readAfter(800);
- assert(desk.count==104&&desk.last==0);
+ assert(desk.count==104&&desk.last==VolumeGate::animationOnly);
  endpoint.muted=false;readAfter(30);
  assert(desk.count==105&&desk.last==1);
+ // Disabling Cat's audio still allows silent reactions. The native flags
+ // handler refreshes the baseline both ways to discard an old device event.
+ const int count=desk.count;
+ for(int i=0;i<101;i++){
+  enabled=false;gate.reset(clockMs,false);volume(true);
+  endpoint.level=.25f;readAfter(50,true);
+  assert(desk.count==count+i*2+1&&desk.last==VolumeGate::animationOnly);
+  endpoint.level=.9f;
+  enabled=true;gate.reset(clockMs,false);volume(true);
+  assert(desk.count==count+i*2+1&&gate.level==.9f);
+  endpoint.level=.45f;readAfter(100,true);
+  assert(desk.count==count+i*2+2&&desk.last==0);
+ }
  unbind();
- puts("PASS 101 first volume changes after resume, output switch, polling, mute and unmute");
+ puts("PASS 101 resume cycles, 101 silent/re-enable cycles, output switch, polling, mute and unmute");
 }
 '''
 

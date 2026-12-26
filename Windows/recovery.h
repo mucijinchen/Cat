@@ -1,0 +1,30 @@
+#pragma once
+#include <stdint.h>
+
+// Timer numbers are per HWND. Keep Explorer recovery and WebView probes
+// independent of page reloads, even when all four are pending.
+enum ViewTimer : unsigned {
+ TrayRetry=7, ProbeTimeout=8, RetryView=9, ReadyTimeout=10
+};
+struct PageRecovery {
+ bool pending=false,recreate=false;
+ unsigned attempts=0;
+ uint64_t start=0;
+ // Another failure of a scheduled page may require a stronger repair,
+ // but cannot move an existing timer or grant extra attempts.
+ unsigned queue(uint64_t now,bool hard){
+  recreate|=hard;
+  if(pending)return 0;
+  if(!attempts||now-start>=60000){start=now;attempts=0;}
+  pending=true;
+  return attempts>=2?0:(attempts?1500:350);
+ }
+ bool begin(uint64_t now,bool manual=false){
+  if(!pending)return false;
+  if(manual){start=now;attempts=0;recreate=true;}
+  if(attempts>=2)return false;
+  if(attempts++)recreate=true;
+  pending=false;
+  return true;
+ }
+};

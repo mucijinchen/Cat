@@ -19,6 +19,7 @@ code = driver[:driver.index('int main()')] + r'''
 #include <limits.h>
 #include "input.h"
 #define lstrcmpW wcscmp
+#define ARRAYSIZE(a) (sizeof(a)/sizeof(*(a)))
 using UINT=unsigned;
 using HMONITOR=int*;
 struct POINT{long x,y;};
@@ -46,9 +47,15 @@ HMONITOR MonitorFromPoint(POINT p,int){return id+(p.x<0);}
 bool GetMonitorInfoW(HMONITOR,MONITORINFO* m){m->rcMonitor=screen;return valid;}
 bool SetWindowPos(int,int,long,long,long,long,int){++moves;return positioned;}
 UINT GetDpiForWindow(int){return dpi;}
-double x,y;
+double x,y,viewWidth,viewHeight,viewDPI;
+bool cursorBusy,insideStudio;
+void sampleBusy(){}
+void StringCchPrintfW(wchar_t* buf,int,PCWSTR,double w,double h,double ratio){
+ buf[0]='x';buf[1]=0;viewWidth=w;viewHeight=h;viewDPI=ratio;
+}
 int changed;
-void StringCchPrintfW(wchar_t* buf,int,PCWSTR,double a,double b,PCWSTR,int,int,int fresh){
+void StringCchPrintfW(wchar_t* buf,int,PCWSTR,double a,double b,PCWSTR,int,int,int fresh,PCWSTR viewport){
+ if((bool)viewport[0]!=(bool)fresh)abort();
  buf[0]=0;x=a;y=b;changed=fresh;
 }
 constexpr int SW_HIDE=0,SW_SHOWNOACTIVATE=1;
@@ -60,7 +67,8 @@ bool IsIconic(int){return minimized;}
 int GetForegroundWindow(){return foreground;}
 WaveChannel channels[2];
 bool owner[2];
-''' + section('void sample(PCWSTR action,int dx,int dy){', 'void wheel(') + \
+''' + section('void inside(bool value){','WPARAM pendingInfo;') + \
+    section('void sample(PCWSTR action,int dx,int dy){', '// Inspect only the shared Windows') + \
     section('void setActive(bool on){', 'void sessionChanged()') + r'''
 void packet(bool main,PCWSTR s){
 ''' + section(' if(!wcsncmp(s,L"pcm:"', ' if(testing&&main&&!wcsncmp(s,L"probe:"') + \
@@ -82,11 +90,13 @@ int displays(){
  poll();EXPECT(desk.sends==1);
  dpi=144;poll();
  EXPECT(desk.sends==2&&x==200&&y==100&&changed);
+ EXPECT(viewWidth==960&&viewHeight==600&&viewDPI==1.5);
  poll();EXPECT(desk.sends==2);
  sample(L"left",0,0);EXPECT(leftButton.down&&!changed);
  // WM_DPICHANGED invalidates the last position, even on the same monitor.
  previous.x=LONG_MIN;dpi=120;poll();
  EXPECT(changed&&!leftButton.down&&x==240&&y==120);
+ EXPECT(viewWidth==1152&&viewHeight==720&&viewDPI==1.25);
  puts("PASS stationary cross-monitor recovery after invalid size, query, positioning and DPI");
  return 0;
 }

@@ -77,26 +77,61 @@
     // CatCursor's yaw is measured from the viewer (+z), while the first item
     // of Cat's picker is right (+x) and the next item is upper right.
     const yawFor = direction => ((direction + 6) % 8 - 4) * Math.PI / 4;
-    const sample = (index, seconds, direction) => {
+    const sample = (index, seconds, direction, stepping, endHold) => {
         const clip = clipAt(index), yaw = yawFor(direction);
         const turns = seconds / clip.duration;
-        const pose = clip.pose(turns - Math.floor(turns), yaw);
+        let phase = turns - Math.floor(turns);
+        // The detailed viewer holds one-shot clips on the final pose.
+        // Old hosts send frame i at i/N, newer ones at i/(N-1). Keep
+        // the grid and still-image export on their own continuous clocks.
+        const hold = !clip.loop && endHold > 0;
+        if (hold) {
+            const span = clip.duration + endHold;
+            let local = seconds % span;
+            if (seconds >= span && span-local <= 4*Number.EPSILON*seconds) local=0;
+            phase = Math.min(1, local / clip.duration);
+        }
+        if (stepping && clip.frames > 1) {
+            const frameIndex = hold ? Math.round(phase*(clip.frames-1))
+                             : Math.min(clip.frames-1, Math.floor(phase*clip.frames+1e-8));
+            phase = frameIndex / (clip.loop ? clip.frames : clip.frames-1);
+        }
+        const pose = clip.pose(phase, yaw);
         pose.root.yaw += yaw;
         return pose;
     };
 
     // Stable framing across a whole clip (including the top of a raised tail
     // and floating effects). All dimensions below are in the rig's own units.
-    function drawClip(ctx, index, seconds, direction, black, joints, rect) {
+    function drawClip(ctx, index, seconds, direction, black, joints, rect, outlineBlack = state?.outlineBlack, stepping = false, endHold = 0) {
         const {x, y, width, height} = rect;
         const name = CatClips.names[index];
-        const top = name === 'meow' ? 139 : name === 'purr360' ? 116
-                  : name === 'roll' ? 77 : name === 'sleep' ? 87 : 106;
-        const bottom = name === 'run' ? 40 : name === 'roll' ? 28 : 36;
-        const scale = Math.min(width / 202, height / (top + bottom));
         const coat = typeof black === 'string' ? black : black ? 'black' : 'orange';
         CatRig.coat=coat; CatClips.animal=CatRig.animal;
-        const pose = sample(index, seconds, direction);
+        // Account for the taller silhouettes after applying breed scale.
+        // Reserve the same space for the whole animation so that an ear or
+        // a raised tail never causes the camera to move between frames.
+        // A rabbit's turn and spiders' raised legs reach their highest
+        // point between the usual quarter-frame samples.
+        const headroom = CatRig.animal === 'rabbit' && name === 'purr360' ? 9
+                       : CatRig.animal === 'tarantula' && name === 'spinFall' ? 18
+                       : CatRig.animal === 'widow' && name === 'spinFall' ? 12
+                       : CatRig.animal === 'widow' && name === 'pawBoth' ? 6
+                       : CatRig.animal === 'mainecoon' ? 15
+                       : CatRig.animal === 'siamese' ? 11
+                       : CatRig.animal === 'widow' && name === 'roll' ? 5 : 0;
+        const top = headroom + (name === 'meow' ? 139 : name === 'purr360' ? 116
+                  : name === 'roll' ? 77 : name === 'sleep' ? 87 : 106);
+        // The forward fall of a rabbit and the Maine Coon's two-paw
+        // strike reach below the usual floor. Keep the camera fixed per clip.
+        const bottom = CatRig.animal === 'rabbit' && name === 'spinFall' ? 45
+                     : CatRig.animal === 'mainecoon' && name === 'pawBoth' ? 42
+                     : name === 'run' ? 40 : name === 'roll' ? 28 : 36;
+        // A side-facing Maine Coon can also reach the lateral tile edge
+        // when the window is narrow. Keep its 1.1× scale in wider tiles.
+        const span = CatRig.animal === 'mainecoon' ? 224 : 202;
+        const scale = Math.min(width / span, height / (top + bottom));
+        const pose = sample(index, seconds, direction, stepping, endHold);
         ctx.save();
         ctx.beginPath();
         ctx.rect(x, y, width, height);
@@ -104,6 +139,7 @@
         CatRig.draw(ctx, pose, {
             x: x + width / 2, y: y + height / 2 + (top - bottom) * scale / 2,
             scale: scale * Math.min(1.12,CatRig.ANIMALS[CatRig.animal].scale || 1), coat, debug: joints,
+            outline: coat==='black' ? outlineBlack===true : undefined,
             view: [x, y, x + width, y + height]
         });
         ctx.restore();
@@ -120,7 +156,7 @@
     const previous = [];
     function paint(now, force) {
         const s = state;
-        if (!s) return;
+        if (!s || !(s.width>0 && s.height>0)) return;
         const elapsed = s.elapsed + (s.playing ? Math.max(0, now - origin) * s.rate / 1000 : 0);
         const {width, height, direction, black, joints} = s;
         const dpr = window.devicePixelRatio || 1;
@@ -135,7 +171,7 @@
         if (force || s.action >= 0) brush.clearRect(0, 0, width, height);
         if (s.action >= 0) {
             drawClip(brush, s.action, elapsed, direction, black, joints,
-                     {x: 12, y: 12, width: width - 24, height: height - 58});
+                     {x: 12, y: 12, width: width - 24, height: height - 58}, s.outlineBlack, !s.playing, s.endHold);
             return;
         }
         for (let i = 0; i < CatClips.names.length; ++i) {
@@ -156,10 +192,22 @@
         paint(now, false);
         if (state?.playing) frame = requestAnimationFrame(animate);
     }
+    // A paused gallery has no RAF. Changing display scale without changing
+    // the window's CSS dimensions may not dispatch a resize event.
+    let resolution;
+    function watchResolution() {
+        resolution?.removeEventListener?.('change',watchResolution);
+        resolution = null;
+        if (!state || typeof matchMedia !== 'function') return;
+        resolution = matchMedia('(resolution: '+devicePixelRatio+'dppx)');
+        resolution.addEventListener?.('change',watchResolution);
+        if (ratio !== devicePixelRatio && layer) paint(performance.now(),true);
+    }
     window.muciSheet = next => {
         cancelAnimationFrame(frame);
         state = next;
-        if (!state) return;
+        if (!state) { watchResolution(); return; }
+        window.muciStripes?.(state.stripes);
         if (!layer) {
             layer = document.querySelector('canvas');
             layer.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
@@ -168,12 +216,27 @@
         }
         origin = performance.now();
         paint(origin, true);
+        if (!resolution) watchResolution();
         if (state.playing) frame = requestAnimationFrame(animate);
     };
 
     // A standalone canvas makes the PNG independent of screen resolution,
     // window visibility, the currently selected action and the user's coat.
-    window.muciOverview = labels => {
+    window.muciOverview = (labels, outlineBlack = state?.outlineBlack, stripes = state?.stripes) => {
+        // Export may run on a sheet already showing a different pet. Restore
+        // its actual palette even on failure or when exporting from a play view.
+        const coat = CatRig.coat, animal = CatClips.animal;
+        const before = CatColours.cat.map(key => [CatRig.COATS[key], CatRig.COATS[key].stripe]);
+        try {
+            window.muciStripes?.(stripes);
+            return renderOverview(labels, outlineBlack);
+        } finally {
+            for (const [entry, stripe] of before) entry.stripe = stripe;
+            CatRig.coat = coat;
+            CatClips.animal = animal;
+        }
+    };
+    function renderOverview(labels, outlineBlack) {
         const image = document.createElement('canvas');
         image.width = 2880;
         image.height = 2016;
@@ -190,7 +253,7 @@
         ctx.fillRect(0, 0, 1440, 1008);
         text('Cat', 32, 52, 32, 700, '#242424');
         text('动作图鉴', 182, 53, 24, 500, '#242424');
-        text('橘色虎斑   /   黑猫      ·      16 个动作', 1408, 53, 17, 500, '#666', 'right');
+        text('橘猫   /   黑猫      ·      16 个动作', 1408, 53, 17, 500, '#666', 'right');
         const fractions = [.3, .14, .22, .64, .46, .7, .6, .46,
                            .48, .48, .48, .63, .19, .55, .35, .46];
         for (let i = 0; i < CatClips.names.length; ++i) {
@@ -205,9 +268,9 @@
             for (const black of [false, true]) {
                 drawClip(ctx, i, fractions[i] * clipAt(i).duration, 5, black, false,
                          {x: r.x + r.width / 2 + (black ? 0 : -158), y: r.y + 39,
-                          width: 158, height: r.height - 47});
+                          width: 158, height: r.height - 47}, outlineBlack);
             }
         }
         return image.toDataURL('image/png');
-    };
+    }
 })();

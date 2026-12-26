@@ -11,7 +11,7 @@ if (-not $IsWindows -or -not [Environment]::Is64BitProcess -or $env:GITHUB_ACTIO
 $Installer = (Resolve-Path -LiteralPath $Installer).ProviderPath
 $Payload = (Resolve-Path -LiteralPath $Payload).ProviderPath
 $files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force)
-if ($files.Count -ne 39) { throw "Expected 39 release files, found $($files.Count)" }
+if ($files.Count -ne 40) { throw "Expected 40 release files, found $($files.Count)" }
 $app = Join-Path $env:LOCALAPPDATA 'Programs\Cat'
 $exe = Join-Path $app 'Cat.exe'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Cat.lnk'
@@ -44,6 +44,9 @@ function Install-Cat {
     if (-not $info.DisplayName -or -not $info.DisplayVersion -or -not $info.UninstallString) {
         throw 'Incomplete uninstall registration'
     }
+    if ($info.DisplayVersion -ne (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion) {
+        throw 'The installer version does not match Cat.exe'
+    }
     if (!(Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $desktop)) {
         throw 'Expected a Start Menu shortcut and no desktop shortcut'
     }
@@ -57,7 +60,7 @@ function Install-Cat {
             throw "Payload mismatch in $relative"
         }
     }
-    Write-Host "PASS installed $($info.DisplayVersion), shortcuts and all 39 SHA-256 checks"
+    Write-Host "PASS installed $($info.DisplayVersion), shortcuts and all 40 SHA-256 checks"
 }
 
 function Uninstall-Cat {

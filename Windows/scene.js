@@ -1,95 +1,155 @@
 (()=>{
- const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage(data,'*');
+ const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage({...data,route:location.search},'*');
  const clips=CatClips.names.map(n=>CatClips.clips[n]);
  let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,capture=null;
- let blocked=false,demoTimer=null;
- const foreground=()=>parent.document?.hasFocus?.()!==false;
+ let blocked=false,buttonMask=0;
  const duration=()=>index<0?4:clips[index].duration;
- const clock=()=>elapsed+(active?(performance.now()-origin)*rate/1000:0);
+ const endHold=()=>index>=0&&clips[index].loop===false ? .6 : 0;
+ const clock=()=>elapsed+(active&&!blocked?(performance.now()-origin)*rate/1000:0);
+ // Keep grid time unbounded. The 4-second slider is a readout, not a
+ // shared duration for all 16 clips. Match LabSheet.swift's 60 Hz steps.
+ const position=t=>{
+   const d=duration(),span=d+endHold(),r=t%span;
+   const local=t>0&&span-r<=4*Number.EPSILON*t?0:r<0?r+span:r;
+   return Math.min(local,d);
+ };
+ // The two endpoints of a one-shot are both frames. Looping clips do
+ // not duplicate their initial frame at the right edge of the slider.
+ const sampleIndex=(u,n)=>Math.min(n-1,endHold()?Math.round(u*(n-1)):Math.floor(u*n+1e-8));
+ const sampleTime=(i,n)=>i===(n-1)&&endHold()?duration():i*duration()/(endHold()?n-1:n);
+ function frameStep(delta){
+   if(index<0){
+     const next=(Math.floor(elapsed*60+1e-8)+delta)/60;
+     return next<0?position(next):next;
+   }
+   const n=clips[index].frames,d=duration();
+   const i=sampleIndex(position(elapsed)/d,n);
+   return sampleTime((i+delta%n+n)%n,n);
+ }
+ let progressTimer;
+ function progress(){post({progress:position(clock())/duration()})}
+ function pauseSheet(){
+   if(progressTimer!=null)clearInterval(progressTimer);
+   progressTimer=undefined;
+   muciSheet(null);
+ }
  function repaint(){
-  muciSheet({width:innerWidth,height:innerHeight,elapsed,playing:active,rate,action:index,direction,black:state.coat,joints:bone});
+  if(blocked)return;
+  if(progressTimer==null)progressTimer=setInterval(progress,60);
+  muciSheet({width:innerWidth,height:innerHeight,elapsed,endHold:endHold(),playing:active,rate,action:index,direction,black:state.coat,joints:bone,outlineBlack:state.outlineBlack,stripes:state.stripes});
  }
  function reset(){muciPlay.place(innerWidth*.43,innerHeight*.5,true)}
  function cancelDrag(){
    const id=capture;
-   capture=null;
+   capture=null;buttonMask=0;
    if(id!=null&&document.body.hasPointerCapture(id))document.body.releasePointerCapture(id);
    muciPlay.cancel();
  }
- // Claim the native route before starting samples, release it after stopping.
- function routeSound(v){
-   if(v)post({inside:true});
-   muciPlay.audioFocus(v);
-   if(!v)post({inside:false});
+ // Do not let a demo and the desktop play over one another. A stale timer
+ // must never re-enable sound after the window loses focus.
+ const foreground=()=>parent.document?.hasFocus?.()!==false;
+ let demoTimer,ownsAudio=false;
+ function ownership(active){
+   if(active===ownsAudio)return;
+   ownsAudio=active;
+   if(active)post({inside:true});
+   muciPlay.audioFocus(active);
+   if(!active)post({inside:false});
  }
  function listen(v){
-   clearTimeout(demoTimer);demoTimer=null;
-   focus=v;routeSound(v);
+   if(v&&!state)return;
+   clearTimeout(demoTimer);demoTimer=undefined;
+   focus=v;
    if(!v)cancelDrag();
+   ownership(v);
  }
  addEventListener('message',e=>{
   if(e.source!==parent)return;
   const m=e.data,first=!state;
   // A delayed hover must not reclaim focus while the host has the scene
   // hidden. The first real movement after restore will claim it again.
-  if(!sheet){
-   const changed='blocked'in m&&blocked!==m.blocked;
-   if(changed)blocked=m.blocked;
-   if((changed&&blocked)||m.cancel)listen(false);
+  const changed='blocked'in m&&blocked!==m.blocked;
+  if(changed){
+   if(sheet){elapsed=clock();origin=performance.now()}
+   blocked=m.blocked;
+   if(sheet){
+     if(blocked)pauseSheet();
+   }else{
+     if(blocked)listen(false);
+     muciPlay.visible(!blocked);
+   }
   }
+  if(!sheet&&m.cancel)listen(false);
   if(m.cancel&&!m.state)return;
   if((capture!=null||demoTimer!=null)&&(m.reset||m.state&&m.state.coat!==state.coat))listen(false);
   if(m.state)state=m.state;
   if(!state)return;
+  if(m.deactivate){if(!sheet)listen(false);return}
   if(sheet){
    elapsed=clock();origin=performance.now();
    if('index'in m){index=m.index;elapsed=0}
    if('rate'in m)rate=m.rate;
    if('direction'in m)direction=m.direction;
    if('bone'in m)bone=m.bone;
-   if('active'in m)active=m.active;
-   if('time'in m)elapsed=Math.min(.999999,m.time)*duration();
-   if(m.step){
-     const n=index<0?240:clips[index].frames;
-     elapsed=((Math.floor((elapsed%duration())/duration()*n+.00001)+m.step+n)%n)*duration()/n;
+   if('active'in m){
+     // Keep a partially elapsed end hold so Resume does not replay it.
+     if(active&&!m.active&&(!endHold()||position(elapsed)<duration()))elapsed=frameStep(0);
+     active=m.active;
    }
-   if(m.export){
+   if('time'in m){
+     const n=index<0?240:clips[index].frames;
+     elapsed=sampleTime(sampleIndex(Math.max(0,m.time),n),n);
+   }
+   if(m.step)elapsed=frameStep(m.step);
+   if(m.export&&!blocked){
      const zh=['站立','走路','奔跑','坐下','加载','趴下','睡觉','醒来','左爪','右爪','双爪','转晕摔倒','呼噜转身','拉伸','喵叫','翻滚'];
-     post({png:muciOverview(CatClips.names.map((n,i)=>[zh[i],n]))});
+     post({png:muciOverview(CatClips.names.map((n,i)=>[zh[i],n]),state.outlineBlack,state.stripes)});
    }
    repaint();return;
   }
   if(m.state){
     muciPlay.configure(state.coat,state.scale,page==='joints'?{joints:true,path:true,targets:true}:null,state);
     if(first)reset();
+    post({disabledDemos:CatClips.names.map(name=>!window.muciDemoEnabled(name))});
   }
   if(blocked)return;
   if(m.reset)reset();
-  // A queued demo may arrive after WM_ACTIVATE cancelled the scene.
-  // The isolated, muted self-check can run without keyboard focus.
   if(!state.test&&!foreground())return;
-  if('voice'in m)muciPlay.meow(m.voice);
+  if('voice'in m)muciPlay.meow(m.voice,m.preview===true);
   if(m.trigger!=null||'simulate'in m){
-    clearTimeout(demoTimer);routeSound(true);
+    const clip='simulate'in m?'meow':CatClips.names[m.trigger];
+    if(!clip||!window.muciDemoEnabled(clip))return;
+    if(capture!=null)cancelDrag();
+    ownership(true);
     if('simulate'in m)muciPlay.meow(m.simulate);else muciPlay.trigger(CatClips.names[m.trigger]);
-    demoTimer=setTimeout(()=>{demoTimer=null;if(!focus)routeSound(false)},2500);
+    clearTimeout(demoTimer);demoTimer=setTimeout(()=>{demoTimer=undefined;ownership(focus)},2500);
   }
  });
  if(sheet){
-   addEventListener('resize',()=>{if(state){elapsed=clock();origin=performance.now();repaint()}});
-   addEventListener('click',e=>{if(index<0)post({select:Math.floor(e.clientY/innerHeight*4)*4+Math.floor(e.clientX/innerWidth*4)})});
-   setInterval(()=>post({progress:(clock()%duration())/duration()}),60);
+   addEventListener('resize',()=>{if(state&&!blocked){elapsed=clock();origin=performance.now();repaint()}});
+   addEventListener('pagehide',pauseSheet);
+   addEventListener('click',e=>{
+     if(blocked||!state||index>=0)return;
+     // Match the inset and gutters in Resources/sheet.js, not just quadrants.
+     function cell(value,extent){
+       const width=(extent-2-3*8)/4;
+       if(width<=0||value<1||value>=extent-1)return -1;
+       const local=value-1,i=Math.floor(local/(width+8));
+       return local-i*(width+8)<width?i:-1;
+     }
+     const x=cell(e.clientX,innerWidth),y=cell(e.clientY,innerHeight);
+     if(x>=0&&y>=0)post({select:y*4+x});
+   });
  }else{
    document.body.style.cssText='margin:0;width:100vw;height:100vh;overflow:hidden';
+   // Windows can send hover and wheel packets to an inactive window.
+   // Do not immediately reclaim audio after the host's deactivation.
    // Only the pointer that started a grip may move or release it. A
    // missing pointerup can be detected on the next uncaptured hover.
-   // A click can activate the window before the document receives focus.
-   // Guard only passive input so the first click and releases still work.
    const ours=e=>!blocked&&(capture==null?e.isPrimary!==false:e.pointerId===capture);
-   let button;
-   const gripping=e=>capture!=null&&(e.buttons&[1,4,2][button])&&document.body.hasPointerCapture(capture);
+   const gripping=e=>capture!=null&&(e.buttons&buttonMask)!==0&&document.body.hasPointerCapture(capture);
    const outside=e=>e.clientX<0||e.clientX>=innerWidth||e.clientY<0||e.clientY>=innerHeight;
-   document.body.addEventListener('pointerenter',e=>{if(ours(e)&&foreground())listen(true)});
+   document.body.addEventListener('pointerenter',e=>{if(foreground()&&ours(e))listen(true)});
    document.body.addEventListener('pointerleave',e=>{if(ours(e)&&!gripping(e))listen(false)});
    addEventListener('blur',()=>listen(false));
    addEventListener('pagehide',()=>listen(false));
@@ -101,19 +161,19 @@
      try{document.body.setPointerCapture(e.pointerId)}
      catch{listen(false);return}
      if(!document.body.hasPointerCapture(e.pointerId)){listen(false);return}
-     capture=e.pointerId;button=e.button;listen(true);
+     capture=e.pointerId;buttonMask=[1,4,2][e.button];listen(true);
      const b=yarn?.center(),hit=b&&Math.hypot(b.x-e.clientX,b.y-e.clientY)<yarn.b.r+7;
      muciPlay.down(e.clientX,e.clientY,hit&&e.button===0?'yarn':['left','both','right'][e.button]);
    });
-   addEventListener('pointerup',e=>{
-     if(capture!==e.pointerId)return;
-     if(e.button!==button)cancelDrag();
-     else{capture=null;muciPlay.up(e.clientX,e.clientY)}
-     if(outside(e))listen(false);
-   });
+   addEventListener('pointerup',e=>{if(capture!==e.pointerId)return;
+    // Pointer-up can describe a different button if the initial one was
+    // released during a chord. Never throw a toy from that late packet.
+    if(e.button!==-1&&e.button!==undefined&&[1,4,2][e.button]!==buttonMask){listen(false);return}
+    capture=null;buttonMask=0;muciPlay.up(e.clientX,e.clientY);
+    if(outside(e))listen(false)});
    addEventListener('pointercancel',e=>{if(ours(e))listen(false)});
    addEventListener('pointermove',e=>{
-     if(!cat||!ours(e)||!foreground())return;
+     if(!cat||!foreground()||!ours(e))return;
      if(capture!=null&&!gripping(e)){
        if(outside(e)){listen(false);return}
        cancelDrag();

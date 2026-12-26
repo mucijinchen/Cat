@@ -2,9 +2,11 @@
 // The animation loop, pointer handling, drag/drop and ball rendering are desktop.js.
 (() => {
     'use strict';
-    const report = text => webkit.messageHandlers.status.postMessage(text);
+    window.muciDesktop = true;
+    const report = text => muciPostStatus(text);
     const upstreamDraw = drawYarn;
-    let pinned = false, marker = false, state, lastBox;
+    let pinned = false, marker = false, lastBox;
+    let savedToy, toyScale, toyWidth, toyHeight;
     // Keep Cat near the center of its transparent surface. AppKit moves
     // the surface to the intended coordinates independently of WebKit's
     // paint commits. Clamp the shift to keep the whole yarn canvas in view.
@@ -20,7 +22,7 @@
     // Its pointer, position and input never reach the live cat.
     let spin = null;
     function canPlay() {
-        return !reduced && !marker && !held && !pinned && !yarn &&
+        return !reduced && !marker && !held && !pinned && !yarn && scaleNow === scaleGoal &&
             document.hidden === false && !!canvas.toDataURL;
     }
     function stopSpin() {
@@ -88,17 +90,17 @@
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
             g.save();
-            g.translate(-p.originX,-p.originY);
             // Only the pose comes from the preview. Use the live camera.
-            CatRig.draw(g,next.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,viewportWidth,viewportHeight]});
+            CatRig.draw(g,next.pose,{x:p.x-p.originX,y:p.y-p.originY,scale:p.scale,
+                view:[-p.originX,-p.originY,viewportWidth-p.originX,viewportHeight-p.originY]});
             g.restore();
             if (!sendPose(buffer,time,p)) return stopSpin();
             sent++;
         }
         if (!sent) report(['spin origin',p.originX,p.originY].join(' '));
     }
-    if (!window.chrome?.webview) {
-        window.desktopSpin = {active:() => spin !== null, begin:beginSpin, advance:advanceSpin};
+    if (window.muciNativeMotion && !window.chrome?.webview) {
+        window.desktopSpin = {active:() => spin !== null, begin:beginSpin, advance:advanceSpin, stop:stopSpin};
         window.desktopMotion = moveSurface;
     }
     function moveSurface(p,t) {
@@ -143,7 +145,7 @@
         if (parked) clearTimeout(parked.timeout);
         parked = null;
     }
-    if (!window.chrome?.webview) window.resumeSpin = (scale) => {
+    if (window.desktopMotion) window.resumeSpin = (scale) => {
         const saved = parked;
         forgetSpin();
         if (!saved || saved.until < performance.now() || saved.scale !== scale ||
@@ -157,6 +159,7 @@
         forgetSpin();
         stopSpin();
         previous = null;
+        wakeFrame();
         muciSettings(options);
         marker = options.debug;
         reduced = options.reduced;
@@ -173,14 +176,15 @@
         if (parked) parked.timeout = setTimeout(forgetSpin,100);
         pinned = false;
         reported = false;
-        state = lastBox = null;
+        savedToy = lastBox = null;
         frameCount = started = worst = 0;
     };
     // WebKit can defer requestAnimationFrame across a Space switch even
     // when visibility never changes. Protect the *pending* frame as well
     // as later ones. A second notification must not starve the first draw.
     function protectFrames(duration) {
-        if (!cat || document.hidden !== false || window.chrome?.webview) return;
+        if (!cat || !window.desktopMotion || document.hidden !== false || window.chrome?.webview) return;
+        wakeFrame();
         const now = performance.now();
         const wasIdle = now >= recoverUntil;
         recoverUntil = Math.max(recoverUntil, now + duration);
@@ -204,26 +208,40 @@
     });
     window.pinBall = show => {
         stopSpin();
+        wakeFrame();
         previous = null;
         pinned = show;
+        savedToy = null;
         lastBox = null;
         if (!show) {
             if (held) cat.drop();
-            held = false;
+            held = tailHeld = false;
             yarn = null;
             ballCanvas.hidden = true;
             return;
         }
         if (!cat || held) return;
+        const scale = window.muciScale || scaleGoal || 0.78;
+        const width = window.muciExpectedViewport?.width || innerWidth;
+        const height = window.muciExpectedViewport?.height || innerHeight;
+        // Defer placing the ball until the WebView has a usable size.
+        // drawYarn retries a pinned request on the first visible frame.
+        if (width <= 0 || height <= 0) return;
         yarn = createYarn();
-        const scale = window.muciScale || 0.78;
-        yarn.bounds(0, innerWidth, 0, innerHeight, scale, true);
+        yarn.bounds(0, width, 0, height, scale, true);
         const b = yarn.b;
-        const px = Math.min(innerWidth - 65, Math.max(65, lastMove.x + (lastMove.x > innerWidth/2 ? -98 : 98)));
-        const pz = (Math.min(innerHeight - 50, Math.max(65, lastMove.y + 36)) + b.r*cos)/sin;
+        const px = Math.min(width - 65, Math.max(65, lastMove.x + (lastMove.x > width/2 ? -98 : 98)));
+        const pz = (Math.min(height - 50, Math.max(65, lastMove.y + 36)) + b.r*cos)/sin;
         for (const t of b.tail) { t.x += px-b.x; t.z += pz-b.z; }
         b.x = px; b.z = pz;
         released = performance.now();
+    };
+    window.muciToyHit = (x,y) => {
+        if (!pinned || !yarn || held || ballCanvas.hidden || lastBox == null) return null;
+        const b=yarn.b, c=yarn.center(), t=b.tail[b.tail.length-1];
+        if (Math.hypot(x-c.x,y-c.y)<=Math.min(31,Math.max(6,b.r*.83))) return 'body';
+        if (Math.hypot(x-t.x,y-t.z*sin)<=5) return 'tail';
+        return null;
     };
     window.tapBall = () => {
         if (pinned && yarn && !held) yarn.push(260, -240, 110);
@@ -233,10 +251,6 @@
         ctx.beginPath(); ctx.moveTo(x-5,y); ctx.lineTo(x+5,y); ctx.moveTo(x,y-5); ctx.lineTo(x,y+5); ctx.stroke();
     }
     drawYarn = function(p,dt,now) {
-        if (state !== p.state) {
-            state = p.state;
-
-        }
         if (marker) {
             const originX = p.originX, originY = p.originY;
             cross(p.hotspot.x-originX,p.hotspot.y-originY,'#ed4662');
@@ -250,11 +264,29 @@
                 }
             }
         }
-        if (pinned && yarn && !held) released = now;
+        // A change of animal replaces the controller and clears the shared yarn.
+        // Retain only a pinned, released toy. Never restore an in-progress grab.
+        if (pinned && !held) {
+            if (!yarn) {
+                if (savedToy) yarn = savedToy;
+                else window.pinBall(true);
+                lastBox = null;
+            }
+            if (yarn && (savedToy !== yarn || toyScale !== p.scale ||
+                         toyWidth !== innerWidth || toyHeight !== innerHeight)) {
+                yarn.bounds(0,innerWidth,0,innerHeight,p.scale,false);
+                toyWidth = innerWidth;
+                toyHeight = innerHeight;
+                toyScale = p.scale;
+                lastBox = null;
+            }
+            savedToy = yarn;
+            released = now;
+        } else savedToy = null;
         upstreamDraw(p,dt,now);
         if (pinned && yarn && !held) {
             const b = yarn.b, end = b.tail[b.tail.length-1], center = yarn.center();
-            const box = [center.x,center.y,b.r,end.x,end.z*sin].map(Math.round).join(' ');
+            const box = [window.muciEpoch ?? 0,center.x,center.y,b.r,end.x,end.z*sin].map(Math.round).join(' ');
             if (box !== lastBox) { report('ball ' + box); lastBox = box; }
         } else lastBox = null;
     };

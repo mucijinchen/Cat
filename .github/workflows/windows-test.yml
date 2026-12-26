@@ -1,15 +1,17 @@
 name: Cat desktop integration
 on:
   push:
-    branches: [windows-port]
+    branches: [main, windows-port, integrate-r5]
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   macos:
     runs-on: macos-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Test the universal release archive
@@ -18,7 +20,7 @@ jobs:
           ditto -x -k dist/Cat.zip .build
           codesign --verify --deep --strict .build/Cat.app
           .build/Cat.app/Contents/MacOS/Cat --self-check
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Build and test the current macOS sources
@@ -27,15 +29,19 @@ jobs:
           export OUTPUT_DIR="$RUNNER_TEMP/current-cat"
           SKIP_OVERVIEW=1 bash Scripts/build.sh
           bash Scripts/check-app.sh
+      - name: Exercise focus and Spaces without requesting capture permissions
+        run: bash Tests/Continuity/run-continuity.sh --activation
+      - name: Check AppKit compatibility mode
+        run: .build/Cat.app/Contents/MacOS/Cat --self-check -CatUseAppKitSpaces YES
   windows:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Install verified Zig compiler
@@ -73,6 +79,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/studio-test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node Windows/reliability-test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Windows/volume-test.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Windows/native-test.py
@@ -93,16 +101,22 @@ jobs:
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
           Expand-Archive -LiteralPath dist/Cat-Windows-x64.zip -DestinationPath unpacked
+          $version = (Get-Item unpacked/Cat/Cat.exe).VersionInfo.ProductVersion
+          if (!(Select-String -LiteralPath unpacked/Cat/web/model.js -SimpleMatch ('window.CatVersion="' + $version + '";'))) { throw 'Native and UI versions do not match' }
           if (Test-Path unpacked/Cat/StallTest.exe) { throw 'Test-only binary in release' }
-          Copy-Item -LiteralPath unpacked/Cat -Destination incomplete -Recurse
-          Rename-Item -LiteralPath incomplete/web/model.js -NewName model.missing
-          $bad = Start-Process -FilePath "$PWD/incomplete/Cat.exe" -WorkingDirectory "$PWD/incomplete" -ArgumentList '--self-check' -PassThru
-          if (!$bad.WaitForExit(8000)) { $bad.Kill(); throw 'Incomplete app stayed running' }
-          if ($bad.ExitCode -ne 3 -or !(Select-String -Path incomplete/selfcheck.txt -Pattern 'model\.js')) { throw 'Incomplete archive was not diagnosed' }
-          Write-Output 'PASS incomplete package refused before overlay startup'
+          foreach ($asset in 'model.js','paws.js') {
+            $folder = "incomplete-$asset"
+            Copy-Item -LiteralPath unpacked/Cat -Destination $folder -Recurse
+            Rename-Item -LiteralPath "$folder/web/$asset" -NewName "$asset.missing"
+            $bad = Start-Process -FilePath "$PWD/$folder/Cat.exe" -WorkingDirectory "$PWD/$folder" -ArgumentList '--self-check' -PassThru
+            if (!$bad.WaitForExit(8000)) { $bad.Kill(); throw 'Incomplete app stayed running' }
+            if ($bad.ExitCode -ne 3 -or !(Select-String -Path "$folder/selfcheck.txt" -SimpleMatch $asset)) { throw "Missing $asset was not diagnosed" }
+            Write-Output "PASS missing $asset refused before overlay startup"
+          }
           $p = Start-Process -FilePath "$PWD/unpacked/Cat/Cat.exe" -WorkingDirectory "$PWD" -ArgumentList '--self-check' -PassThru
           if (!$p.WaitForExit(75000)) { $p.Kill(); throw "Cat self-check timeout" }
           if (Test-Path selfcheck.txt) { Get-Content selfcheck.txt }
+          if (!(Select-String -Path selfcheck.txt -Pattern 'startup bitmap=.*aligned=1')) { throw 'Startup pixels were not checked' }
           if ($p.ExitCode -ne 0 -or !(Test-Path selfcheck.txt) -or !(Select-String -Path selfcheck.txt -Pattern '^PASS$')) { throw "Cat self-check failed" }
       - name: Verify background clicks, independent quit and hung pump recovery
         shell: pwsh
@@ -135,10 +149,50 @@ jobs:
           }
       - name: Replay all appearances and rotations
         run: node Windows/engine-test.cjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: cat-windows-selfcheck
           retention-days: 5
           path: |
             selfcheck.txt
+
+      - name: Verify the native package and Inno Setup compiler
+        shell: pwsh
+        run: |
+          function Get-VerifiedFile($Url, $Path, $Digest) {
+            curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 90 $Url -o $Path
+            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Digest) {
+              throw "Download or SHA-256 check failed for $Url"
+            }
+            Write-Host "Verified $Path $Digest"
+          }
+          $actual = (Get-FileHash -LiteralPath dist/Cat-Windows-x64.zip -Algorithm SHA256).Hash
+          $expected = ((Get-Content dist/Cat-Windows-x64.zip.sha256 -Raw) -split ' ')[0]
+          if ($actual -ne $expected) { throw 'Portable ZIP changed after testing' }
+          $bootstrap = "$env:RUNNER_TEMP\inno.exe"
+          Get-VerifiedFile 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' $bootstrap '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $dir = "$env:RUNNER_TEMP\inno"
+          $setup = Start-Process $bootstrap -ArgumentList "/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=""$dir""" -PassThru -Wait
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$dir\ISCC.exe")) { throw "Compiler setup failed ($($setup.ExitCode))" }
+
+      - name: Build the per-user x64 installer
+        shell: pwsh
+        run: ./Windows/build-installer.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe"
+
+      - name: Test installation, Cat, repair and uninstall
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./Windows/test-installer.ps1 dist/Cat-Windows-x64-Setup.exe .build/installer/Cat
+
+      - name: Save verified Windows downloads
+        uses: actions/upload-artifact@v6
+        with:
+          name: Cat-Windows-x64
+          path: |
+            dist/Cat-Windows-x64-Setup.exe
+            dist/Cat-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7

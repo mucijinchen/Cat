@@ -15,8 +15,8 @@ extension CatApp {
             func wait(_ seconds:Double) async {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             }
-            func until(_ condition: () -> Bool) async -> Bool {
-                for _ in 0..<80 {
+            func until(seconds: Int = 4, _ condition: () -> Bool) async -> Bool {
+                for _ in 0..<(seconds * 20) {
                     if condition() { return true }
                     await wait(0.05)
                 }
@@ -48,12 +48,16 @@ extension CatApp {
             }
             let desk = desktop!
             let w = desk.web
-            let visible = await until { w.isReady && desk.drawn }
+            let visible = await until(seconds: 33) { w.isReady && desk.drawn }
             check(visible, "上游桌面首帧 " + (w.lastFailure ?? ""))
             guard visible else { desk.stop(); model.sound.stop(); exit(1) }
             let presented = await until { desk.onScreen == true }
             check(presented,"窗口合成器中可见桌面层")
             print("桌面窗口模式", desk.usesOverlaySpace ? "独立显示层" : "AppKit")
+            // Old document messages can arrive after navigation has completed.
+            w.send("window.webkit.messageHandlers.status.postMessage({generation:'0',text:'error:stale'}); void 0")
+            await wait(0.12)
+            check(w.isReady && desk.drawn && desk.rendererError == nil, "丢弃上一页面的错误，不干扰当前画布")
             let mid = NSPoint(x:desk.panel.frame.midX,y:desk.panel.frame.midY)
             let next = NSPoint(x:mid.x+56,y:mid.y+15)
             check(desk.panel.isVisible && desk.panel.ignoresMouseEvents && !desk.panel.isKeyWindow && !desk.panel.isOpaque, "透明桌面层穿透且不占焦点")
@@ -139,6 +143,25 @@ extension CatApp {
                       phase+"时原控制器与毛线球连续绘制，无清屏重建")
             }
             await test(w,"!!cat && CatRig.coat === 'orange' && " + pixels,"橘猫画布有实际像素")
+            let display = desk.panel.backingScaleFactor
+            let metric = """
+            (() => {
+              const d = devicePixelRatio, r = canvas.getBoundingClientRect(), m = ctx.getTransform();
+              const near = (a,b) => Math.abs(a - b) < 0.05;
+              return {dpr:d, bitmap:[canvas.width,canvas.height], css:[r.width,r.height], origin:[r.x,r.y],
+                      matrix:[m.a,m.b,m.c,m.d], aligned:near(d,\(display)) && near(m.a,d) && near(m.d,d)
+                          && near(m.b,0) && near(m.c,0) && near(m.e,0) && near(m.f,0)
+                          && canvas.width===Math.ceil(250*.64*d) && canvas.height===Math.ceil(235*.64*d)
+                          && near(r.width*d,canvas.width) && near(r.height*d,canvas.height)
+                          && near(r.x*d,Math.round(r.x*d)) && near(r.y*d,Math.round(r.y*d))};
+            })()
+            """
+            if let info = try? await w.evaluateJavaScript(metric) as? [String:Any] {
+                print("桌面启动画布 / 窗口倍率",display,info)
+                check(info["aligned"] as? Bool == true,"画布倍率、显示尺寸和图层原点对齐设备像素")
+            } else { check(false,"桌面画布参数读取") }
+            await saveCanvas(w,"启动-橘猫")
+            await test(w,"window.muciExpectedViewport == null && Math.abs(innerWidth-\(desk.panel.frame.width))<=.5 && Math.abs(innerHeight-\(desk.panel.frame.height))<=.5", "桌面首帧匹配原生窗口尺寸")
             model.config.black = true
             model.config.fullRoll = true
             desk.move(at:mid,leftPressed:false)
@@ -146,9 +169,72 @@ extension CatApp {
             await test(w,"CatRig.coat==='black' && " + pixels,"设置切换到黑猫")
             check(desk.displayUpdates > 0,"桌面指针显示时钟有回调")
             await saveCanvas(w,"站立")
-            await wait(0.5)
+            model.config.outlineBlack = true
+            desk.move(at:mid,leftPressed:false)
+            await wait(0.12)
+            await saveCanvas(w,"黑猫-描边")
+            model.config.outlineBlack = false
+            desk.move(at:mid,leftPressed:false)
+            await wait(0.38)
+            // Decode is intentionally batched. A slow startup is independent
+            // of the final count, running state and test-output mute checks.
+            for _ in 0..<100 {
+                if let ready = try? await w.evaluateJavaScript("sound.diagnostics().decoded===43 && sound.diagnostics().running") as? Bool,
+                   ready { break }
+                await wait(0.05)
+            }
             print("音频", (try? await w.evaluateJavaScript("JSON.stringify(sound.diagnostics())")) ?? "")
             await test(w,"sound.diagnostics().decoded===43 && sound.diagnostics().running && sound.diagnostics().muted","43 段录音由 Web Audio 成功解码，测试输出静音")
+            let initial = model.config
+            var features = initial
+            features.mark = .dot
+            features.ink["dot"] = "#D63C32"
+            features.stripes["black"] = CatStripe(on:true, ink:"#7650C9")
+            features.setEnabled(false, for:.click)
+            features.setEnabled(false, for:.drag)
+            features.soundEnabled = false
+            model.config = features
+            desk.move(at:mid,leftPressed:false)
+            await wait(0.12)
+            await test(w,"typeof PawPrints.draw==='function' && CatRig.COATS.black.stripe==='#7650C9' && !muciAction('click') && !muciAction('drag') && muciAction('meow')",
+                       "条纹和爪印资源可用，动作开关与音效独立")
+            let marker = "Array.from(document.querySelectorAll('canvas')).find(c=>c!==canvas&&c!==ballCanvas)"
+            check(desk.mark.visible, "原生标记图层独立显示")
+            let firstMark = desk.mark.position
+            desk.move(at:next,leftPressed:false)
+            if let a = firstMark, let b = desk.mark.position {
+                check(abs(b.x-a.x-56) < 0.01 && abs(abs(b.y-a.y)-15) < 0.01,
+                      "标记和指针同步移动，不跟随宠物的缓动")
+            } else { check(false,"标记在移动中丢失") }
+            desk.move(at:mid,leftPressed:false)
+            await test(w,"""
+                (() => {
+                  const m = \(marker);
+                  if (!m || getComputedStyle(m).pointerEvents !== 'none') return false;
+                  const center = Math.floor(m.width/2);
+                  return m.getContext('2d').getImageData(center,center,1,1).data[3] > 0;
+                })()
+                """, "圆点标记中心可见且不拦截点击")
+            var example = features
+            example.select("rabbit-black")
+            example.mark = .paw
+            example.size = 48
+            if let script = example.markerPreviewScript(displayScale:2),
+               let png = try? await w.evaluateJavaScript(script) as? [String:String],
+               let preview = MarkerPreview(png, key:"test", displayScale:2) {
+                check(preview.image.size == NSSize(width:40.5,height:40.5),
+                      "标记预览按设备倍率还原实际显示尺寸，不受兔子体型影响")
+            } else { check(false, "标记预览位图生成与解码") }
+            await test(w,"CatRig.coat==='black' && !!(\(marker))", "预览其他动物不会更换桌面宠物或移除标记")
+            desk.move("left",at:mid,leftPressed:true)
+            model.config = initial
+            desk.move(at:next,leftPressed:true)
+            await wait(0.28)
+            await test(w,"cat.state!=='stretch' && !held", "按下后才启用拖动不会抓握")
+            desk.move(at:mid,leftPressed:false)
+            await test(w,"!CatRig.COATS.black.stripe && muciAction('click') && muciAction('drag')",
+                       "恢复原有外观与互动配置")
+            check(!desk.mark.visible, "切回系统指针后标记消失")
             for pet in PetModel.all {
                 let key = pet.variants[0].id
                 model.config.select(key)
@@ -156,12 +242,16 @@ extension CatApp {
                 await wait(0.09)
                 await test(w,"CatRig.coat==='\(key)' && CatRig.animal===CatClips.animal && !!cat && " + pixels, "切换并绘制 " + pet.title)
             }
-            model.config.select("black")
+            var markedSpin = initial
+            markedSpin.select("black")
+            markedSpin.mark = .paw
+            model.config = markedSpin
             desk.move(at:mid,leftPressed:false)
             await wait(0.12)
             w.send("cat.trigger('spinFall')")
             let playback = await until { w.layer?.opacity == 0 }
             check(playback && desk.panel.isVisible,"转晕时从实际画布帧切入原生播放")
+            check(desk.mark.visible && w.layer?.opacity == 0,"原生转晕播放不遮挡爪印")
             await test(w,"cat.state==='spinFall' && window.desktopSpin.active()","转晕期间控制器持续运行")
             w.send("window.heldSpin=cat; void 0")
             desk.focusChanged(to:"com.apple.loginwindow",activation:true)
@@ -176,11 +266,13 @@ extension CatApp {
             desk.applyExclusion(false)
             let restoredSpin = await until { desk.drawn && w.layer?.opacity == 0 }
             check(restoredSpin,"焦点迅速返回后重新显示转晕动画")
+            check(desk.mark.visible,"焦点返回后重绘爪印")
             await test(w,"window.heldSpin===cat && delete window.heldSpin","短暂切换应用保留原动作进度")
             spaceChanged()
             desk.focusChanged(to:"com.apple.loginwindow",activation:true)
             model.paused = true
             check(w.layer?.opacity == 1,"暂停清除转晕缓存并恢复透明画布")
+            check(!desk.mark.visible,"暂停移除指针标记")
             spaceChanged()
             screenChanged()
             await wait(0.08)
@@ -189,29 +281,106 @@ extension CatApp {
             model.paused = false
             let resumed = await until { desk.panel.isVisible && desk.drawn }
             check(resumed, "恢复桌面层")
+            check(desk.mark.visible,"恢复桌面层同步恢复指针标记")
+            model.config.mark = .system
             await test(w,"!!cat && " + pixels, "恢复后重新绘制")
+            // Exercise the same transition code with exact time and slop boundaries.
+            var gesture = DesktopGesture()
+            let edge = CGPoint(x:mid.x + 4,y:mid.y)
+            let first = gesture.sample("left",at:mid,down:true,now:0)
+            let slop = gesture.sample("",at:edge,down:true,now:0.219)
+            let hold = gesture.sample("",at:edge,down:true,now:0.22)
+            let after = gesture.sample("",at:next,down:true,now:0.3,hit:.ball)
+            let up = gesture.sample("",at:next,down:false,now:0.4)
+            let duplicate = gesture.sample("",at:next,down:false,now:0.41)
+            check([first,slop,hold,after,up,duplicate] == ["left","","hold","","release",""],
+                  "长按后经过球只抓握和释放一次")
+            let control = gesture.sample("auxiliary",at:mid,down:true,now:1)
+            let polling = gesture.sample("",at:next,down:true,now:2)
+            check(control == "right" && polling.isEmpty && !gesture.pressed,"辅助点击不转为抓握")
+            _ = gesture.sample("left",at:mid,down:true,now:3,hit:.ball)
+            check(gesture.sample("",at:mid,down:false,now:3.05) == "tap","轻点球在松开时触发")
+            _ = gesture.sample("left",at:mid,down:true,now:4,hit:.tail)
+            let dragTail = gesture.sample("",at:next,down:true,now:4.1)
+            let cancel = gesture.cancel()
+            let stale = gesture.sample("",at:mid,down:true,now:4.4)
+            check(dragTail == "dragTail" && cancel == "cancel" && stale.isEmpty && !gesture.pressed,
+                  "取消拉线后仍按着左键也不重建手势")
             desk.move("left",at:mid,leftPressed:true)
             await wait(0.24)
             desk.move(at:mid,leftPressed:true)
             await wait(0.16)
             await test(w,"cat.state==='stretch' && !held","原地按住 220 毫秒触发原版抓握")
-            desk.move(at:mid,leftPressed:false)
+            desk.move(at:next,leftPressed:true)
+            await wait(0.12)
+            await test(w,"cat.state==='stretch' && !held && !yarn","先长按再移动不造球")
+            desk.move(at:next,leftPressed:false)
             await wait(0.55)
             await test(w,"cat.state!=='stretch'","松手结束抓握")
             desk.move("left",at:mid,leftPressed:true)
             desk.move(at:next,leftPressed:true)
             await wait(0.44)
-            await test(w,"held && grabbed && !!yarn && !ballCanvas.hidden && cat.state==='stretch'","拖动触发上游双爪抓球")
+            await test(w,"!held && !yarn && ballCanvas.hidden && cat.state==='stretch'","拖文件只抓握")
+            desk.move(at:next,leftPressed:false)
+            await wait(0.55)
+            await test(w,"cat.state!=='stretch' && !yarn","普通拖动松开后结束抓握")
+            model.config.dragBall = true
+            desk.move("left",at:mid,leftPressed:true)
+            desk.move(at:next,leftPressed:true)
+            await wait(0.44)
+            await test(w,"held && grabbed && !!yarn && !ballCanvas.hidden && cat.state==='stretch'","兼容拖动触发双爪抓球")
             await checkSameDisplay(dragging:true)
             desk.move(at:next,leftPressed:false)
             await wait(1.05)
-            await test(w,"!held && !yarn && ballCanvas.hidden","放手后毛线球自动淡出")
+            await test(w,"!held && !yarn","放开后清理临时毛线球")
+            model.config.dragBall = false
             desk.showToy()
             await wait(1.06)
             await test(w,"!!yarn && !ballCanvas.hidden","菜单放出的毛线球保持可见")
             await checkSameDisplay(dragging:false)
+            let positioned = await until { desk.handles.allSatisfy { $0.isVisible } }
+            check(positioned,"可见毛线球与线头均有对应的点击区")
+            if positioned {
+                let ball = desk.handles[0]
+                let point = CGPoint(x:ball.frame.midX,y:ball.frame.midY)
+                w.send("window.checkBall = yarn; void 0")
+                desk.move("left",at:mid,leftPressed:true)
+                desk.move(at:point,leftPressed:true)
+                await wait(0.24)
+                await test(w,"!held && yarn===checkBall && cat.state==='stretch'","球外按下经过球也不改变目标")
+                desk.move(at:point,leftPressed:false)
+                await wait(0.55)
+                desk.move("left",at:point,leftPressed:true,downWindow:ball)
+                desk.move(at:next,leftPressed:true)
+                await wait(0.44)
+                await test(w,"held && grabbed && yarn===checkBall && !tailHeld && !ballCanvas.hidden && cat.state==='stretch'","抓住已放出的球并保留原球")
+                check(desk.handles.allSatisfy { !$0.isVisible && $0.ignoresMouseEvents },"拖动过程中撤销旧点击区")
+                desk.move(at:next,leftPressed:false)
+                await wait(1.05)
+                await test(w,"!held && yarn===checkBall && !ballCanvas.hidden","放手后菜单球仍可见")
+                desk.showToy()
+                let tailReady = await until { desk.handles[1].isVisible }
+                check(tailReady,"找回球后线头恢复")
+                if tailReady {
+                    let tail = desk.handles[1]
+                    let end = CGPoint(x:tail.frame.midX,y:tail.frame.midY)
+                    desk.move("left",at:end,leftPressed:true,downWindow:tail)
+                    desk.move(at:mid,leftPressed:true)
+                    await wait(0.2)
+                    await test(w,"held && tailHeld && !!yarn","线头单独拖动")
+                    model.config.select("dog")
+                    desk.move(at:mid,leftPressed:true)
+                    await wait(0.3)
+                    await test(w,"!held && !tailHeld && !!yarn && CatRig.coat==='dog'","拖球中切换宠物取消抓握")
+                    desk.move(at:mid,leftPressed:false)
+                    model.config.select("black")
+                    desk.move(at:next,leftPressed:false)
+                    await wait(0.2)
+                }
+            }
             desk.hideToy()
             await test(w,"!yarn && ballCanvas.hidden","菜单收球")
+            check(desk.handles.allSatisfy { !$0.isVisible && $0.ignoresMouseEvents },"收球后立即隐藏并穿透")
             // A delayed WKWebView query can arrive after a 420 ms swat ends.
             // Record the state and the actual impact during each input instead.
             await test(w, """
@@ -285,7 +454,9 @@ extension CatApp {
             await test(w,"cat.state!=='roll'", "滚动停止后退出翻滚")
             await wait(4.0)
             w.send("audit.phase='睡眠'")
-            await wait(1.6)
+            // Normal sleep waits 50 ms before requesting the next display
+            // frame. Measure enough frames without bypassing that policy.
+            await wait(3.2)
             await test(w,"cat.state==='sleep'","安静后进入睡眠")
             await test(w,"sound.diagnostics().loops.join(',')==='sleep'","滚动结束后仅保留睡眠音效")
             await saveCanvas(w,"睡眠")
@@ -296,6 +467,7 @@ extension CatApp {
                 let turns = info[1][6] as? Int ?? 0
                 check(turns == 7 && (info[1][5] as? Int ?? 0) >= 150,"连续滚动七次急转")
                 check((info[2][8] as? Int ?? 0)>30,"睡眠 Z 连续更新")
+                check((info[2][3] as? Double ?? .infinity) < 250, "睡眠动画没有超过 250 毫秒的停顿")
             } else { check(false,"统计读取") }
             w.send("CatRig.draw=originalDraw; void 0")
             // Exercise the Swift → WebKit path, including a full batch, a
@@ -326,6 +498,31 @@ extension CatApp {
                   return received.length===expected.length && received.every((v,i)=>v===expected[i]);
                 })()
                 ""","密集滚动、移动与换向逐个按序送达")
+            let mouseStatus = model.inputStatus
+            desk.showToy()
+            let armed = await until { desk.handles[0].isVisible }
+            check(armed,"重载测试前放球")
+            w.send("throw new Error('self-check isolated renderer failure')")
+            let interrupted = await until { !w.isReady && desk.rendererError != nil }
+            check(interrupted && !desk.panel.isVisible && desk.handles.allSatisfy { !$0.isVisible },
+                  "脚本故障时撤销桌面层和玩具点击区")
+            let recovered = await until(seconds: 33) { w.isReady && desk.drawn && desk.handles[0].isVisible }
+            check(recovered && desk.rendererError == nil && model.inputStatus == mouseStatus,
+                  "重载首帧恢复桌面和玩具，保留鼠标观察状态")
+            await test(w,"CatRig.coat==='black' && !!yarn && !held","恢复上次外观和玩具")
+            if recovered {
+                // Simulate a stopped RAF without throwing a script error.
+                // The native window clock must independently release toy hit areas.
+                w.send("cancelAnimationFrame(frame); if(nap!=null) clearTimeout(nap); if(recoveryTimer!=null) clearTimeout(recoveryTimer); window.muciSpaceChanged=()=>{}; void 0")
+                let stalled = await until(seconds: 13) { !w.isReady && desk.rendererError != nil }
+                check(stalled && !desk.panel.isVisible &&
+                      desk.handles.allSatisfy { !$0.isVisible && $0.ignoresMouseEvents },
+                      "无报错停帧时撤销桌面和玩具点击区")
+                let resumed = await until(seconds: 33) {
+                    w.isReady && desk.drawn && desk.handles[0].isVisible && desk.rendererError == nil
+                }
+                check(resumed, "无报错停帧后由新页面恢复宠物和毛线球")
+            }
             model.paused = true
             for page in Page.allCases {
                 self.open(page)
@@ -333,7 +530,7 @@ extension CatApp {
                 self.studio?.contentView?.layoutSubtreeIfNeeded()
                 check(self.studio?.isVisible == true, page.title)
                 if page == .settings { continue }
-                let loaded = await until { child(self.studio?.contentView,CursorWeb.self)?.isReady == true }
+                let loaded = await until(seconds: 33) { child(self.studio?.contentView,CursorWeb.self)?.isReady == true }
                 guard loaded, let surface = child(self.studio?.contentView,CursorWeb.self) else {
                     check(false, page.title+" 加载"); continue
                 }
@@ -395,12 +592,42 @@ extension CatApp {
                             await saveCanvas(surface,"试玩-"+key)
                         }
                         surface.send("CatRig.draw=testDraw; void 0")
+                        model.config.setEnabled(false, for: .scroll)
+                        await wait(0.18)
+                        scene.run(.roll)
+                        await wait(0.2)
+                        await test(surface,"!muciAction('scroll') && cat.state!=='roll'", "关闭滚动后试玩场不会触发翻滚")
+                        model.config.setEnabled(true, for: .scroll)
+                        await wait(0.18)
                         scene.run(.roll)
                         await wait(0.35)
                         await test(surface,"cat.state==='roll'", "试玩场按钮触发同一翻滚引擎")
                         scene.run(.stretch)
                         await wait(0.36)
                         await test(surface,"held && !!yarn && !ballCanvas.hidden","试玩拖毛线球")
+                        model.config.select("dog")
+                        // The old demonstration normally lasts 2.8 seconds.
+                        // Do not let a natural finish count as cancellation.
+                        let replaced = await until(seconds:1) {
+                            scene.configuredPet == "dog" && !scene.hasActiveDemo
+                        }
+                        check(replaced,"更换宠物解除上只宠物的模拟拖动")
+                        await test(surface,"CatRig.coat==='dog' && !held && !!yarn", "新宠物不继承之前拖动的球")
+                        model.config.select("black")
+                        await wait(0.20)
+                        scene.run(.stretch)
+                        await wait(0.24)
+                        await test(surface,"CatRig.coat==='black' && held", "换回原宠物后可重新拖动")
+                        // Exercise the same WebKit hooks used on occlusion. Real
+                        // window minimization remains a separate manual check.
+                        scene.lostFocus()
+                        scene.displayVisibilityChanged(false)
+                        surface.send("window.hiddenStamp=last; void 0")
+                        await wait(0.24)
+                        await test(surface,"sceneSuspended && !held && last===window.hiddenStamp", "试玩隐藏后停止抓取和绘制")
+                        scene.displayVisibilityChanged(true)
+                        await wait(0.30)
+                        await test(surface,"!sceneSuspended && !held && last>window.hiddenStamp && !!yarn", "试玩恢复后重新绘制并保留球")
                     } else {
                         scene.toggleSlowWalk()
                         await wait(0.65)

@@ -16,7 +16,7 @@ APP_ZIP = DIST / "Cat.zip"
 SOURCE_ZIP = DIST / "Cat-source.zip"
 INCLUDE = (
     "Docs/Screenshots", "Windows", "Vendor", "Sources", "Scripts", "Resources", "Tests", "README.md", "素材与许可.md",
-    "验收报告.md", "验收记录/1.9.0", "dist/Cat.png", ".gitignore",
+    "验收报告.md", "验收记录/1.9.0", "dist/Cat.png", ".gitignore", ".gitattributes", ".github/workflows",
 )
 
 

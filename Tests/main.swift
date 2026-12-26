@@ -1,4 +1,33 @@
 import AppKit
+
+// Run the actual macOS gesture classifier on a recorded stream without
+// installing event monitors or creating any user preferences.
+if CommandLine.arguments.contains("--gesture-trace") {
+    struct TracePoint: Decodable {
+        enum Target: String, Decodable { case pointer, ball, tail }
+        let x, y, now: Double
+        let action: String
+        let down, allowDrag: Bool
+        let hit: Target
+    }
+    do {
+        let events = try JSONDecoder().decode([TracePoint].self,from:FileHandle.standardInput.readDataToEndOfFile())
+        var gesture = DesktopGesture()
+        let commands = events.map { item -> String in
+            let target: DesktopGesture.Target
+            switch item.hit {
+            case .pointer: target = .pointer
+            case .ball: target = .ball
+            case .tail: target = .tail
+            }
+            return gesture.sample(item.action,at:CGPoint(x:item.x,y:item.y),down:item.down,
+                                  now:item.now,hit:target,allowDrag:item.allowDrag)
+        }
+        FileHandle.standardOutput.write(try JSONEncoder().encode(commands))
+        exit(0)
+    } catch { exit(1) }
+}
+
 var count = 0
 var failed = 0
 func check(_ passed: Bool, _ label: String) {
@@ -58,6 +87,25 @@ do {
     check(web.layer?.opacity == 1 && surface?.superlayer == nil && surface?.contents == nil,
           "预绘超时恢复实时画布并释放图像")
 }
+let releases = [
+    CatRelease(tag_name:"v1.9.4",draft:false,prerelease:false,assets:[.init(name:"Cat-Windows-x64.zip")]),
+    CatRelease(tag_name:"v1.9.3",draft:false,prerelease:false,assets:[.init(name:"Cat.zip")]),
+    CatRelease(tag_name:"v2.0.0",draft:true,prerelease:false,assets:[.init(name:"Cat.zip")]),
+    CatRelease(tag_name:"v1.10.0-beta",draft:false,prerelease:false,assets:[.init(name:"Cat.zip")]),
+    CatRelease(tag_name:"3.0.0",draft:false,prerelease:true,assets:[.init(name:"Cat.zip")])
+]
+check(CatRelease.latestMac(in: releases)?.tag_name == "v1.9.3", "更新 · 仅 Windows 的新发布不会遮住 Mac 升级")
+let mac110 = CatRelease(tag_name:"v1.10.0",draft:false,prerelease:false,assets:[.init(name:"Cat.zip")])
+check(CatRelease.latestMac(in: [mac110] + releases)?.tag_name == "v1.10.0", "更新 · 独立于发布顺序的数字版本排序")
+check(CatRelease.latestMac(in: [releases[0]]) == nil && CatRelease.latestMac(in: []) == nil,
+      "更新 · 无有效 Mac 版本时不推断已是当前版本")
+testMacUpdateState(check)
+var classic = DesktopGesture()
+_ = classic.sample("left",at:.zero,down:true,now:1,temporary:true)
+check(classic.sample("",at:CGPoint(x:6,y:0),down:true,now:1.1) == "drag" &&
+      classic.sample("",at:CGPoint(x:6,y:0),down:false,now:1.2) == "drop", "兼容模式保留普通拖动带出毛线球")
+let migrated = CatConfig.recover(Data(#"{"petting":true,"size":48}"#.utf8))
+check(migrated.config.dragBall && !migrated.backup && !CatConfig().dragBall,"已有设置保留原拖动，新安装采用抓握")
 testSound(check)
 testSheetStep(check)
 let c = CatConfig()
@@ -88,12 +136,167 @@ settings.resetInteraction()
 check(settings.speed == 1 && settings.black && settings.variant == "dog" &&
       !settings.soundEnabled && settings.volume == 0.23 && settings.excluded["test"] == "App",
       "恢复互动默认值保留当前宠物、声音与排除列表")
+let stacked = CGRect(x: 0, y: a.maxY, width: a.width, height: 900)
+let joint = CGPoint(x: 80, y: a.maxY)
+check(ScreenMap.contains(joint, in:a) && !ScreenMap.contains(joint, in:stacked) &&
+      ScreenMap.frame(for:joint,in:[stacked,a]) == a, "纵向拼接屏的缓存、定位和点击热区使用相同边界")
+check(ScreenMap.contains(CGPoint(x:80, y:a.maxY+0.25), in:stacked) &&
+      !ScreenMap.contains(CGPoint(x:a.maxX,y:80), in:a), "分数坐标进入上屏，右缘归右屏")
 check(ScreenMap.cocoaPoint(CGPoint(x:-620,y:80),primary:a) == CGPoint(x:-620,y:820), "跨屏按下时取事件热点")
+check(ScreenMap.viewport(for:a,backingScale:2) == "{width:1440.0,height:900.0,dpr:2.0}" &&
+      ScreenMap.viewport(for:b,backingScale:1) == "{width:1280.0,height:800.0,dpr:1.0}" &&
+      ScreenMap.viewport(for:.zero,backingScale:2) == "null" &&
+      ScreenMap.viewport(for:a,backingScale:.nan) == "null", "换屏按目标屏幕尺寸和倍率等待 WebKit 首帧")
+check(RendererStatus.current(["generation":"3","text":"drawn"],generation:3) == "drawn" &&
+      RendererStatus.current(["generation":"1","text":"error:outdated"],generation:3) == nil &&
+      RendererStatus.current(["generation":"2","text":"drawn"],generation:3) == nil &&
+      RendererStatus.current("drawn",generation:3) == nil &&
+      RendererStatus.current(["generation":"3"],generation:3) == nil,
+      "旧页面的异常、首帧与不完整消息不能影响重载后的新页面")
+var power = DesktopPowerState()
+power.screensAsleep = true
+power.systemAsleep = true
+power.screensAsleep = false
+check(power.sleeping, "屏幕先唤醒时继续等待系统唤醒")
+power.screensAsleep = true
+power.systemAsleep = false
+check(power.sleeping, "系统先唤醒时继续等待屏幕唤醒")
+power.screensAsleep = false
+check(!power.sleeping, "系统和屏幕都唤醒后恢复桌面")
+var watch = DesktopFrameWatch()
+check(!watch.expired(at: 50), "桌面 · 视图未启动时不计时")
+watch.observe(at: 50)
+check(!watch.expired(at:59.9) && watch.expired(at:60), "桌面 · 10 秒没有首帧或绘制报告才超时")
+watch.observe(at:60)
+check(!watch.expired(at:65), "桌面 · 报告到达后重新计时")
+watch.suspend()
+check(!watch.expired(at:200), "桌面 · 暂停、遮挡或切换显示器时不误报")
+let ballRect = CGRect(x:-120,y:20,width:20,height:20)
+let corners = [CGPoint(x:-119,y:21),CGPoint(x:-101,y:21),CGPoint(x:-119,y:39),CGPoint(x:-101,y:39)]
+check(corners.allSatisfy { !ToyHitArea.contains($0,in:ballRect) &&
+      ToyHitArea.passesThrough($0,in:ballRect,pressed:false) }, "毛线球 · 透明四角在鼠标按下前开启穿透")
+let ballCenter = CGPoint(x:-110,y:30)
+check(ToyHitArea.contains(ballCenter,in:ballRect) &&
+      !ToyHitArea.passesThrough(ballCenter,in:ballRect,pressed:false) &&
+      ToyHitArea.passesThrough(ballCenter,in:ballRect,pressed:true), "毛线球 · 球心允许按下，其他窗口开始的拖动可穿过")
+var gesture = DesktopGesture()
+let tap = gesture.sample("left",at:.zero,down:true,now:0,allowDrag:false)
+let continued = gesture.sample("",at:ballCenter,down:true,now:0.5,allowDrag:true)
+check(tap == "left" && continued.isEmpty && !gesture.pressed,
+      "抓握 · 按下时禁用拖动，途中开启仍只触发点按")
+_ = gesture.sample("left",at:ballCenter,down:true,now:1,hit:.ball,allowDrag:false)
+let pull = gesture.sample("",at:.zero,down:true,now:1.1,allowDrag:false)
+check(pull == "drag" && gesture.dragging, "抓握 · 禁用一般拖动不影响拖球")
+let wheelDrop = gesture.commands("scroll",at:.zero,down:false,now:1.3,hit:.pointer,allowDrag:false)
+check(wheelDrop == ["drop","scroll"] && !gesture.pressed, "拖球松开与滚轮同一采样仍按顺序传递")
+_ = gesture.sample("left",at:.zero,down:true,now:1)
+let pressWheel = gesture.commands("scroll",at:.zero,down:true,now:1.22,hit:.pointer,allowDrag:true)
+let releaseMiddle = gesture.commands("both",at:.zero,down:false,now:1.24,hit:.pointer,allowDrag:true)
+check(pressWheel == ["hold","scroll"] && releaseMiddle == ["release","both"] && !gesture.pressed,
+      "长按边界的滚轮、松手时的中键均不会丢失")
+_ = gesture.sample("left",at:.zero,down:true,now:2)
+_ = gesture.sample("",at:ballCenter,down:true,now:2.1)
+let disabledHold = gesture.sample("",at:ballCenter,down:true,now:2.2,allowDrag:false)
+let resumed = gesture.sample("",at:ballCenter,down:true,now:2.7,allowDrag:true)
+check(disabledHold == "release" && resumed.isEmpty && !gesture.pressed, "关闭拖动立即释放，重新开启不认领旧按压")
+_ = gesture.sample("left",at:ballCenter,down:true,now:3,hit:.tail)
+_ = gesture.sample("",at:.zero,down:true,now:3.1)
+let lost = gesture.sample("cancel",at:.zero,down:false,now:3.2)
+check(lost == "cancel" && !gesture.pressed, "拉线中断时传递取消，不产生抛球")
 let user = AppModel(defaults:nil)
 user.config.black = true
 user.config.volume = 0.33
 user.config.fullRoll = true
 let roundTrip = try JSONDecoder().decode(CatConfig.self,from:JSONEncoder().encode(user.config))
 check(roundTrip == user.config && roundTrip.volume == 0.33, "保留现有设置和声音参数")
+let oldPreferences = CatConfig.recover(Data(#"{"black":true,"volume":0.33,"soundEnabled":false}"#.utf8))
+check(oldPreferences.config.choice == "black" && oldPreferences.config.volume == 0.33 &&
+      !oldPreferences.config.soundEnabled && !oldPreferences.config.outlineBlack &&
+      oldPreferences.config.fullRoll == nil && !oldPreferences.backup, "设置 · 旧版缺字段仍保留用户选择")
+let damaged = Data(#"{"variant":"dog","size":1024,"speed":"bad","excluded":{"app":"App"},"rest":0,"outlineBlack":true,"soundEnabled":false}"#.utf8)
+let recovered = CatConfig.recover(damaged)
+check(recovered.backup && recovered.config.choice == "dog" && recovered.config.size == 105 &&
+      recovered.config.rest == 0.5 && recovered.config.speed == 1 && !recovered.config.soundEnabled &&
+      recovered.config.excluded == ["app":"App"] && recovered.config.outlineBlack,
+      "设置 · 仅修复有问题的字段并限制到界面允许的范围")
+check(CatConfig.recover(Data("broken".utf8)).backup, "设置 · 语法损坏应保留原始内容")
+check(recovered.config.cursorOptions.contains("\"outlineBlack\":true"), "设置 · 描边偏好传到画布")
+check(CatConfig.recover(Data(#"{"black":0}"#.utf8)).backup, "设置 · 数字零误写为布尔值时保留备份")
+let numericStripe = CatConfig.recover(Data(#"{"stripes":{"black":{"on":0},"orange":{"on":1}}}"#.utf8))
+check(numericStripe.backup && !numericStripe.config.stripe(for:"black").on &&
+      numericStripe.config.stripe(for:"orange").on, "设置 · 条纹开关误写成数字时备份原值并恢复各自默认值")
+let partial = CatConfig.recover(Data(#"{"off":["click",8,null,{},"scroll","spin","purr","meow"],"excluded":{"org.a":"A","org.b":8,"org.c":"C"}}"#.utf8))
+check(partial.backup && partial.config.disabledActions == ["click","scroll","purr","meow"] &&
+      partial.config.excluded == ["org.a":"A","org.c":"C"], "动作与排除列表逐项恢复，单项错误不清除其他有效项")
+let partialSaved = CatConfig.recover(try JSONEncoder().encode(partial.config))
+check(!partialSaved.backup && partialSaved.config == partial.config, "恢复后的动作和排除列表可正常保存再读")
+let blockedDemos: [LabDemo] = [.left,.right,.both,.roll,.meow,.purr]
+check(LabDemo.allCases.filter { !$0.available(in:partial.config) } == blockedDemos,
+      "关闭模拟输入后相应试玩按钮不可触发，其他演示可用")
+var allOff = CatConfig()
+for action in CursorAction.allCases { allOff.setEnabled(false,for:action) }
+let freeDemos: [LabDemo] = [.move,.stretch,.loading,.change]
+check(LabDemo.allCases.filter { $0.available(in:allOff) } == freeDemos && CatAction.allCases.count == 16,
+      "关闭所有自动反应后仍保留移动、玩具、加载、切换与完整图鉴")
+var custom = CatConfig()
+check(custom.mark == .system && custom.disabledActions.isEmpty, "保持既有指针和默认互动")
+check(custom.markerPreviewScript(displayScale:2) == nil, "系统指针不生成标记位图")
+check(PetModel.all[0].variants.filter { custom.stripe(for: $0.id).on }.map(\.id) == ["orange", "cat-brown"],
+      "条纹 · 只在橘色和棕色短毛猫上默认开启")
+for action in CursorAction.allCases {
+    custom.setEnabled(false, for: action)
+    custom.setEnabled(false, for: action)
+    check(custom.disabledActions == [action.rawValue], "动作单独关闭且去重 · " + action.rawValue)
+    custom.setEnabled(true, for: action)
+}
+custom.select("cat-grey")
+custom.select("dog-golden")
+let remembered = custom.choice(for: PetModel.all[0])
+custom.select(remembered)
+custom.select("unknown")
+check(custom.choice == "cat-grey" && custom.choice(for: PetModel.all[3]) == "dog-golden",
+      "切换物种恢复上次毛色并忽略未知选择")
+custom.mark = .paw
+custom.ink = ["paw":"#1133AF","dot":"#00aa88"]
+custom.stripes = ["cat-grey":CatStripe(on:true, ink:"#112233"),"orange":CatStripe(on:false)]
+custom.setEnabled(false, for: .drag)
+custom.setEnabled(false, for: .purr)
+custom.excluded = ["private.app":"Private"]
+let previewRequest = custom.markerPreviewScript(displayScale:2) ?? ""
+check(previewRequest.contains("muciMarkPreview") && previewRequest.contains("#1133AF") &&
+      !previewRequest.contains("private.app") && !previewRequest.contains("#00aa88") &&
+      custom.markerPreviewScript(displayScale:0) == nil,
+      "预览仅使用当前标记及毛色，不传排除表或其他样式的颜色")
+let savedCustom = CatConfig.recover(try JSONEncoder().encode(custom))
+check(!savedCustom.backup && savedCustom.config == custom &&
+      savedCustom.config.disabledActions == ["drag","purr"], "上次毛色、条纹、两个标记颜色和互动设置保存后重载")
+let options = try JSONSerialization.jsonObject(with:Data(custom.cursorOptions.utf8)) as? [String:Any]
+let swatches = try JSONDecoder().decode([String:CatStripe].self, from:Data(custom.stripeJSON.utf8))
+check(options?["excluded"] == nil && options?["last"] == nil && options?["mark"] as? String == "paw" &&
+      options?["off"] as? [String] == ["drag","purr"] && options?["ink"] as? [String:String] == custom.ink &&
+      swatches == custom.stripes, "仅将绘制和动作配置传给页面，图鉴使用相同的条纹值")
+custom.enableAll()
+check(custom.disabledActions.isEmpty && custom.petting, "全部启用包含旧版抚摸开关")
+let repaired = CatConfig.recover(Data(##"{"size":-1,"petting":false,"off":["drag","drag","bad"],"mark":"bad","last":{"cat":"dog","dog":"dog-grey"},"ink":{"dot":"bad","paw":"#00Bc98"},"stripes":{"cat-grey":{"on":true,"ink":"#FF00zz"},"dog":{"on":true},"black":{"on":true,"ink":"#112233"},"orange":{"on":3}}}"##.utf8))
+check(repaired.backup && repaired.config.mark == .system && repaired.config.size == 30 &&
+      abs(repaired.config.cursorScale - 0.4) < 0.0001 && repaired.config.last == ["dog":"dog-grey"] &&
+      repaired.config.ink == ["paw":"#00Bc98"] && repaired.config.disabledActions == ["drag","purr"] &&
+      repaired.config.stripes["dog"] == nil && repaired.config.stripe(for:"cat-grey") == CatStripe(on:true) &&
+      repaired.config.stripe(for:"orange").on && repaired.config.stripe(for:"black").ink == "#112233",
+      "独立修复无效标记、毛色、颜色和开关，保留其他外观")
+let testSuite = "Cat.Test." + UUID().uuidString
+if let store = UserDefaults(suiteName:testSuite) {
+    defer { store.removePersistentDomain(forName:testSuite) }
+    let key = "MuciCat.Settings.v1"
+    store.set(damaged,forKey:key)
+    let local = AppModel(defaults:store)
+    check(store.data(forKey:key) == damaged && store.data(forKey:key+".recovery") == damaged,
+          "设置 · 首次读取损坏数据时不覆盖原始记录")
+    local.config.speed = 1.5
+    let reopened = AppModel(defaults:store)
+    check(reopened.config.speed == 1.5 && reopened.config.choice == "dog" &&
+          reopened.config.outlineBlack && store.data(forKey:key+".recovery") == damaged,
+          "设置 · 编辑后重新加载并保留原始备份")
+} else { check(false, "创建独立测试偏好失败") }
 print("Swift",count-failed,"/",count)
 exit(failed == 0 ? 0 : 1)

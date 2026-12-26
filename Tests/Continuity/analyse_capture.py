@@ -93,7 +93,9 @@ def parse(lines):
 
 def largest(times):
     a, b = max(zip(times, times[1:]), key=lambda pair: pair[1] - pair[0])
-    return dict(ms=round(b-a, 3), start=round(a, 3), end=round(b, 3))
+    # Compare unrounded gaps. Rounding to milliseconds can turn a
+    # genuine near-threshold failure into an apparent pass.
+    return dict(ms=b-a, start=round(a, 6), end=round(b, 6))
 
 
 def summary(data, threshold):
@@ -273,8 +275,8 @@ def describe(name, row):
         detail = (f"offset={row['offset_ms']} samples_in_primary_gap={row['in_primary_gap']} "
                   f"new_images={row['new_images_in_primary_gap']}")
     unseen = row["unobserved"]
-    print(f"  {name} image_gap={gap['ms']} [{gap['start']},{gap['end']}] "
-          f"unobserved={unseen['ms']} [{unseen['start']},{unseen['end']}] {detail}")
+    print(f"  {name} image_gap={gap['ms']:.6f} [{gap['start']},{gap['end']}] "
+          f"unobserved={unseen['ms']:.6f} [{unseen['start']},{unseen['end']}] {detail}")
 
 
 def main():

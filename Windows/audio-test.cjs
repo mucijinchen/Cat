@@ -73,4 +73,27 @@ async function finish(){
  await finish();
  assert.equal(pending.length,0);
  console.log('PASS 30 Web Audio/WinMM loop handoffs, late PCM cancellation and idle cleanup');
+ // A child frame may lack a WebView2 channel. Route through the studio.
+ const childPackets=[],child=vm.createContext({btoa,OfflineAudioContext,location:{search:'?mode=play&nav=13'},
+  parent:{postMessage:m=>childPackets.push(m)}});
+ child.window=child;child.top=child.parent;
+ vm.runInContext(fs.readFileSync('Windows/pcm.js','utf8'),child);
+ const start=()=>child.catPCM.start({duration:1},1,.75,[0,.5]);
+ const normal=start();await finish();
+ assert.equal(childPackets[0].route,child.location.search);
+ assert.match(childPackets[0].pcm,/^pcm:1:.+/);
+ normal.stop();assert.equal(childPackets.at(-1).pcm,'pcm:1:');
+ child.OfflineAudioContext=class{constructor(){throw Error('device unavailable')}};
+ const failed=start();failed.stop();assert.equal(childPackets.length,3);
+ assert.equal(childPackets.at(-1).pcm,'pcm:1:');
+ child.OfflineAudioContext=class extends OfflineAudioContext{startRendering(){throw Error('offline')}};
+ start();assert.equal(childPackets.length,4);
+ child.OfflineAudioContext=class extends OfflineAudioContext{startRendering(){return Promise.reject(Error('offline'))}};
+ start();await new Promise(resolve=>setImmediate(resolve));assert.equal(childPackets.length,5);
+ assert.equal(childPackets.at(-1).pcm,'pcm:1:');
+ const late=start();child.OfflineAudioContext=OfflineAudioContext;
+ const current=start();await finish();await new Promise(resolve=>setImmediate(resolve));late.stop();
+ assert.equal(childPackets.length,6);assert.match(childPackets.at(-1).pcm,/^pcm:1:.+/);
+ current.stop();assert.equal(childPackets.at(-1).pcm,'pcm:1:');
+ console.log('PASS nested PCM relay, device creation and render failures, delayed failure after recovery');
 })().catch(err=>{console.error(err);process.exitCode=1});

@@ -1,13 +1,23 @@
 import AppKit
 import WebKit
 
+// A discarded page can still have status deliveries queued on the main thread.
+// The URL and the WebView itself are identical when the same local file reloads.
+enum RendererStatus {
+    static func current(_ body: Any, generation: UInt64) -> String? {
+        guard let packet = body as? [String:String],
+              packet["generation"] == String(generation) else { return nil }
+        return packet["text"]
+    }
+}
+
 // Adapted from CatCursor/main.swift. Shared local renderer for all four surfaces.
 // Use a weak proxy because WKUserContentController retains message handlers.
 private final class BridgeTarget: NSObject, WKScriptMessageHandler {
     weak var owner: CursorWeb?
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let text = message.body as? String else { return }
-        owner?.receive(text)
+        guard message.frameInfo.isMainFrame else { return }
+        owner?.receive(message.body)
     }
 }
 
@@ -18,7 +28,14 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
     private(set) var isReady = false
     private(set) var lastFailure: String?
     private let entry: URL
-    private var reloading = false
+    private let rendererScripts: [WKUserScript]
+    private var setupError: String?
+    private var rendererNavigation: WKNavigation?
+    private var generation: UInt64 = 0
+    private var retries = 0
+    private var stopped = false
+    private static let backoff: [TimeInterval] = [0.35, 1.5]
+    var canRetry: Bool { !stopped && lastFailure != nil && setupError == nil }
     let extra: String
 
     init(frame: CGRect, extra: String) {
@@ -31,41 +48,68 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         config.mediaTypesRequiringUserActionForPlayback = []
         let proxy = BridgeTarget()
         config.userContentController.add(proxy, name:"status")
-        var scripts = ["bridge"]
+        // Report boot errors from this document during validation. Messages from
+        // a discarded document must not poison a subsequent navigation.
+        // Own an immutable list of scripts. Reusing the controller's
+        // live array while clearing it on navigation can drop every script.
+        let errors = """
+        window.addEventListener('error', event => {
+          if (!window.catBootError) window.catBootError = String(event.message || 'script error');
+        });
+        """
+        var pageScripts = [WKUserScript(source:errors, injectionTime:.atDocumentStart, forMainFrameOnly:true)]
+        var scripts = ["paws", "bridge"]
         if extra == "play" { scripts.append("sheet") }
         scripts.append(extra)
         for name in scripts {
             let url = resources.appendingPathComponent(name + ".js")
             guard let source = try? String(contentsOf:url,encoding:.utf8) else {
-                lastFailure = "缺少本地界面资源 " + name
+                setupError = "缺少本地界面资源 " + name
                 break
             }
-            config.userContentController.addUserScript(WKUserScript(source:source, injectionTime:.atDocumentEnd, forMainFrameOnly:true))
+            // WebKit evaluates each user script separately. Publish the
+            // attachment's lexical declaration explicitly for later scripts.
+            let body = name == "paws" ? source + "\n;window.PawPrints = PawPrints;" : source
+            let guarded = """
+            try {
+            \(body)
+            } catch (e) {
+              if (!window.catBootError) window.catBootError = '\(name) ' + String(e);
+            }
+            """
+            pageScripts.append(WKUserScript(source:guarded, injectionTime:.atDocumentEnd, forMainFrameOnly:true))
         }
         if CommandLine.arguments.contains("--measure"), extra != "sheet",
            let js = try? String(contentsOf:resources.appendingPathComponent("measure.js"),encoding:.utf8) {
-            config.userContentController.addUserScript(WKUserScript(source:js,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
+            pageScripts.append(WKUserScript(source:js,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
         }
+        rendererScripts = pageScripts
         super.init(frame:frame,configuration:config)
         proxy.owner = self
         navigationDelegate = self
         underPageBackgroundColor = .clear
         // The macOS WebKit canvas must not paint white over the desktop.
         guard responds(to:NSSelectorFromString("setDrawsBackground:")) || responds(to:NSSelectorFromString("_setDrawsBackground:")) else {
+            setupError = "当前系统不支持透明画布"
             DispatchQueue.main.async { [weak self] in self?.failed("当前系统不支持透明画布") }
             return
         }
         setValue(false,forKey:"drawsBackground")
-        loadFileURL(entry, allowingReadAccessTo:entry.deletingLastPathComponent())
+        if let setupError {
+            DispatchQueue.main.async { [weak self] in self?.failed(setupError) }
+        } else {
+            loadRenderer()
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override var acceptsFirstResponder: Bool { false }
 
-    fileprivate func receive(_ message: String) {
+    fileprivate func receive(_ body: Any) {
         // Upstream sends 'ready' before the last declarations in desktop.js.
         // Wait for didFinish and validate all scripts first.
-        guard message != "ready" else { return }
+        guard isReady, let message = RendererStatus.current(body, generation:generation),
+              message != "ready" else { return }
         if message.hasPrefix("error:") { failed(message); return }
         if message.hasPrefix("sample ") {
             print(extra, message)
@@ -76,47 +120,179 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
     }
     func send(_ script: String) {
         guard isReady else { return }
-        evaluateJavaScript(script) { [weak self] _, error in
-            if let error, let self, self.isReady { self.failed(error.localizedDescription) }
+        let current = generation
+        // Fire-and-forget commands never need a result. A successful command
+        // returning a JS function would otherwise fail WebKit's value conversion.
+        evaluateJavaScript(script + "\n;void 0") { [weak self] _, error in
+            if let error, let self, self.generation == current, self.isReady {
+                self.failed(error.localizedDescription)
+            }
         }
     }
-    private func failed(_ error: String) {
-        lastFailure = error
+    private func loadRenderer() {
+        guard !stopped, setupError == nil else { return }
+        generation &+= 1
+        let current = generation
         isReady = false
+        lastFailure = nil
+        rendererNavigation = nil
+        stopLoading()
+        // Capture the generation in this document's script, never in a callback
+        // that reads the current generation after the message is delivered.
+        let forwarding = """
+        window.muciNativeMotion = \(extra == "desktopUI");
+        window.muciNativeMarker = window.muciNativeMotion;
+        window.muciReport = value => window.webkit.messageHandlers.status.postMessage({
+            generation:'\(current)', text:String(value)
+        });
+        """
+        let controller = configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source:forwarding, injectionTime:.atDocumentStart, forMainFrameOnly:true))
+        for script in rendererScripts { controller.addUserScript(script) }
+        rendererNavigation = loadFileURL(entry, allowingReadAccessTo:entry.deletingLastPathComponent())
+        DispatchQueue.main.asyncAfter(deadline:.now() + 10) { [weak self] in
+            guard let self, self.generation == current, !self.isReady else { return }
+            self.failed("等待动画页面加载超时")
+        }
+    }
+    func retryRenderer() {
+        guard canRetry else { return }
+        retries = 0
+        loadRenderer()
+    }
+    func reportStall() {
+        guard isReady else { return }
+        failed("桌面动画超时，未收到绘制反馈")
+    }
+    func stopRecovery() {
+        if isReady { evaluateJavaScript("sound.set(false)", completionHandler:nil) }
+        stopped = true
+        generation &+= 1
+        isReady = false
+        rendererNavigation = nil
+        stopLoading()
+    }
+    private func failed(_ error: String, processGone: Bool = false) {
+        guard !stopped, lastFailure == nil else { return }
+        let wasReady = isReady
+        isReady = false
+        rendererNavigation = nil
+        generation &+= 1
+        let current = generation
+        lastFailure = error
+        if wasReady && !processGone {
+            // This page might still be running even after a bridge call failed.
+            evaluateJavaScript("try { if(typeof muciStop==='function') muciStop(); sound.set(false); } catch {}",
+                               completionHandler:nil)
+        }
         NSLog("Cat (%@) %@",extra,error)
-        onFailure?(error)
+        let retrying = setupError == nil && retries < Self.backoff.count
+        onFailure?(retrying && extra == "desktopUI" ? "正在重新加载动画 · " + error : error)
+        guard retrying, onFailure != nil, generation == current else { return }
+        let delay = Self.backoff[retries]
+        retries += 1
+        DispatchQueue.main.asyncAfter(deadline:.now() + delay) { [weak self] in
+            guard let self, self.generation == current, self.canRetry, self.onFailure != nil else { return }
+            self.loadRenderer()
+        }
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(navigationAction.request.url?.standardizedFileURL == entry.standardizedFileURL ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let error = lastFailure { failed(error); return }
-        evaluateJavaScript("typeof CatRig?.draw === 'function' && typeof CatController.create === 'function' && typeof createYarn === 'function' && typeof input === 'function' && typeof muciSettings === 'function'") { [weak self] ok,error in
-            guard let self else { return }
-            guard ok as? Bool == true else { self.failed(error?.localizedDescription ?? "加载动画引擎失败"); return }
+        guard let navigation, navigation === self.rendererNavigation else { return }
+        let current = generation
+        let surface: String
+        switch extra {
+        case "play": surface = "typeof window.muciPlay?.configure === 'function' && typeof window.muciPlay?.visible === 'function'"
+        case "sheet": surface = "typeof muciSheet === 'function' && typeof muciOverview === 'function'"
+        default: surface = "typeof desktopOptions === 'function' && typeof muciStop === 'function' && typeof pinBall === 'function'"
+        }
+        let validate = """
+        (!window.catBootError && typeof window.muciReport === 'function' && typeof muciPostStatus === 'function'
+        && typeof CatRig?.draw === 'function' && typeof CatController.create === 'function'
+        && typeof createYarn === 'function' && typeof input === 'function' && typeof muciSettings === 'function'
+        && typeof PawPrints !== 'undefined' && typeof PawPrints.draw === 'function' && typeof PawPrints.match === 'function'
+        && typeof muciAction === 'function' && typeof muciStripes === 'function' && typeof muciMark === 'function'
+        && typeof muciMarkPreview === 'function'
+        && (\(surface))) ? true : String(window.catBootError ||
+            '缺少动画组件 ' + ['muciPostStatus','muciReport','muciSettings','muciMark','muciStripes',
+                'muciAction','muciMarkPreview','PawPrints','input','createYarn']
+                .filter(k => window[k] == null).concat(\(surface) ? [] : ['\(extra)']).join(', '))
+        """
+        evaluateJavaScript(validate) { [weak self] ok,error in
+            guard let self, self.generation == current, navigation === self.rendererNavigation else { return }
+            guard ok as? Bool == true else { self.failed(error?.localizedDescription ?? (ok as? String) ?? "加载动画引擎失败"); return }
             self.isReady = true
-            self.reloading = false
             self.onReady?()
+            // A page can finish loading and then fail every first frame.
+            // Replenish the retry budget only after a stable run.
+            DispatchQueue.main.asyncAfter(deadline:.now() + 30) { [weak self] in
+                guard let self, self.generation == current, self.isReady else { return }
+                self.retries = 0
+            }
         }
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error.localizedDescription) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error.localizedDescription) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let navigation, navigation === self.rendererNavigation else { return }
+        failed(error.localizedDescription)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard let navigation, navigation === self.rendererNavigation else { return }
+        failed(error.localizedDescription)
+    }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        isReady = false
-        onFailure?("动画进程已停止，正在重新加载")
-        guard !reloading else { failed("无法恢复动画进程"); return }
-        reloading = true
-        lastFailure = nil
-        loadFileURL(entry,allowingReadAccessTo:entry.deletingLastPathComponent())
+        failed("动画进程已停止",processGone:true)
     }
 }
 
+// Only rendering settings cross the WebKit boundary. Never include excluded apps.
+private struct RendererOptions: Encodable {
+    let audio: Bool
+    let volume: Double
+    let test: Bool
+    let rest: Double
+    let speed, distance: CGFloat
+    let chase: Bool
+    let sensitivity: CGFloat
+    let petting, reduced, debug, outlineBlack: Bool
+    let off: [String]
+    let mark: CursorMark
+    let ink: [String:String]
+    let stripes: [String:CatStripe]
+}
+
 extension CatConfig {
-    var cursorScale: Double { 0.64 * Double(size) / 48 * pet.scale }
+    private func renderJSON<T: Encodable>(_ value: T) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+    var stripeJSON: String { renderJSON(stripes) }
+    var cursorScale: Double { Double(size) / 75 * pet.scale }
+    func markerPreviewScript(displayScale: CGFloat) -> String? {
+        guard mark != .system, displayScale.isFinite, displayScale > 0, displayScale <= 8,
+              size.isFinite, size >= 30, size <= 105 else { return nil }
+        // Marker size is independent of the species' body scale. Ask the same
+        // renderer for its exact automatic swatch and a transparent bitmap.
+        let coat = renderJSON(choice)
+        let colour = renderJSON(Self.validInk(ink[mark.rawValue]))
+        return """
+        ({png:window.muciMarkPreview(\(coat),\(Double(size)/75),\(renderJSON(mark)),\(colour),\(displayScale)),
+          match:PawPrints.match(\(coat))})
+        """
+    }
     var cursorOptions: String {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && fullRoll != true
         let test = CommandLine.arguments.contains("--self-check")
-        return "{audio:\(soundEnabled && volume > 0),volume:\(volume),test:\(test),rest:\(rest),speed:\(speed),distance:\(distance),chase:\(chase),sensitivity:\(sensitivity),petting:\(petting),reduced:\(reduced),debug:\(debug)}"
+        return renderJSON(RendererOptions(
+            audio: soundEnabled && volume > 0, volume: volume, test: test, rest: rest,
+            speed: speed, distance: distance, chase: chase, sensitivity: sensitivity,
+            petting: petting, reduced: reduced, debug: debug, outlineBlack: outlineBlack,
+            off: disabledActions, mark: mark, ink: ink, stripes: stripes
+        ))
     }
 }

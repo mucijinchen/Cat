@@ -49,6 +49,10 @@ test('DMG 解包的 12 份模型、骨骼、控制及声音资源逐字节匹配
     assert.ok(tags.includes(name));
     assert.equal(createHash('sha256').update(script(name)).digest('hex'),hash);
   }
+  // This additional overlay asset is injected by both native shells.
+  const paw=fs.readFileSync(path.resolve(__dirname,'../Resources/paws.js'));
+  assert.equal(createHash('sha256').update(paw).digest('hex'),
+    '6a335c4604d50e6bd8b2a850387afa73d1bd6adba282c1e147fe8c06c9932496');
   assert.ok(!tags.includes('cat.js'));
 });
 let now = 1000;

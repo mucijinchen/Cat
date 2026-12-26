@@ -2,6 +2,12 @@
 // Cat Cursor DMG wake rules and camera. The separate ball layer is from
 // the MIT CatCursor desktop adapter used in Cat 1.7.
 Object.assign(CatController.TUNE, {wakePx:2, runWakePx:0});
+// Each Mac navigation installs a reporter bound to that document. Other
+// hosts and independent WKWebView probes retain the ordinary string bridge.
+function muciPostStatus(message) {
+    if (typeof window.muciReport === 'function') window.muciReport(message);
+    else webkit.messageHandlers.status.postMessage(message);
+}
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 let ratio = devicePixelRatio;
@@ -12,6 +18,69 @@ let ballX, ballY, canvasX, canvasY, canvasCorrection, ballCorrection;
 let viewportWidth, viewportHeight;
 let frameCount = 0, started = 0, worst = 0;
 let recoveryTimer = null, recoverUntil = 0;
+
+let scaleNow, scaleGoal, lastInput = 0, nap, busy = false;
+let sceneSuspended = false, viewportStart, waitingFor;
+function setSceneVisible(visible) {
+    if (sceneSuspended === !visible) return;
+    sceneSuspended = !visible;
+    if (sceneSuspended) {
+        cancelAnimationFrame(frame);
+        if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+        if (nap != null) clearTimeout(nap);
+        nap = null;
+    } else if (cat) {
+        if (last !== null) last = performance.now();
+        frameCount = started = worst = 0;
+        frame = requestAnimationFrame(tick);
+    }
+}
+// AppKit can move the panel before WebKit changes its layout and backing
+// scale. Wait for both, but don't starve an atypical display indefinitely.
+function awaitingViewport(now) {
+    const v = window.muciExpectedViewport;
+    if (!v || !window.muciDesktop) {
+        waitingFor = null;
+        return false;
+    }
+    const match = Math.abs(devicePixelRatio-v.dpr) < .001 &&
+        Math.abs(innerWidth-v.width) <= .5 && Math.abs(innerHeight-v.height) <= .5;
+    // Another screen may replace a pending one before WebKit has laid it
+    // out. Repeated notices about the same target must not reset the deadline.
+    if (!waitingFor || waitingFor.width !== v.width ||
+        waitingFor.height !== v.height || waitingFor.dpr !== v.dpr) {
+        waitingFor = {width:v.width,height:v.height,dpr:v.dpr};
+        viewportStart = now;
+    }
+    if (!match && now-viewportStart < 350) return true;
+    window.muciExpectedViewport = null;
+    waitingFor = null;
+    return false;
+}
+function wakeFrame() {
+    lastInput = performance.now();
+    if (nap != null) {
+        clearTimeout(nap);
+        nap = null;
+        if (cat && !sceneSuspended) nextFrame(last ?? lastInput,false);
+    }
+}
+// Idle scenes do not need full-rate painting. Cancel this one-shot
+// timer on input, activation, or a visibility transition. Keep one
+// outstanding render request, including on WebKit recovery.
+function renderNext(now,state,recovered) {
+    const still = now-lastInput;
+    const wait = still > 1000 && state === 'sleep' ? 50 :
+        still > 400 && ['idle','sit','loading','lieDown'].includes(state) ? 25 : 0;
+    if (wait && window.muciDesktop && !yarn && !window.muciMeasuring &&
+        now >= (recoverUntil || 0) && typeof setTimeout === 'function') {
+        nap = setTimeout(() => {
+            nap = null;
+            if (cat && !sceneSuspended) nextFrame(performance.now(),false);
+        },wait);
+    } else nextFrame(now,recovered);
+}
 
 // A trackpad swipe can interrupt WebKit before macOS announces a Space
 // change. Arm a deadline for each visible Mac desktop frame, even when the
@@ -65,7 +134,8 @@ function syncViewport(replay = true) {
     }
     return true;
 }
-window.addEventListener?.('resize',()=>syncViewport());
+function syncPointerBounds() { syncViewport(); }
+window.addEventListener?.('resize',syncPointerBounds);
 
 function stepCat(dt,now) {
     const before = cat.state;
@@ -76,7 +146,8 @@ function stepCat(dt,now) {
     return p;
 }
 function tick(now,recovered = false) {
-    if (!syncViewport()) {
+    if (sceneSuspended || !cat) return;
+    if (innerWidth <= 0 || innerHeight <= 0 || awaitingViewport(now) || !syncViewport()) {
         if (cat) frame = requestAnimationFrame(tick);
         return;
     }
@@ -86,12 +157,13 @@ function tick(now,recovered = false) {
         sizeBallCanvas();
         canvasCorrection = undefined;
     }
+    if (pendingGrip && cat.state !== 'spinFall') tryGrip();
     if (!started) started = now;
     if (now > started + 500) {
         frameCount++;
         worst = Math.max(worst,now-last);
         if (now > started+3500) {
-            webkit.messageHandlers.status.postMessage("fps "+(1000*frameCount/(now-started-500)).toFixed(1)+" worstMs "+worst.toFixed(1));
+            muciPostStatus("fps "+(1000*frameCount/(now-started-500)).toFixed(1)+" worstMs "+worst.toFixed(1));
             started = frameCount = worst = 0;
         }
     }
@@ -105,6 +177,11 @@ function tick(now,recovered = false) {
     const elapsed = Math.max(.001, (now-last)/1000);
     let dt = Math.min(.1,elapsed);
     last = now;
+    if (scaleNow !== scaleGoal) {
+        scaleNow = Math.abs(scaleGoal-scaleNow) > .002
+            ? scaleNow + (scaleGoal-scaleNow)*(1-Math.exp(-dt/.07)) : scaleGoal;
+        cat.setScale(scaleNow);
+    }
     // Sit ignores up to 3.5 pt. Sleeping uses 2 pt. A residual distance
     // from the last drag is not new motion when the threshold changes.
     const tune=CatController.TUNE, wake=tune.wakePx;
@@ -130,24 +207,26 @@ function tick(now,recovered = false) {
     sound.frame(p.state);
     paintCat(p);
     drawYarn(p,dt,now);
+    window.muciMark?.(now,p,ratio,scaleGoal);
     window.desktopMotion?.(p,now);
     if (!reported) {
         reported = true;
-        webkit.messageHandlers.status.postMessage('drawn');
+        muciPostStatus('drawn');
     }
-    nextFrame(now,recovered);
+    renderNext(now,p.state,recovered);
 }
 function paintCat(p) {
     const ox=p.x-p.hotspot.x, oy=p.y-p.hotspot.y;
     const back = Math.min(.4,12*p.scale/(Math.hypot(ox,oy)||1))*(1-(p.grip?.g||0));
     p.x += ox*back; p.y += oy*back;
     // Project to whole device pixels using the DMG overlay camera.
-    const width=Math.ceil(250*p.scale*ratio), height=Math.ceil(235*p.scale*ratio);
+    const k=Math.max(p.scale,scaleGoal)*ratio;
+    const width=Math.ceil(250*k), height=Math.ceil(235*k);
     if(!canvasCorrection || canvas.width!==width || canvas.height!==height) {
         canvasCorrection = layoutBitmap(canvas,width,height);
         canvasX = canvasY = undefined;
     }
-    const x=Math.round((p.x-125*p.scale)*ratio)/ratio, y=Math.round((p.y-175*p.scale)*ratio)/ratio;
+    const x=Math.round(p.x*ratio-125*k)/ratio, y=Math.round(p.y*ratio-175*k)/ratio;
     p.originX=x; p.originY=y;
     ctx.setTransform(ratio,0,0,ratio,0,0);
     if (!window.desktopMotion && (canvasX!==x || canvasY!==y)) {
@@ -156,29 +235,71 @@ function paintCat(p) {
     }
     ctx.clearRect(0,0,width/ratio,height/ratio);
     ctx.save();
-    ctx.translate(-x,-y);
-    CatRig.draw(ctx,p.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,viewportWidth,viewportHeight]});
+    // Keep projection local to the small canvas like the reference overlay.
+    // This avoids loss of precision when translating large desktop coordinates.
+    CatRig.draw(ctx,p.pose,{x:p.x-x,y:p.y-y,scale:p.scale,view:[-x,-y,innerWidth-x,innerHeight-y]});
     ctx.restore();
+}
+window.muciBusy = value => {
+    busy = !!value;
+    cat?.setLoading(busy);
+    wakeFrame();
+};
+// CatController emits its meow event synchronously. Preserve the mouth animation
+// on a silent system event, without scheduling a soft voice or its cooldown.
+let visualOnly=false, automaticCall=false, pendingGrip=false;
+function tryGrip() {
+    // Hosts report the hold threshold once. During spinFall the controller
+    // refuses grabs. Retry only while the same ordinary press is still active.
+    pendingGrip = !held && window.muciAction?.('drag') !== false && !cat.grab({height:2,dy:0});
+}
+window.muciMeow = (level, manual=false) => {
+    if (!manual && window.muciAction?.('meow') === false) return;
+    wakeFrame();
+    if (level !== -1) {
+        automaticCall = !manual;
+        try { cat?.meow(level); } finally { automaticCall = false; }
+        return;
+    }
+    sound.silenceVoice();
+    visualOnly=true;
+    try { cat?.meow(0); } finally { visualOnly=false; }
+};
+function applyImmediateScale(scale) {
+    if (held && yarn && scaleNow !== scale && innerWidth > 0 && innerHeight > 0) {
+        yarn.bounds(0,innerWidth,0,innerHeight,scale,false);
+        // The body grip stores its vertical offset in CSS pixels. A tail
+        // grip is independent of radius and requires no retargeting.
+        if (!tailHeld) grabbed = cat.grab({height:yarn.b.r*1.45/scale,dy:yarn.b.r*cos});
+    }
+    cat.setScale(scaleNow=scale);
 }
 function input(x,y,coat,scale,action,dx,dy) {
     const now = performance.now();
+    wakeFrame();
     CatRig.coat = coat;
     if (!cat && CatClips.animal===CatRig.animal) window.resumeSpin?.(scale);
-    if (cat && CatClips.animal!==CatRig.animal) stopCat();
+    if (cat && CatClips.animal!==CatRig.animal) stopCat(true);
     CatClips.animal=CatRig.animal;
     if (!cat) {
+        reported = false;
         cat = CatController.create({x,y,scale});
-        recoverUntil = window.desktopOptions && !window.chrome?.webview ? now+500 : 0;
-        viewportWidth = viewportHeight = undefined;
+        scaleNow = scale;
+        if (busy) cat.setLoading(true);
+        recoverUntil = window.desktopMotion && !window.chrome?.webview ? now+500 : 0;
+        const expected = window.muciDesktop && window.muciExpectedViewport;
+        viewportWidth = expected?.width || innerWidth;
+        viewportHeight = expected?.height || innerHeight;
+        if (viewportWidth>0 && viewportHeight>0) cat.setBounds(viewportWidth,viewportHeight);
         cat.on('hit',h=>sound.paw(h.side));
         cat.on('state',s=>sound.change(s.state,s.prev));
-        cat.on('meow',m=>sound.meow(m.loud));
+        cat.on('meow',m=>{if (!visualOnly) sound.meow(m.loud,automaticCall);});
         frameCount = started = worst = 0;
         last = null;
-        frame = requestAnimationFrame(tick);
+        if (!sceneSuspended) frame = requestAnimationFrame(tick);
     }
     const moved = !lastMove || x!==lastMove.x || y!==lastMove.y;
-    if (recoverUntil && (moved || action)) {
+    if (!sceneSuspended && recoverUntil && (moved || action)) {
         // Tighten the deadline after input. Also cover the first frame
         // after a hidden view becomes active again.
         const wasIdle = now >= recoverUntil;
@@ -189,33 +310,60 @@ function input(x,y,coat,scale,action,dx,dy) {
             nextFrame(last,false);
         }
     }
-    if (moved) syncViewport(false);
-    cat.setScale(scale);
+    if (moved && !window.muciExpectedViewport) syncViewport(false);
+    scaleGoal = scale;
+    if (!window.muciDesktop || ratio !== devicePixelRatio || yarn || held || action==='drag' || action==='dragTail') {
+        applyImmediateScale(scale);
+    }
     if (moved) {
         freshMotion=true;
         cat.pointerMove(x,y,now);
         lastMove = {x,y};
     }
-    if (action==='hold') { cat.grab({height:2,dy:0}); return; }
+    if (action==='hold') { tryGrip(); return; }
+    if (action==='release' || action==='cancel' || action==='left' ||
+        action==='drag' || action==='dragTail') pendingGrip = false;
     if (action==='release') { cat.drop(); return; }
-    if (action==='drag' && !held) beginYarn(x,y,scale);
-    if (action==='drop' && held) releaseYarn(now);
-    if (action==='drag' || action==='drop') return;
-    if (action==='scroll') cat.scroll(dx,dy,now);
-    else if (action) cat.press(action,x,y,now);
+    if (action==='tap') { window.tapBall?.(); return; }
+    if (action==='cancel') {
+        if (held && yarn) releaseYarn(now,true);
+        else cat.drop();
+        return;
+    }
+    if (action==='drag' || action==='dragTail') {
+        if (!held) beginYarn(x,y,scale,action==='dragTail');
+        return;
+    }
+    if (action==='drop') { if (held) releaseYarn(now); return; }
+    if (action==='scroll') {
+        if (window.muciAction?.('scroll') !== false) cat.scroll(dx,dy,now);
+    } else if (action) {
+        window.muciPressed?.(now);
+        if (window.muciAction?.('click') !== false) cat.press(action,x,y,now);
+    }
 }
-function stopCat() {
-    sound.reset();
+function stopCat(keepBusy=false) {
+    window.desktopSpin?.stop();
     if (recoveryTimer !== null) clearTimeout(recoveryTimer);
     recoveryTimer = null;
+    sound.reset();
+    window.muciHideMark?.();
+    if (nap != null) clearTimeout(nap);
+    nap = null;
+    if (!keepBusy) {
+        busy = false;
+        waitingFor = null;
+        window.muciExpectedViewport = null;
+    }
+    pendingGrip = false;
     cancelAnimationFrame(frame);
-    held = false;
+    held = tailHeld = false;
     yarn = cat = lastMove = null;
     ballCanvas.hidden = true;
     ctx.clearRect(0,0,canvas.width,canvas.height);
 }
-window.onerror = message => webkit.messageHandlers.status.postMessage(String(message));
-webkit.messageHandlers.status.postMessage('ready');
+window.onerror = message => muciPostStatus('error:' + message);
+muciPostStatus('ready');
 
 // Separate layer lets the released ball travel independently of the cat.
 const ballCanvas = canvas.cloneNode();
@@ -228,35 +376,63 @@ function sizeBallCanvas() {
 }
 sizeBallCanvas();
 const sin = Math.sin(CatRig.ELEVATION), cos = Math.cos(CatRig.ELEVATION);
-let yarn, held = false, released, gripTime, grabbed;
-function beginYarn(x,y,scale) {
-    yarn = createYarn();
-    yarn.bounds(0,innerWidth,0,innerHeight,scale,true);
-    const b = yarn.b;
-    b.x = x;
-    b.z = (y+b.r*cos)/sin;
-    for (const [i,t] of b.tail.entries()) {
-        t.x = x+i*b.r*.2;
-        t.z = b.z+Math.sin(i*.62)*b.r*.42;
+let yarn, held = false, tailHeld = false, released, gripTime, grabbed;
+function beginYarn(x,y,scale,tail) {
+    // Keep the actual toy and its cord when grabbed. An explicit temporary
+    // drag still works for callers that have no pinned toy.
+    if (!yarn) {
+        yarn = createYarn();
+        yarn.bounds(0,innerWidth,0,innerHeight,scale,true);
+        const b = yarn.b;
+        b.x = x;
+        b.z = (y+b.r*cos)/sin;
+        for (const [i,t] of b.tail.entries()) {
+            t.x = x+i*b.r*.2;
+            t.z = b.z+Math.sin(i*.62)*b.r*.42;
+        }
     }
+    const b=yarn.b;
+    b.vx=b.vz=b.vy=b.y=0;
     held = true;
+    tailHeld = tail;
     gripTime = 0;
-    grabbed = cat.grab({height:b.r*1.45/scale,dy:b.r*cos});
+    grabbed = cat.grab(tail ? {height:2,dy:0} : {height:b.r*1.45/scale,dy:b.r*cos});
 }
-function releaseYarn(now) {
+function releaseYarn(now,cancel=false) {
     cat.drop();
-    held = false;
+    held = tailHeld = false;
     released = now;
     const b = yarn.b;
     const speed = Math.hypot(b.vx,b.vz);
-    const factor = speed < 60 ? 0 : Math.min(1,1100/speed);
+    if (cancel || speed < 60) { b.vx = b.vz = 0; return; }
+    const factor = Math.min(1,1100/speed);
     b.vx *= factor;
     b.vz *= factor;
+}
+// Pull from the free end. Only a taut cord moves the ball. Solve the same
+// segment lengths backwards after the regular forward physics step.
+function pullCord(b,point,dt) {
+    const dx=point.x-b.x, dz=point.y/sin-b.z, length=Math.hypot(dx,dz);
+    const slack=b.r*(.55+.24*(b.tail.length-1));
+    const fraction=Math.max(0,1-slack/(length||1));
+    yarn.carry(b.x+dx*fraction,b.z+dz*fraction,dt);
+    yarn.step(dt,true);
+    let end=b.tail[b.tail.length-1];
+    end.x=point.x; end.z=point.y/sin;
+    for(let i=b.tail.length-2;i>=0;--i) {
+        const t=b.tail[i],u=t.x-end.x,v=t.z-end.z;
+        const k=Math.min(1,b.r*.24/(Math.hypot(u,v)||1));
+        t.x=end.x+u*k; t.z=end.z+v*k;
+        end=t;
+    }
 }
 function drawYarn(p,dt,now) {
     if (!yarn) return;
     const b = yarn.b;
-    if (held) {
+    if (held && tailHeld) {
+        if (!grabbed) grabbed = cat.grab({height:2,dy:0});
+        pullCord(b,p.hotspot,dt);
+    } else if (held) {
         if (!grabbed) grabbed = cat.grab({height:b.r*1.45/p.scale,dy:b.r*cos});
         gripTime += dt;
         const g = p.grip?.g || 0, angle = p.pose.root.yaw;
@@ -270,7 +446,8 @@ function drawYarn(p,dt,now) {
         yarn = null;
         return;
     }
-    yarn.step(dt,held);
+    if (!held || !tailHeld) yarn.step(dt,held);
+    // Round the final layer origin. 150 CSS px is half a pixel off at 125%.
     const x = Math.round(b.x*ratio-ballCanvas.width/2)/ratio;
     const y = Math.round(b.z*sin*ratio-ballCanvas.height/2)/ratio;
     ballCanvas.hidden = false;

@@ -1,19 +1,37 @@
 const assert=require('node:assert/strict'),{tracker,clean}=require('./state.cjs');
 const a=[],p=tracker((_,action)=>a.push(action));
 p.step({x:0,y:0},'left',0,0,0);p.step({x:.1,y:.1},'',0,0,220);p.step({x:9,y:0},'',0,0,300);p.step({x:0,y:0},'up');
-assert.deepEqual(a,['left','hold','release','drag','drop']);
-// Drop one button-up and verify the next click releases each kind of grip.
-for(const [x,expected] of [[0,['hold','release']],[10,['drag','drop']]]){
- const events=[],motion=tracker((_,action)=>events.push(action));
+assert.deepEqual(a,['left','hold','','release']);
+for(const [target,expected] of [[null,'hold'],['body','drag'],['tail','dragTail']]){
+ const out=[],q=tracker((p,action)=>out.push(action),p=>p.x===0?target:'body');
+ q.step({x:0,y:0},'left',0,0,0);
+ q.step({x:4,y:0},'',0,0,20);
+ q.step({x:4.01,y:0},'',0,0,40);
+ q.step({x:11,y:0},'',0,0,400);
+ q.step({x:11,y:0},'up');
+ assert.deepEqual(out,[target?'':'left','',expected,'',target?'drop':'release']);
+ q.step({x:0,y:0},'left',0,0,0);
+ q.step({x:0,y:0},'up');
+ assert.equal(out.at(-1),target?'tap':'');
+ q.step({x:0,y:0},'left',0,0,0);q.step({x:6,y:0},'',0,0,30);
+ q.cancel({x:6,y:0});q.cancel(null);q.step({x:20,y:0},'up');
+ assert.deepEqual(out.slice(-2),['cancel','']);
+ assert(!q.pressed());
+}
+// A second down replaces a missed release, without throwing the toy.
+for(const [target,action] of [[null,'hold'],['body','drag'],['tail','dragTail']]){
+ const events=[],motion=tracker((_,event)=>events.push(event),()=>target);
  motion.step({x:0,y:0},'left',0,0,0);
- motion.step({x,y:0},'',0,0,250);
- motion.step({x,y:0},'left',0,0,300);
- motion.step({x,y:0},'up',0,0,350);
- assert.deepEqual(events,['left',...expected,'left','']);
+ motion.step({x:10,y:0},'',0,0,250);
+ motion.step({x:10,y:0},'left',0,0,300);
+ motion.step({x:10,y:0},'up',0,0,350);
+ const press=target?'':'left';
+ assert.deepEqual(events,[press,action,'cancel',press,target?'tap':'']);
  assert.equal(motion.pressed(),false);
 }
+console.log('Ordinary dragging, toy body/tail, crossed toy, tap, cancellation and threshold passed.');
 const s=clean({size:400,coat:'bad',audio:0,volume:-5},[]);
-assert.equal(s.size,92);assert.equal(s.volume,0);assert.equal(s.coat,'orange');assert.equal(s.audio,true);
+assert.equal(s.size,105);assert.equal(s.volume,0);assert.equal(s.coat,'orange');assert.equal(s.audio,true);
 const fs=require('node:fs'),vm=require('node:vm');
 const outgoing=[],frames=[],timers=[];
 let message;
@@ -73,6 +91,7 @@ console.log('Native bridge replay, settings, micro-movement, scrolling, lock, to
   document:{addEventListener:(k,f)=>events[k]=f},
   sound:{set:on=>desktop.on=on,preview:()=>played.push(['purr',desktop.on,desktop.level])},
   desktopOptions:s=>{desktop.on=s.audio;desktop.level=s.volume},
+  muciBusy(){},muciMeow(v){desktop.cat?.meow(v)},
   muciStop(){desktop.cat=null},input(){desktop.cat={meow:v=>played.push([v,desktop.on,desktop.level])}}};
  desktop.window=desktop.top=desktop;vm.createContext(desktop);
  for(const file of ['host','desktop-client'])vm.runInContext(fs.readFileSync('Windows/'+file+'.js','utf8'),desktop);
@@ -92,6 +111,8 @@ console.log('Native bridge replay, settings, micro-movement, scrolling, lock, to
    ()=>events.pagehide()]){
   restore();dispatch({voice:1});interrupt();first();assert.deepEqual(played,[]);
  }
+ restore();dispatch({voice:1});dispatch({settings:{off:['meow']}});first();assert.deepEqual(played,[]);
+ restore();dispatch({voice:1,preview:true});first();assert.deepEqual(played.splice(0),[[1,true,.23]]);
  console.log('PASS desktop previews after first position, expiry, lock, hide, pause and mute');
 }
 const samples=[],pending=[];
@@ -115,10 +136,10 @@ console.log('Native PCM channel selection, conversion and stale audio cancellati
  let deliver,scheduled;
  const messages=[];
  const context=vm.createContext({
-  CatConfig:require('./state.cjs'),CatModels:w.CatModels,matchMedia:w.matchMedia,
+  CatConfig:require('./state.cjs'),CatModels:w.CatModels,CatVersion:'1.9.6',matchMedia:w.matchMedia,
   chrome:{webview:{addEventListener:(_,f)=>deliver=data=>f({data}),postMessage:s=>messages.push(s)}},
   AbortSignal,clearTimeout(){},setInterval(){},setTimeout:f=>scheduled=f,
-  fetch:async()=>({ok:true,json:async()=>[{tag_name:'v9.0.0',assets:[{name:'Cat-Windows-x64.zip'}]}]})
+  fetch:async()=>({ok:true,json:async()=>[{tag_name:'v9.0.0',draft:false,prerelease:false,assets:[{name:'Cat-Windows-x64.zip'}]}]})
  });
  context.window=context.top=context;
  vm.runInContext(fs.readFileSync('Windows/host.js','utf8'),context);
@@ -131,3 +152,18 @@ console.log('Native PCM channel selection, conversion and stale audio cancellati
  assert.equal(messages.at(-1),'newer');
  console.log('Automatic and manual update notifications are distinct.');
 })().catch(err=>{console.error(err);process.exitCode=1});
+
+{
+ const {tracker,clean}=require('./state.cjs');
+ assert(!clean({},[]).dragBall);
+ assert(clean({petting:false},[]).dragBall);
+ assert(!clean({petting:true,off:[]},[]).dragBall);
+ assert(!clean({petting:true,dragBall:false},[]).dragBall);
+ let dragging=true;
+ const path=[],motion=tracker((_,event)=>path.push(event),()=>null,()=>dragging);
+ const p={x:5,y:30},q={x:20,y:30};
+ motion.step(p,'left');dragging=false;motion.step(q);motion.step(q,'up');
+ motion.step(p,'left');motion.step(q);motion.step(q,'up');
+ assert.deepEqual(path,['left','drag','drop','left','hold','release']);
+ console.log('PASS new and upgraded profiles, temporary ball and ordinary grip');
+}

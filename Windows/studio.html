@@ -5,6 +5,7 @@
 <nav><button data-tab="play">试玩场</button><button data-tab="sheet">动作图鉴</button><button data-tab="joints">动作原理</button><button data-tab="settings">设置</button></nav>
 <div class="choose"><select id="pets" aria-label="宠物"></select><select id="coat" aria-label="外观"></select><button id="pause" title="暂停桌面互动">Ⅱ</button></div></header>
 <main>
+<div id="saveWarning" role="status" hidden><span id="saveIssue"></span> <button id="retrySave">重试保存</button></div>
 <section id="top"><b id="status">站立</b><span id="hint">移动指针、双指滚动，或按住左键拖动毛线球</span><div class="spacer"></div>
 <label class="sheet">朝向 <select id="direction"><option>向右</option><option>右上</option><option>向上</option><option>左上</option><option>向左</option><option selected>左下</option><option>向下</option><option>右下</option></select></label>
 <label class="sheet"><input type="checkbox" id="bone">显示关节</label>
@@ -22,11 +23,31 @@
 <div id="settings">
 <div>
 <article><h2>跟随方式</h2><div id="follow"></div></article>
-<article><h2>休息与互动</h2><div id="rest"></div><button id="defaults">恢复互动默认值</button></article>
+<article><h2>互动反应</h2>
+<div id="reactions"></div>
+<button id="enableAll">全部开启</button>
+<div id="rest"></div>
+<button id="defaults">恢复互动默认值</button></article>
 </div><div>
+<article><h2>指针标记</h2>
+<label><span>叠加标记</span><select id="mark"><option value="system">仅系统指针</option><option value="paw">爪印</option><option value="dot">圆点</option></select></label>
+<div id="markControls" hidden><div class="colorRow"><label><span id="markLabel">标记颜色</span><input id="markInk" type="color" list="inkPresets"></label>
+<button id="markReset">跟随毛色</button></div>
+<div id="markPreview" hidden><div class="markSamples">
+<div title="浅色背景"><img id="markLight" alt="浅色背景实尺寸标记"></div>
+<div title="深色背景"><img id="markDark" alt="深色背景实尺寸标记"></div>
+</div></div></div>
+<small>保留系统指针，不影响点击。爪印和圆点分别记住颜色。</small></article>
+<article id="stripes" hidden><h2>短毛猫条纹</h2>
+<label><span>显示条纹</span><input id="stripeOn" type="checkbox"></label>
+<div class="colorRow"><label><span id="stripeLabel">条纹颜色</span><input type="color" id="stripeInk" list="stripePresets"></label>
+<button id="stripeReset">跟随毛色</button></div>
+<small>每种短毛猫外观分别保存条纹设置。</small></article>
+<datalist id="stripePresets"><option value="#2b2b2e"><option value="#f7f4ee"><option value="#5b3e2a"><option value="#e2711d"><option value="#e2b21d"><option value="#d63c32"><option value="#1c7fc4"><option value="#d94a8c"></datalist>
+<datalist id="inkPresets"><option value="#2b2b2e"><option value="#d63c32"><option value="#e2711d"><option value="#b98200"><option value="#2e9150"><option value="#1c7fc4"><option value="#7650c9"><option value="#d94a8c"></datalist>
 <article><h2>声音</h2><div id="audio"></div><button id="voicePreview">叫一声</button> <button id="purrPreview">呼噜</button><small id="volumeState"></small></article>
 <article><h2>桌面与启动</h2><div id="desk"></div><label><span>登录时启动</span><input type="checkbox" id="login"></label>
 <small id="mouseState"></small></article>
 <article><h2>Cat · Windows x64</h2><button id="check">检查更新</button> <button id="exit">退出 Cat</button></article>
 </div></div>
-</main><script src="host.js"></script><script src="check.js"></script><script src="studio.js"></script></body></html>
+</main><script src="runtime.js"></script><script src="host.js"></script><script src="check.js"></script><script src="studio.js"></script></body></html>

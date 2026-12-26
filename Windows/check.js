@@ -14,10 +14,31 @@
   started=true;log(window.CatModels?"Desktop state received":"Studio state received");
   try{
    if(window.CatModels){
-    await until(()=>!!cat);
+    // Installed synchronously on test-profile startup, before the native
+    // point packet. Capture the first real paint, not a later settled size.
+    const afterPaint=drawYarn;
+    let startup,target;
+    const remember=({data})=>{if(data.viewport)target=data.viewport};
+    chrome.webview.addEventListener('message',remember);
+    drawYarn=function(p,dt,t){
+     drawYarn=afterPaint;
+     chrome.webview.removeEventListener('message',remember);
+     afterPaint(p,dt,t);
+     const d=devicePixelRatio,k=.64*d; // test profile: short haired black cat, size 48
+     const expected=Math.ceil(250*k)+'x'+Math.ceil(235*k),bitmap=canvas.width+'x'+canvas.height;
+     const r=canvas.getBoundingClientRect(),m=ctx.getTransform();
+     const whole=v=>Math.abs(v-Math.round(v))<.1;
+     const aligned=target&&Math.abs(target.dpr-d)<.001&&
+       Math.abs(target.width-innerWidth)<=.51&&Math.abs(target.height-innerHeight)<=.51&&
+       bitmap===expected&&Math.abs(m.a-d)<.001&&Math.abs(m.d-d)<.001&&
+       whole(r.left*d)&&whole(r.top*d)&&Math.abs(r.width*d-canvas.width)<.1&&Math.abs(r.height*d-canvas.height)<.1;
+     log('Painted '+bitmap+' DPR='+d+' layout='+r.width+'x'+r.height);
+     log('startup bitmap='+bitmap+' dpr='+d.toFixed(3)+' expected='+expected+' aligned='+Number(!!aligned));
+     startup=!!aligned;
+    };
+    await until(()=>startup!==undefined);
+    if(!startup)throw Error('startup bitmap or scale mismatch');
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
-    const rect=canvas.getBoundingClientRect();
-    log('Painted '+canvas.width+'x'+canvas.height+' DPR='+devicePixelRatio+' layout='+rect.width+'x'+rect.height);
     await until(()=>sound.diagnostics().decoded===43);
     log('Audio '+JSON.stringify(sound.diagnostics()));
     let loops=0,hits=0;
@@ -38,10 +59,10 @@
       const delta=rows[i][1]-rows[i-1][1],angle=Math.atan2(Math.sin(delta),Math.cos(delta));
       if(Math.abs(angle)>.0001){if(sign*angle<0)flips++;sign=Math.sign(angle)}
      }
-     const elapsed=rows.length>1?rows.at(-1)[0]-rows[0][0]:0;
-     if(!(elapsed>0))throw Error(label+' insufficient draw timestamps');
-     const hz=1000*(rows.length-1)/elapsed;
-     log(label+' frames='+rows.length+' maxMs='+worst.toFixed(1)+' over25='+long+' flips='+flips+' roll='+roll+' drawHz='+hz.toFixed(2));
+     const span=rows.length>1?rows.at(-1)[0]-rows[0][0]:0;
+     if(!(span>0))throw Error(label+' insufficient draw timestamps');
+     const hz=1000*(rows.length-1)/span;
+     log(label+' frames='+rows.length+' maxMs='+worst.toFixed(1)+' over25='+long+' flips='+flips+' roll='+roll+' hz='+hz.toFixed(1));
      if(rows.length<10||label==='roll'&&(flips!==7||roll<rows.length-5))throw Error(label+' discontinuity');
      rows.length=0;
     }
@@ -68,7 +89,7 @@
      const c=scene.contentDocument?.querySelector('canvas');
      return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
     };
-    await until(()=>ready&&page==='play'&&pixels());
+    await until(()=>ready&&page==='play'&&pixels()&&!$('mockVolume').disabled);
     const originalWindow=scene.contentWindow;
     log('Play ready');
     const slider=$('mockVolume');
@@ -88,6 +109,19 @@
      }
     }
     changePage('settings');await until(()=>$('settings').offsetWidth>0);
+    // Exercise the actual settings -> native -> overlay -> panel round trip.
+    // Test preferences are isolated, so the user's choice never changes.
+    for(const mark of ['paw','dot']){
+     save({mark});
+     await until(()=>state.mark===mark&&!$('markPreview').hidden&&
+       ['markLight','markDark'].every(id=>{
+        const image=$(id);
+        return image.complete&&image.naturalWidth>0&&
+          Math.abs(image.getBoundingClientRect().width*devicePixelRatio-image.naturalWidth)<.1;
+       }));
+     log('Panel preview at device scale: '+mark);
+    }
+    save({mark:'system'});await until(()=>state.mark==='system'&&$('markPreview').hidden);
    }
    chrome.webview.postMessage('passed');
   }catch(e){chrome.webview.postMessage("diagnostic:"+String(e).slice(0,180));chrome.webview.postMessage('failed')}

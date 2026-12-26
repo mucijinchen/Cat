@@ -54,6 +54,12 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
             menu.addItem(row)
         }
         let active = !model.paused && !model.autoPaused
+        if let error = desktop.rendererError {
+            menu.addItem(.sectionHeader(title: String(error.prefix(64))))
+            if desktop.web.canRetry {
+                add("重新加载桌面动画","arrow.clockwise",#selector(reloadDesktop))
+            }
+        }
         if model.autoPaused { menu.addItem(.sectionHeader(title:"当前应用已自动暂停")) }
         add(model.paused ? "继续桌面互动" : "暂停并恢复系统指针",model.paused ? "play" : "pause",#selector(pauseCat))
         add(model.config.black ? "切换为橘猫" : "切换为黑猫","arrow.left.arrow.right",#selector(swapColor))
@@ -61,6 +67,13 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         let pets = NSMenu(title:"选择宠物")
         for pet in PetModel.all {
             let variants = NSMenu(title:pet.title)
+            if let saved = model.config.last[pet.id], saved != model.config.choice,
+               let option = pet.variants.first(where: { $0.id == saved }) {
+                let button = variants.addItem(withTitle:"上次使用 · " + option.title, action:#selector(choosePet(_:)), keyEquivalent:"")
+                button.target = self
+                button.representedObject = saved
+                variants.addItem(.separator())
+            }
             for option in pet.variants {
                 let button = variants.addItem(withTitle:option.title, action:#selector(choosePet(_:)), keyEquivalent:"")
                 button.target = self
@@ -77,7 +90,11 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         if desktop.toyVisible { add("收起毛线球","tray.and.arrow.down",#selector(hideToy)) }
         menu.addItem(.separator())
         add("叫一声","speaker.wave.2",#selector(callCat),active)
-        add(model.config.soundEnabled ? "静音" : "打开音效",model.config.soundEnabled ? "speaker.slash" : "speaker.wave.1",#selector(mute))
+        if model.config.volume == 0 {
+            add("音量为零，打开声音设置…","speaker.slash",#selector(settings))
+        } else {
+            add(model.config.soundEnabled ? "静音" : "打开音效",model.config.soundEnabled ? "speaker.slash" : "speaker.wave.1",#selector(mute))
+        }
         menu.addItem(.separator())
         add("试玩场","play.rectangle",#selector(play))
         add("动作图鉴","square.grid.2x2",#selector(sheet))
@@ -92,6 +109,7 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         menu.addItem(.separator())
         add("退出 Cat","power",#selector(quit))
     }
+    @objc private func reloadDesktop() { desktop.retryRenderer() }
     @objc private func pauseCat() { model.paused.toggle() }
     @objc private func swapColor() { model.config.swapCat() }
     @objc private func choosePet(_ sender:NSMenuItem) {
@@ -118,20 +136,28 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
             window.contentMinSize = NSSize(width:830,height:619)
             window.contentView = NSHostingView(rootView:StudioView(model:model))
             window.center()
-            if !window.setFrameUsingName("MuciCat.Workbench") { window.center() }
-            window.setFrameAutosaveName("MuciCat.Workbench")
+            if !CommandLine.arguments.contains("--self-check") {
+                if !window.setFrameUsingName("MuciCat.Workbench") { window.center() }
+                window.setFrameAutosaveName("MuciCat.Workbench")
+            }
             studio = window; model.labWindow = window
         }
         if CommandLine.arguments.contains("--self-check") {
             studio?.orderFrontRegardless()
             return
         }
+        if studio?.isMiniaturized == true { studio?.deminiaturize(nil) }
         studio?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
     }
     func windowWillClose(_ notification: Notification) {
-        model.insideLab = false; NSCursor.arrow.set()
-        studio?.contentView = nil
+        guard let window = notification.object as? NSWindow, window === studio else { return }
+        // Let the outgoing WebView release focus before resuming the desktop.
+        window.contentView = nil
+        model.lab = nil
+        model.labWindow = nil
+        model.insideLab = false
+        NSCursor.arrow.set()
         studio = nil
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -139,7 +165,7 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) {
-        model.sound.stop(); desktop.stop()
+        updates.stop(); model.sound.stop(); desktop.stop()
         studio?.orderOut(nil); studio?.contentView = nil
         NSCursor.arrow.set(); NSStatusBar.system.removeStatusItem(item)
     }

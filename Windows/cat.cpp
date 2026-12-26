@@ -15,19 +15,21 @@
 #include "runtime-files.h"
 #include "input.h"
 #include "guard.h"
+#include "recovery.h"
 #include "pcm.h"
 WaveChannel channels[2];
 bool owner[2];
 
-constexpr UINT TRAY=WM_APP+1,OPEN=TRAY+1,INFO=OPEN+1;
+constexpr UINT TRAY=WM_APP+1,OPEN=TRAY+1,INFO=OPEN+1,SHOW_SAVE_ERROR=INFO+1;
 constexpr wchar_t site[]=L"https://cat.internal/";
 struct View{
  HWND h{};
  ICoreWebView2Controller* controller{};
  ICoreWebView2* web{};
  bool ready=false,loading=false,probing=false;
+ PageRecovery recovery;
  void responsive(){
-  if(probing){KillTimer(h,8);probing=false;}
+  if(probing){KillTimer(h,ProbeTimeout);probing=false;}
  }
  void send(PCWSTR json){if(ready&&web)web->PostWebMessageAsJson(json);}
  void visible(bool on){
@@ -42,8 +44,11 @@ struct View{
  void bounds(){if(controller){RECT r;GetClientRect(h,&r);controller->put_Bounds(r);}}
  void close(){
   responsive();ready=false;
-  if(controller){controller->Close();controller->Release();controller=nullptr;}
-  if(web){web->Release();web=nullptr;}
+  KillTimer(h,RetryView);KillTimer(h,ReadyTimeout);
+  auto oldController=controller;auto oldWeb=web;
+  controller=nullptr;web=nullptr;
+  if(oldController){oldController->Close();oldController->Release();}
+  if(oldWeb)oldWeb->Release();
  }
 } desk,ui;
 ICoreWebView2Environment* env;
@@ -57,7 +62,19 @@ UINT taskbar;
 WCHAR path[MAX_PATH],exe[MAX_PATH],data[MAX_PATH],page[32]=L"play";
 bool pendingTab,testing,openPending,mouseOK,active,paused,toy,locked,opened,enabled=true;
 bool sessionLocked,suspended,trayPresent;
-bool menuOpen,dialogOpen;
+bool menuOpen,dialogOpen,insideStudio,cursorBusy,saveNotice;
+void inside(bool value){
+ if(value==insideStudio)return;
+ insideStudio=value;
+ // Revoke the previous surface even if its stop packet arrives late.
+ for(int i=0;i<2;i++)if(owner[i]==insideStudio)channels[i].stop();
+ desk.send(value?L"{\"inside\":true}":L"{\"inside\":false}");
+}
+void deactivateStudio(){
+ ui.send(L"{\"cancel\":true,\"deactivate\":true}");
+ for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();
+ inside(false);
+}
 WPARAM pendingInfo;
 LeftButton leftButton;
 int coat;
@@ -135,11 +152,13 @@ Login startup(int set=-1){
  return v[0]==L'"'&&len>tail&&!lstrcmpiW(v+len-tail,suffix)?OtherFolder:Off;
 }
 void hardware(){
- wchar_t m[200];
+ wchar_t m[360];
  auto login=startup();
- StringCchPrintfW(m,200,L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s,\"oldLogin\":%s,\"locked\":%s}}",
- testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",login==Current?L"true":L"false",
- login==OtherFolder?L"true":L"false",locked?L"true":L"false");
+ StringCchPrintfW(m,ARRAYSIZE(m),L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s,\"oldLogin\":%s,\"locked\":%s,"
+   L"\"resume\":{\"paused\":%s,\"toy\":%s,\"locked\":%s,\"inside\":%s}}}",
+   testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",login==Current?L"true":L"false",
+   login==OtherFolder?L"true":L"false",locked?L"true":L"false",
+   paused?L"true":L"false",toy?L"true":L"false",locked?L"true":L"false",insideStudio?L"true":L"false");
  desk.send(m);
 }
 constexpr UINT VOL_CHANGED=WM_APP+10;
@@ -171,7 +190,8 @@ void unbind(){
 void volume(bool notification=false){
  static ULONGLONG retry;
  const auto now=GetTickCount64();
- if(!devices||testing||locked||paused||!enabled){gate.valid=false;return;}
+ // The animation can still react when Cat's sound switch is off.
+ if(!devices||testing||locked||paused){gate.valid=false;return;}
  // Also check the default endpoint on every notification. A delayed callback
  // from an old output cannot apply its scalar to the new output.
  if(notification||now>=retry){
@@ -197,34 +217,52 @@ void volume(bool notification=false){
   unbind();gate.valid=false;hardware();return;
  }
  int voice=gate.update(v,mute!=FALSE,now);
- if(voice>=0)desk.send(voice?L"{\"voice\":1}":L"{\"voice\":0}");
+ if(voice==VolumeGate::animationOnly||(!enabled&&voice>=0))desk.send(L"{\"voice\":-1}");
+ else if(voice>=0)desk.send(voice?L"{\"voice\":1}":L"{\"voice\":0}");
 }
 void sample(PCWSTR action,int dx,int dy){
- if(!active||locked)return;
+ if(!active||locked||!desk.ready||!desk.controller)return;
  POINT p;if(!GetCursorPos(&p))return;
  if(!*action&&p.x==previous.x&&p.y==previous.y)return;
- // Commit the sample only after a usable screen and DPI are available.
- // The timer must retry failed moves even if the pointer stays still.
+ const bool fresh=previous.x==LONG_MIN;
  HMONITOR next=MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
- MONITORINFO info{sizeof(info)};
- if(!next||!GetMonitorInfoW(next,&info))return;
- RECT r=info.rcMonitor;
- if(r.right<=r.left||r.bottom<=r.top)return;
- bool change=next!=monitor||previous.x==LONG_MIN;
+ MONITORINFO info{sizeof(info)};if(!next||!GetMonitorInfoW(next,&info))return;
+ RECT r=info.rcMonitor;if(r.right<=r.left||r.bottom<=r.top)return;
+ bool change=next!=monitor||fresh;
  if(change){
-  if(!SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE))return;
+  if(!SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE)){
+   previous.x=LONG_MIN;return;
+  }
   desk.bounds();desk.controller->NotifyParentWindowPositionChanged();
  }
  UINT dpi=GetDpiForWindow(desk.h);
- if(!dpi){monitor=nullptr;previous.x=LONG_MIN;return;}
+ if(!dpi){previous.x=LONG_MIN;monitor=nullptr;return;}
+ static UINT lastDpi=0;
+ change=change||lastDpi!=dpi;
  if(change)leftButton={};
- monitor=next;previous=p;
+ monitor=next;previous=p;lastDpi=dpi;
  if(!lstrcmpW(action,L"left"))leftButton.set(true,GetTickCount64());
  else if(!lstrcmpW(action,L"up"))leftButton={};
- wchar_t m[200];
- StringCchPrintfW(m,200,L"{\"point\":[%.3f,%.3f,\"%s\",%d,%d],\"screen\":%d}",
-  (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change);
+ // Size and devicePixelRatio may reach WebView2 on different callbacks.
+ // Send CSS dimensions on activation and display changes only.
+ wchar_t m[320],viewport[160]{};
+ if(change)StringCchPrintfW(viewport,ARRAYSIZE(viewport),
+  L",\"viewport\":{\"width\":%.6f,\"height\":%.6f,\"dpr\":%.6f}",
+  (r.right-r.left)*96.0/dpi,(r.bottom-r.top)*96.0/dpi,dpi/96.0);
+ StringCchPrintfW(m,ARRAYSIZE(m),L"{\"point\":[%.3f,%.3f,\"%s\",%d,%d],\"screen\":%d%s}",
+  (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change,viewport);
  desk.send(m);
+}
+// Inspect only the shared Windows wait cursors. Never install, hide or move a
+// cursor. A shape change need not produce a mouse-motion event.
+void sampleBusy(){
+ if(testing||!active||locked||!desk.ready)return;
+ CURSORINFO info{};info.cbSize=sizeof(info);
+ bool busy=GetCursorInfo(&info)&&info.flags==CURSOR_SHOWING&&info.hCursor&&
+   (info.hCursor==LoadCursorW(nullptr,IDC_WAIT)||info.hCursor==LoadCursorW(nullptr,IDC_APPSTARTING));
+ if(busy==cursorBusy)return;
+ cursorBusy=busy;
+ desk.send(busy?L"{\"busy\":true}":L"{\"busy\":false}");
 }
 void wheel(int d,bool horizontal){
  if(!active||locked||!d)return;
@@ -243,9 +281,10 @@ void raw(LPARAM l){
  if(GetRawInputData((HRAWINPUT)l,RID_INPUT,&r,&size,sizeof(RAWINPUTHEADER))==(UINT)-1||r.header.dwType!=RIM_TYPEMOUSE)return;
  const auto f=r.data.mouse.usButtonFlags;
  const auto d=(SHORT)r.data.mouse.usButtonData;
- if(f&RI_MOUSE_LEFT_BUTTON_DOWN)sample(L"left");
- if(f&RI_MOUSE_LEFT_BUTTON_UP)sample(L"up");
- if(f&RI_MOUSE_RIGHT_BUTTON_DOWN)sample(L"right");
+ const bool swap=GetSystemMetrics(SM_SWAPBUTTON)!=0;
+ if(f&(swap?RI_MOUSE_RIGHT_BUTTON_DOWN:RI_MOUSE_LEFT_BUTTON_DOWN))sample(L"left");
+ if(f&(swap?RI_MOUSE_RIGHT_BUTTON_UP:RI_MOUSE_LEFT_BUTTON_UP))sample(L"up");
+ if(f&(swap?RI_MOUSE_LEFT_BUTTON_DOWN:RI_MOUSE_RIGHT_BUTTON_DOWN))sample(L"right");
  if(f&RI_MOUSE_MIDDLE_BUTTON_DOWN)sample(L"both");
  if(f&RI_MOUSE_WHEEL)wheel(d,false);
  if(f&RI_MOUSE_HWHEEL)wheel(d,true);
@@ -261,28 +300,18 @@ bool passive(){
 }
 void setActive(bool on){
  if(active==on)return;
- active=on;
+ active=on;cursorBusy=false;
  leftButton={};
  if(on&&!passive()){PostQuitMessage(1);return;}
  if(!on)ShowWindow(desk.h,SW_HIDE);
  desk.visible(on);
- if(on){previous.x=LONG_MIN;sample();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
-}
-// A WebView can finish an offline render after the other one takes over.
-// Switch here, without waiting for the desktop's asynchronous flags reply.
-bool desktopAudio=true;
-void panelFocus(bool inside){
- const bool desktop=!inside;
- if(desktopAudio==desktop)return;
- desktopAudio=desktop;
- for(int i=0;i<2;i++)if(owner[i]!=desktopAudio)channels[i].stop();
- desk.send(inside?L"{\"inside\":true}":L"{\"inside\":false}");
+ if(on){previous.x=LONG_MIN;sample();sampleBusy();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
 }
 void panelVisibility(){
  if(!ui.ready)return;
- bool blocked=locked||!opened||IsIconic(ui.h);
+ bool blocked=!desk.ready||locked||!opened||IsIconic(ui.h);
  ui.send(blocked?L"{\"blocked\":true}":L"{\"blocked\":false}");
- if(blocked)panelFocus(false);
+ if(blocked)deactivateStudio();
 }
 void sessionChanged(){
  // Lock and suspend can overlap. Do not show the desktop on a wake that
@@ -304,24 +333,48 @@ void sessionChanged(){
  }
  panelVisibility();
 }
+// Never close a controller inside a WebView callback. A failing page is
+// silenced immediately. The other page remains blocked while the desktop
+// cannot accept settings. Keep the native watchdog active throughout.
+void scheduleRepair(View& v,bool recreate){
+ if(testing){report(L"FAIL WebView2 process, script or navigation");PostQuitMessage(1);return;}
+ if(&v==&ui&&!opened)return;
+ const bool pending=v.recovery.pending;
+ auto delay=v.recovery.queue(GetTickCount64(),recreate);
+ if(pending)return;
+ v.responsive();v.ready=false;
+ KillTimer(v.h,ReadyTimeout);
+ if(&v==&desk){
+  setActive(false);panelVisibility();
+  for(auto& channel:channels)channel.stop();
+ }else{
+  deactivateStudio();
+  desk.send(L"{\"markPreview\":0}");
+ }
+ if(delay&&!SetTimer(v.h,RetryView,delay,nullptr))fail(L"无法安排页面恢复",E_FAIL);
+}
 void message(bool main,PCWSTR s){
- (main?desk:ui).responsive();
- if(main&&!lstrcmpW(s,L"renderFailed")){
-  ShowWindow(desk.h,SW_HIDE);PostQuitMessage(1);return;
+ View& v=main?desk:ui;
+ if(v.recovery.pending)return;
+ v.responsive();
+ if(!lstrcmpW(s,L"renderFailed")||!lstrcmpW(s,L"rendererFailed")){
+  scheduleRepair(v,false);return;
  }
  if(!lstrcmpW(s,L"ready")){
   report(main?L"Desktop ready":L"Studio ready");
-  (main?desk:ui).ready=true;
-  if(!main){pendingTab=true;panelVisibility();}
+  v.ready=true;KillTimer(v.h,ReadyTimeout);
+  if(!main)pendingTab=true;
+  panelVisibility();
   hardware();
   if(main&&openPending)PostMessageW(desk.h,OPEN,1,0);
   return;
  }
+ if(!v.ready)return;
  if(!wcsncmp(s,L"pcm:",4)&&(s[4]=='0'||s[4]=='1')&&s[5]==':'){
   int index=s[4]-'0';
   if(!s[6]){if(owner[index]==main)channels[index].stop();return;}
-  if(!enabled||locked||paused||(main?!active:(!opened||IsIconic(ui.h))))return;
-  if(!testing&&(main!=desktopAudio||(!main&&GetForegroundWindow()!=ui.h)))return;
+  if(!enabled||locked||paused||(main?!active:(!opened||!desk.ready||IsIconic(ui.h)||(!testing&&GetForegroundWindow()!=ui.h))))return;
+  if(!testing&&main==insideStudio)return;
   bool played=channels[index].play(s+6,index==1,testing);
   if(played)owner[index]=main;
   if(testing&&main&&played)desk.send(index?L"{\"pcmLoop\":true}":L"{\"pcmVoice\":true}");
@@ -358,13 +411,14 @@ void message(bool main,PCWSTR s){
  if(main){
   if(!wcsncmp(s,L"sync:",5)){
    ui.send(s+5);
-   if(ui.ready&&pendingTab){tab();pendingTab=false;}
+   // A voice/mark delivery may precede the full settings snapshot.
+   if(ui.ready&&pendingTab&&wcsstr(s+5,L"\"state\":{")){tab();pendingTab=false;}
   }else if(!wcsncmp(s,L"flags:",6)&&wcslen(s)>11){
-   const bool listening=enabled&&!paused;
+   const bool hadSound=enabled,wasPaused=paused;
    bool on=s[6]=='1'&&!locked;enabled=s[7]=='1';paused=s[8]=='1';toy=s[9]=='1';
-   if(listening!=(enabled&&!paused)){
+   if(hadSound!=enabled||wasPaused!=paused){
     gate.reset(GetTickCount64(),false);
-    if(enabled&&!paused&&!locked)volume(true);
+    if(!paused&&!locked)volume(true);
    }
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(!enabled||paused)for(auto& channel:channels)channel.stop();
@@ -372,16 +426,20 @@ void message(bool main,PCWSTR s){
   }else if(!wcsncmp(s,L"fps:",4)){
    StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);
    if(trayPresent)updateIcon(false);
-  }else if(!lstrcmpW(s,L"available")||!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
+  }else if(!lstrcmpW(s,L"saveError"))PostMessageW(desk.h,SHOW_SAVE_ERROR,0,0);
+  else if(!lstrcmpW(s,L"available")||!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
    PostMessageW(desk.h,INFO,*s,0);
  }else{
   if(!wcsncmp(s,L"settings:",9)&&wcslen(s)<400){
    wchar_t m[450];StringCchPrintfW(m,450,L"{\"settings\":%s}",s+9);desk.send(m);
+  }else if(!wcsncmp(s,L"markPreview:",12)&&wcslen(s)<48){
+   wchar_t m[80];StringCchPrintfW(m,80,L"{\"markPreview\":%s}",s+12);desk.send(m);
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
-    panelFocus(s[7]=='t'&&opened&&!locked&&!IsIconic(ui.h)&&GetForegroundWindow()==ui.h);
+    inside(s[7]=='t'&&desk.ready&&opened&&!locked&&!IsIconic(ui.h)&&GetForegroundWindow()==ui.h);
   else if(!wcsncmp(s,L"login:",6)&&!testing){startup(s[6]=='t');hardware();}
   else if(!lstrcmpW(s,L"purr"))desk.send(L"{\"command\":\"purr\"}");
-  else if(!lstrcmpW(s,L"voice"))desk.send(L"{\"voice\":1}");
+  else if(!lstrcmpW(s,L"voice"))desk.send(L"{\"voice\":1,\"preview\":true}");
+  else if(!lstrcmpW(s,L"retrySave"))desk.send(L"{\"command\":\"retrySave\"}");
   else if(!lstrcmpW(s,L"defaults"))desk.send(L"{\"command\":\"defaults\"}");
   else if(!lstrcmpW(s,L"updates"))desk.send(L"{\"command\":\"updates\"}");
   else if(!lstrcmpW(s,L"quit"))PostQuitMessage(0);
@@ -401,6 +459,7 @@ Handler<ICoreWebView2PermissionRequestedEventHandler,Web,ICoreWebView2Permission
 Handler<ICoreWebView2WebMessageReceivedEventHandler,Web,ICoreWebView2WebMessageReceivedEventArgs*> receiver(
  [](Web src,ICoreWebView2WebMessageReceivedEventArgs* args)->HRESULT{
   LPWSTR origin=nullptr,s=nullptr;
+  if(src!=desk.web&&src!=ui.web)return S_OK;
   bool main=src==desk.web;
   if(SUCCEEDED(args->get_Source(&origin))&&origin&&
     !lstrcmpW(origin,main?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html")&&
@@ -423,20 +482,35 @@ Handler<ICoreWebView2ProcessFailedEventHandler,Web,ICoreWebView2ProcessFailedEve
   View& v=src==desk.web?desk:ui;
   // A working native message pump doesn't imply a working renderer.
   // Defer controller teardown until after this WebView callback returns.
-  if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
-   PostMessageW(desk.h,WM_CLOSE,0,0);
-  else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED||
-          kind==COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED)
-   PostMessageW(v.h,WM_CLOSE,0,0);
-  else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE&&!locked&&!v.probing){
-   v.probing=SetTimer(v.h,8,8000,nullptr)!=0;
+  if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED){
+   scheduleRepair(desk,true);
+   if(ui.controller&&opened)scheduleRepair(ui,true);
+  }else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED||
+           kind==COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED)
+   scheduleRepair(v,false);
+  else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE&&!locked&&!v.probing&&!v.recovery.pending){
+   v.probing=SetTimer(v.h,ProbeTimeout,8000,nullptr)!=0;
    if(v.probing)v.send(L"{\"ping\":true}");
-   else PostMessageW(v.h,WM_CLOSE,0,0);
+   else scheduleRepair(v,true);
   }
   return S_OK;
  });
+Handler<ICoreWebView2NavigationCompletedEventHandler,Web,ICoreWebView2NavigationCompletedEventArgs*> navigated(
+ [](Web src,ICoreWebView2NavigationCompletedEventArgs* args)->HRESULT{
+  if(src!=desk.web&&src!=ui.web)return S_OK;
+  BOOL ok=FALSE;COREWEBVIEW2_WEB_ERROR_STATUS status{};
+  if(SUCCEEDED(args->get_IsSuccess(&ok))&&ok)return S_OK;
+  if(SUCCEEDED(args->get_WebErrorStatus(&status))&&status==COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)return S_OK;
+  scheduleRepair(src==desk.web?desk:ui,false);
+  return S_OK;
+ });
+void loadView(View& v){
+ v.ready=false;
+ if(!SetTimer(v.h,ReadyTimeout,15000,nullptr)){scheduleRepair(v,true);return;}
+ if(FAILED(v.web->Navigate(&v==&desk?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html")))scheduleRepair(v,true);
+}
 HRESULT attach(View& v,ICoreWebView2Controller* c){
- v.controller=c;c->AddRef();v.loading=false;
+ v.controller=c;c->AddRef();v.loading=false;v.recovery.recreate=false;
  CHECK(c->get_CoreWebView2(&v.web));
  ICoreWebView2_3* folders=nullptr;
  CHECK(v.web->QueryInterface(IID_PPV_ARGS(&folders)));
@@ -455,16 +529,18 @@ HRESULT attach(View& v,ICoreWebView2Controller* c){
  CHECK(v.web->add_PermissionRequested(&permissions,&token));
  CHECK(v.web->add_WebMessageReceived(&receiver,&token));
  CHECK(v.web->add_NavigationStarting(&navigation,&token));
+ CHECK(v.web->add_NavigationCompleted(&navigated,&token));
  CHECK(v.web->add_NewWindowRequested(&blockPopup,&token));
  v.bounds();
- c->put_IsVisible(&v==&ui);
- CHECK(v.web->Navigate(&v==&desk?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html"));
+ c->put_IsVisible(&v==&ui&&!IsIconic(v.h));
+ loadView(v);
  return S_OK;
 }
 Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,HRESULT,ICoreWebView2Controller*> studioReady(
  [](HRESULT hr,ICoreWebView2Controller* c)->HRESULT{
+  if(!opened){ui.loading=false;if(c)c->Close();return S_OK;}
+  if(FAILED(hr)&&ui.recovery.attempts){ui.loading=false;scheduleRepair(ui,true);return S_OK;}
   CHECK(hr);
-  if(!opened){ui.loading=false;c->Close();return S_OK;}
   return attach(ui,c);
  });
 void show(PCWSTR name){
@@ -476,8 +552,8 @@ void show(PCWSTR name){
  opened=true;
  ShowWindow(ui.h,IsIconic(ui.h)?SW_RESTORE:SW_SHOW);
  SetForegroundWindow(ui.h);
- if(ui.ready)tab();
- if(!ui.controller&&!ui.loading&&env){
+ if(ui.ready&&!pendingTab)tab();
+ if(!ui.controller&&!ui.loading&&!ui.recovery.pending&&env){
   ui.loading=true;
   HRESULT h=env->CreateCoreWebView2Controller(ui.h,&studioReady);
   if(FAILED(h))fail(L"无法打开 Cat 面板",h);
@@ -485,6 +561,7 @@ void show(PCWSTR name){
 }
 Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*> desktopReady(
  [](HRESULT hr,ICoreWebView2CompositionController* cc)->HRESULT{
+  if(FAILED(hr)&&desk.recovery.attempts){desk.loading=false;scheduleRepair(desk,true);return S_OK;}
   CHECK(hr);
   ICoreWebView2Controller* c=nullptr;
   CHECK(cc->QueryInterface(IID_PPV_ARGS(&c)));
@@ -507,6 +584,26 @@ Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICore
   CHECK(e3->CreateCoreWebView2CompositionController(desk.h,&desktopReady));
   e3->Release();return S_OK;
  });
+void repair(View& v,bool manual=false){
+ KillTimer(v.h,RetryView);
+ if(!v.recovery.pending)return;
+ if(locked){
+  if(!SetTimer(v.h,RetryView,1500,nullptr))fail(L"无法安排页面恢复",E_FAIL);
+  return;
+ }
+ if(!v.recovery.begin(GetTickCount64(),manual))return;
+ if(!v.recovery.recreate&&v.web){loadView(v);return;}
+ v.close();
+ HRESULT hr=E_FAIL;
+ v.loading=true;
+ if(&v==&desk){
+  ICoreWebView2Environment3* e3=nullptr;
+  if(SUCCEEDED(env->QueryInterface(IID_PPV_ARGS(&e3)))){
+   hr=e3->CreateCoreWebView2CompositionController(desk.h,&desktopReady);e3->Release();
+  }
+ }else if(opened)hr=env->CreateCoreWebView2Controller(ui.h,&studioReady);
+ if(FAILED(hr)){v.loading=false;scheduleRepair(v,true);}
+}
 void menu(){
  if(locked||menuOpen||dialogOpen)return;
  menuOpen=true;
@@ -523,6 +620,7 @@ void menu(){
  AppendMenuW(m,MF_SEPARATOR,0,nullptr);
  AppendMenuW(m,0,8,L"设置");
  AppendMenuW(m,0,9,L"检查更新…");
+ if(desk.recovery.pending||ui.recovery.pending)AppendMenuW(m,0,11,L"重新加载出错的页面");
  AppendMenuW(m,0,10,L"退出 Cat");
  POINT p{};GetCursorPos(&p);SetForegroundWindow(ui.h);
  int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,ui.h,nullptr);
@@ -536,11 +634,12 @@ void menu(){
   case 3:show(L"joints");break;
   case 4:desk.send(L"{\"command\":\"pause\"}");break;
   case 5:desk.send(L"{\"command\":\"toy\"}");break;
-  case 6:desk.send(L"{\"voice\":1}");break;
+  case 6:desk.send(L"{\"voice\":1,\"preview\":true}");break;
   case 7:desk.send(L"{\"command\":\"sound\"}");break;
   case 8:show(L"settings");break;
   case 9:desk.send(L"{\"command\":\"updates\"}");break;
   case 10:PostQuitMessage(0);break;
+  case 11:repair(desk,true);repair(ui,true);break;
   default:if(id>=100&&id<100+(int)ARRAYSIZE(coats)){
    wchar_t v[128];StringCchPrintfW(v,128,L"{\"settings\":{\"coat\":\"%s\"}}",coats[id-100]);desk.send(v);
   }
@@ -553,8 +652,8 @@ void updateIcon(bool add){
  // the pet is paused and no FPS messages are being sent.
  trayPresent=Shell_NotifyIconW(add?NIM_ADD:NIM_MODIFY,&tray)!=FALSE;
  if(add&&!trayPresent)trayPresent=Shell_NotifyIconW(NIM_MODIFY,&tray)!=FALSE;
- if(trayPresent)KillTimer(desk.h,7);
- else SetTimer(desk.h,7,5000,nullptr);
+ if(trayPresent)KillTimer(desk.h,TrayRetry);
+ else SetTimer(desk.h,TrayRetry,5000,nullptr);
 }
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  const bool main=h==desk.h;
@@ -568,10 +667,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(h==ui.h)panelVisibility();
   break;
  case WM_ACTIVATE:
-  if(h==ui.h&&LOWORD(w)==WA_INACTIVE){
-   ui.send(L"{\"cancel\":true}");
-   panelFocus(false);
-  }
+  if(h==ui.h&&LOWORD(w)==WA_INACTIVE)deactivateStudio();
   break;
  case WM_GETMINMAXINFO:
   if(h==ui.h){auto p=(MINMAXINFO*)l;UINT dpi=GetDpiForWindow(h);p->ptMinTrackSize={MulDiv(860,dpi,96),MulDiv(670,dpi,96)};}
@@ -602,18 +698,32 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   }
   return TRUE;
  case WM_TIMER:
-  if(w==8){
+  if(w==RetryView){repair(main?desk:ui);return 0;}
+  if(w==ReadyTimeout){
+   KillTimer(h,ReadyTimeout);
    View& v=main?desk:ui;
-   if(v.probing){v.responsive();PostMessageW(h,WM_CLOSE,0,0);}
+   if(!v.ready&&v.web&&!v.recovery.pending)scheduleRepair(v,false);
+   return 0;
+  }
+  if(w==ProbeTimeout){
+   View& v=main?desk:ui;
+   if(v.probing)scheduleRepair(v,true);
    return 0;
   }
   if(!main)break;
-  if(w==7&&!trayPresent)updateIcon(true);
+  if(w==TrayRetry&&!trayPresent)updateIcon(true);
   if(w==1&&!testing){
-   if(leftButton.down&&leftButton.missingUp(GetAsyncKeyState(VK_LBUTTON)<0,GetTickCount64()))sample(L"up");
-   else sample();
+   if(leftButton.down){
+    const int button=GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
+    if(leftButton.missingUp(GetAsyncKeyState(button)<0,GetTickCount64())){
+     leftButton={};
+     desk.send(L"{\"cancel\":true}");
+    }
+   }
+   sample();
   }
   if(w==2){
+   sampleBusy();
    for(auto& channel:channels)channel.maintain();
    if(!pendingVolume)volume();
   }
@@ -630,6 +740,15 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(w==3){report(L"FAIL timeout");PostQuitMessage(1);}
   return 0;
  case OPEN:show(w?nullptr:L"play");return 0;
+ case SHOW_SAVE_ERROR:
+  if(!locked&&!testing&&trayPresent&&(!opened||IsIconic(ui.h))){
+   NOTIFYICONDATAW notice=tray;
+   notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_WARNING;
+   StringCchCopyW(notice.szInfoTitle,ARRAYSIZE(notice.szInfoTitle),L"Cat 设置");
+   StringCchCopyW(notice.szInfo,ARRAYSIZE(notice.szInfo),L"无法读写设置，请打开 Cat 查看并重试。");
+   if(Shell_NotifyIconW(NIM_MODIFY,&notice))saveNotice=true;
+  }
+  return 0;
  case INFO:{
   if(locked||dialogOpen)return 0;
   if(w=='a'){
@@ -639,7 +758,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_INFO;
     StringCchCopyW(notice.szInfoTitle,ARRAYSIZE(notice.szInfoTitle),L"Cat 有可用更新");
     StringCchCopyW(notice.szInfo,ARRAYSIZE(notice.szInfo),L"点击查看 Windows 版下载和更新说明。");
-    Shell_NotifyIconW(NIM_MODIFY,&notice);
+    if(Shell_NotifyIconW(NIM_MODIFY,&notice))saveNotice=false;
    }
    return 0;
   }
@@ -651,6 +770,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   dialogOpen=false;
   return 0;}
  case TRAY:
+  if(!locked&&l==NIN_BALLOONUSERCLICK&&saveNotice){show(L"settings");return 0;}
   if(!locked&&l==NIN_BALLOONUSERCLICK)
    ShellExecuteW(nullptr,L"open",L"https://github.com/mucijinchen/Cat/releases",nullptr,nullptr,SW_SHOW);
   if(l==WM_LBUTTONUP)show(L"play");
@@ -658,7 +778,12 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_CLOSE:
   if(main){EndMenu();ShowWindow(h,SW_HIDE);PostQuitMessage(0);}
-  else{opened=false;panelFocus(false);ShowWindow(h,SW_HIDE);ui.close();}
+  else{
+   opened=false;pendingTab=false;
+   deactivateStudio();ShowWindow(h,SW_HIDE);
+   ui.close();ui.recovery={};
+   desk.send(L"{\"markPreview\":0}");
+  }
   return 0;
  }
  return DefWindowProcW(h,msg,w,l);

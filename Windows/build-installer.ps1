@@ -7,7 +7,7 @@ $zip = Join-Path $root 'dist\Cat-Windows-x64.zip'
 if (Test-Path -LiteralPath $stage) { throw "Use a clean staging directory: $stage" }
 Expand-Archive -LiteralPath $zip -DestinationPath $stage
 $payload = Join-Path $stage 'Cat'
-foreach ($file in 'Cat.exe', 'web\icon.png', 'WebView2Loader.dll', 'web\model.js', 'Exit Cat.cmd') {
+foreach ($file in 'Cat.exe', 'web\icon.png', 'WebView2Loader.dll', 'web\model.js', 'web\paws.js', 'Exit Cat.cmd') {
     if (!(Test-Path -LiteralPath (Join-Path $payload $file) -PathType Leaf)) { throw "Missing $file" }
 }
 if (Test-Path -LiteralPath "$payload\StallTest.exe") { throw 'Unexpected test binary' }

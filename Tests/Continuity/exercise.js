@@ -1,7 +1,7 @@
 // Injected after measure.js in a disposable copy. No OS input events are generated.
 ;(() => {
     const mode = window.continuityMode;
-    const notify = text => webkit.messageHandlers.status.postMessage('sample continuity ' + text);
+    const notify = text => muciPostStatus('sample continuity ' + text);
     // Independent app-side evidence. Send times in batches, never pixels.
     // Canvas draws must not be counted as samples from the compositor.
     const draws = [];

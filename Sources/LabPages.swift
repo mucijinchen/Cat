@@ -10,6 +10,8 @@ class LabDisplayView: NSView {
     private var frameClock: FrameClock?
     private var requestedFPS = 60
     private weak var observedWindow: NSWindow?
+    private(set) var hasInteractionFocus = false
+    private(set) var isDisplaying = false
 
     func setDisplayRate(_ fps: Int) {
         guard fps != requestedFPS else { return }
@@ -19,6 +21,19 @@ class LabDisplayView: NSView {
 
     func displayTick() {}
     func lostFocus() {}
+    func gainedFocus() {}
+    func displayVisibilityChanged(_ visible: Bool) {}
+
+    private func setDisplaying(_ value: Bool) {
+        guard isDisplaying != value else { return }
+        isDisplaying = value
+        displayVisibilityChanged(value)
+    }
+
+    private func resignInteraction() {
+        hasInteractionFocus = false
+        lostFocus()
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -43,10 +58,13 @@ class LabDisplayView: NSView {
     }
 
     private static let windowEvents = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didChangeScreenNotification,
-                                       NSWindow.didResignKeyNotification, NSWindow.willCloseNotification]
+                                       NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification,
+                                       NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+                                       NSWindow.willCloseNotification]
     @objc private func windowEvent(_ notification: Notification) {
         switch notification.name {
-        case NSWindow.didResignKeyNotification: lostFocus()
+        case NSWindow.didResignKeyNotification: resignInteraction()
+        case NSWindow.didMiniaturizeNotification: suspend()
         case NSWindow.willCloseNotification: invalidate()
         default: updateVisibility()
         }
@@ -54,9 +72,21 @@ class LabDisplayView: NSView {
 
     private func updateVisibility() {
         guard let observedWindow else { return }
-        guard observedWindow.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else {
+        guard observedWindow.occlusionState.contains(.visible), !observedWindow.isMiniaturized,
+              !isHiddenOrHasHiddenAncestor else {
             suspend()
             return
+        }
+        // A visible but inactive window can draw. Only the key window can
+        // own input and sound. Restore drawing before requesting audio.
+        setDisplaying(true)
+        if hasInteractionFocus != observedWindow.isKeyWindow {
+            if observedWindow.isKeyWindow {
+                hasInteractionFocus = true
+                gainedFocus()
+            } else {
+                resignInteraction()
+            }
         }
         if frameClock == nil && requestedFPS > 0 {
             frameClock = FrameClock(view: self) { [weak self] _ in self?.displayTick() }
@@ -67,7 +97,8 @@ class LabDisplayView: NSView {
     private func suspend() {
         frameClock?.stop()
         frameClock = nil
-        lostFocus()
+        setDisplaying(false)
+        resignInteraction()
     }
 
     func invalidate() {
@@ -84,6 +115,27 @@ class LabDisplayView: NSView {
 enum LabDemo: Int, CaseIterable {
     case move, left, right, both, stretch, loading
     case roll, meow, purr, spin, rest, change
+
+    // The playground simulates input. The separate action sheet can always
+    // show every clip, and explicitly dragging the toy remains available.
+    var reaction: CursorAction? {
+        switch self {
+        case .left, .right, .both: return .click
+        case .roll: return .scroll
+        case .spin: return .shake
+        case .purr: return .purr
+        case .meow: return .meow
+        case .rest: return .rest
+        case .move, .stretch, .loading, .change: return nil
+        }
+    }
+    func available(in config: CatConfig) -> Bool {
+        guard let reaction else { return true }
+        return config.enabled(reaction)
+    }
+    func canContinue(from animal: String?, in config: CatConfig) -> Bool {
+        available(in: config) && (self == .change || animal == config.pet.id)
+    }
 
     var title: String {
         ["移动", "左键", "右键", "中键", "拖毛线球", "加载",
@@ -135,13 +187,14 @@ private struct LabSurface: NSViewRepresentable {
         scene.configure(guides: guides, immersive: immersive && !model.paused)
     }
     static func dismantleNSView(_ scene: LabCanvas, coordinator: ()) {
-        scene.invalidate()
+        scene.shutdown()
     }
 }
 
 private struct DemoButton: View {
     let item: LabDemo
     let active: Bool
+    let available: Bool
     let run: () -> Void
     @LabState private var hover = false
 
@@ -166,7 +219,10 @@ private struct DemoButton: View {
                     }
             }
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(item.tip)
+        }.buttonStyle(.plain)
+            .disabled(!available)
+            .opacity(available ? 1 : 0.46)
+            .help(available ? item.tip : "该反应已关闭，可在「设置」的「互动开关」中启用")
             .onHover { hover = $0 }
     }
 }
@@ -195,7 +251,7 @@ struct PlaygroundPage: View {
                 Toggle("只看猫咪", isOn: $immersive).disabled(model.paused)
                     .help("在试玩场里隐藏箭头，移出画布或暂停桌面即恢复")
                 Button { session.scene?.reset() } label: { Label("复位", systemImage: "arrow.counterclockwise") }
-                Button(action: LabOverview.save) { Image(systemName: "square.and.arrow.up") }
+                Button { LabOverview.save(config: model.config) } label: { Image(systemName: "square.and.arrow.up") }
                     .help("导出双毛色动作总览")
             }.frame(height: 28)
             LabSurface(model: model, session: session, guides: nil, immersive: immersive)
@@ -207,7 +263,7 @@ struct PlaygroundPage: View {
                     HStack(spacing: 8) {
                         ForEach(0..<6) { column in
                             let item = LabDemo.allCases[row * 6 + column]
-                            DemoButton(item: item, active: session.active == item) {
+                            DemoButton(item: item, active: session.active == item, available: item.available(in: model.config)) {
                                 session.scene?.run(item)
                             }
                         }

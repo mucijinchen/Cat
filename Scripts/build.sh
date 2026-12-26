@@ -24,7 +24,7 @@ cp .build/Cat-universal "$bin.next"
 mv -f "$bin.next" "$bin"
 cp Resources/Info.plist "$contents/"
 
-cp Resources/{bridge,desktopUI,play,sheet,measure}.js Resources/Cat.icns "$contents/Resources/"
+cp Resources/{paws,bridge,desktopUI,play,sheet,measure}.js Resources/Cat.icns "$contents/Resources/"
 cmp Vendor/CatCursor/LICENSE Resources/CatCursor-LICENSE.txt
 cp Resources/CatCursor-LICENSE.txt "$contents/Resources/"
 cp -R Vendor/Original/{lib,animals,coats.js} "$contents/Resources/CatCursor/"

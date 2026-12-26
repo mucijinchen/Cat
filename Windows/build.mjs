@@ -26,14 +26,15 @@ fs.rmSync(root,{recursive:true,force:true});fs.mkdirSync(target,{recursive:true}
 copy(path.join(cache,'build/native/x64/WebView2Loader.dll'),path.join(root,'WebView2Loader.dll'));
 copy(path.join(cache,'LICENSE.txt'),path.join(root,'WebView2-LICENSE.txt'));
 import {resources} from './resources.mjs';
-save(path.join(cache,'cat.res'),resources(fs.readFileSync('Windows/icon.png')));
 for(const n of ['icon.png','studio.html','studio.js','studio.css','scene.js','desktop-client.js','runtime.js','pcm.js','host.js','check.js'])
  copy('Windows/'+n,path.join(target,n));
 const animals=[...read('Sources/PetModel.swift').matchAll(/PetModel\(title:"([^"]+)",scale:([.\d]+),variants:\[([^\]]+)\]/g)].map(([,name,k,list])=>({
  name,scale:Number(k),variants:[...list.matchAll(/\("([^"]+)","([^"]+)"\)/g)].map(([,id,title])=>({id,title}))
 }));
 assert.equal(animals.length,12);assert.equal(animals.flatMap(x=>x.variants).length,66);
-save(path.join(target,'model.js'),'window.CatModels='+JSON.stringify(animals)+';\n'+read('Windows/state.cjs').split('module.exports')[0]+'\nwindow.CatConfig={clean,tracker,defaults};');
+const version=read('Resources/Info.plist').match(/<key>CFBundleShortVersionString<\/key>\s*<string>(\d+\.\d+\.\d+)<\/string>/)?.[1];
+assert.ok(version,'Missing Cat release version');
+save(path.join(target,'model.js'),'window.CatVersion='+JSON.stringify(version)+';\nwindow.CatModels='+JSON.stringify(animals)+';\n'+read('Windows/state.cjs').split('module.exports')[0]+'\nwindow.CatConfig={clean,tracker,defaults};');
 save(path.join(cache,'pets.h'),'const wchar_t *coats[]={'+animals.flatMap(a=>a.variants.map(p=>'L"'+p.id+'"')).join(',')+'};\nvoid appendPets(HMENU parent,int current){\n'+animals.map((a,i)=>' {HMENU h=CreatePopupMenu();'+a.variants.map(p=>{const j=animals.flatMap(a=>a.variants).findIndex(b=>b.id===p.id);return 'AppendMenuW(h,current=='+j+'?MF_CHECKED:0,100+'+j+',L"'+p.title+'");'}).join('')+'AppendMenuW(parent,MF_POPUP,(UINT_PTR)h,L"'+a.name+'");}').join('\n')+'}');
 for(const row of read('Vendor/Original/SHA256.txt').trim().split('\n')){
  const [hash,name]=row.trim().split(/\s+/);
@@ -43,12 +44,13 @@ for(const row of read('Vendor/Original/SHA256.txt').trim().split('\n')){
 copy('Vendor/CatCursor/Resources/yarn.js',path.join(target,'yarn.js'));
 copy('Vendor/CatCursor/LICENSE',path.join(root,'CatCursor-LICENSE.txt'));
 copy('素材与许可.md',path.join(root,'NOTICE.md'));
-for(const n of ['desktop','mixer','bridge','desktopUI','play','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
+for(const n of ['desktop','mixer','paws','bridge','desktopUI','play','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
 const html=read('Resources/index.html').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
-for(const [name,js] of Object.entries({desktop:['model','host','bridge','desktopUI','check','desktop-client'],scene:['bridge','sheet','play','scene']}))
+for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));
+save(path.join(cache,'cat.res'),resources(fs.readFileSync('Windows/icon.png'),version));
 // Check the files needed to boot before creating a tray icon or an overlay.
 // Paths are relative to Cat.exe, never to the caller's working directory.
 const runtimeFiles=['WebView2Loader.dll',...fs.readdirSync(target,{recursive:true})

@@ -3,7 +3,7 @@
 (() => {
     'use strict';
     const renderBall = drawYarn;
-    const post = data => webkit.messageHandlers.status.postMessage('play ' + JSON.stringify(data));
+    const post = data => muciPostStatus('play ' + JSON.stringify(data));
     const pads = ['legFL', 'legFR', 'legBL', 'legBR'];
     const strikes = {pawLeft: ['legFL'], pawRight: ['legFR'], pawBoth: pads.slice(0, 2),
                      stretch: pads.slice(0, 2)};
@@ -12,21 +12,34 @@
     // An idle studio window must not start a second set of sleep loops.
     let settingsCache, audible=false;
     function audioFocus(active) {
-        audible=active;
-        if(settingsCache) sound.set(active && settingsCache.audio, settingsCache.volume, settingsCache.test);
+        audible=!!active && !sceneSuspended;
+        if(settingsCache) sound.set(audible && settingsCache.audio, settingsCache.volume, settingsCache.test);
     }
     let trail = [], overlay, ink;
 
-    function resize() {
-        cat?.setBounds(innerWidth, innerHeight);
-        yarn?.bounds(0, innerWidth, 0, innerHeight, scale, false);
-        previousBall = null;
-        if (!overlay) return;
-        overlay.width = Math.round(innerWidth * ratio);
-        overlay.height = Math.round(innerHeight * ratio);
+    let guideDpr, guideWidth, guideHeight;
+    function syncGuidePixels() {
+        const d = window.devicePixelRatio || 1;
+        if (!overlay || (guideDpr === d && guideWidth === innerWidth && guideHeight === innerHeight)) return;
+        guideDpr = d;
+        guideWidth = innerWidth;
+        guideHeight = innerHeight;
+        overlay.width = Math.round(innerWidth * d);
+        overlay.height = Math.round(innerHeight * d);
         overlay.style.width = innerWidth + 'px';
         overlay.style.height = innerHeight + 'px';
-        ink.setTransform(ratio, 0, 0, ratio, 0, 0);
+        ink.setTransform(d, 0, 0, d, 0, 0);
+    }
+
+    function resize() {
+        // Minimized and detached WebViews can briefly report zero size.
+        // Feeding that into bounds() permanently moves the toy to a corner.
+        if (innerWidth <= 0 || innerHeight <= 0) return;
+        syncPointerBounds();
+        yarn?.bounds(0, innerWidth, 0, innerHeight, scale, false);
+        previousBall = null;
+        syncGuidePixels();
+        if (overlay && !guides && !debug) ink.clearRect(0,0,innerWidth,innerHeight);
     }
     window.addEventListener('resize', resize);
 
@@ -37,11 +50,15 @@
         debug = !guides && settings.debug;
         settingsCache=settings;
         muciSettings({...settings,audio:settings.audio && audible});
+        if (pending && !window.muciDemoEnabled(pending)) pending = null;
+        if (press?.side === 'left' && !window.muciAction('drag')) release(false);
         const old = CatRig.animal;
         CatRig.coat = coat;
         CatClips.animal = CatRig.animal;
         if(cat && old !== CatRig.animal) place(lastMove.x,lastMove.y,true);
-        cat?.setScale(scale);
+        // No pointer event is guaranteed after a slider update. Refresh the
+        // body scale, canvas allocation and marker together on this frame.
+        if (cat) applyImmediateScale(scaleGoal = scale);
         if ((guides || debug) && !overlay) {
             overlay = document.createElement('canvas');
             document.body.append(overlay);
@@ -54,6 +71,9 @@
 
     // Keep the toy between demonstrations, except when resetting the desktop.
     function place(x, y, resetToy = false) {
+        // A new demonstration can replace the active pointer before pointerup.
+        // Release a carried toy without throwing it into the next scene.
+        if (held && yarn) releaseYarn(performance.now(),true);
         const toy = !resetToy && yarn;
         if (cat) stopCat();
         latest = pending = press = strike = chase = null;
@@ -78,8 +98,10 @@
     }
 
     function down(x, y, side) {
+        if (sceneSuspended) return;
         chase = null;
-        press = {x, y, side};
+        if (press) release(false);
+        press = {x, y, side, since:performance.now(), allowed:window.muciAction('drag')};
         strike = press;
         if (side === 'yarn') {
             input(x, y, coat, scale, 'drag');
@@ -88,18 +110,23 @@
         }
     }
     function move(x, y, drag = false) {
+        if (sceneSuspended) return;
         chase = null;
         input(x, y, coat, scale);
-        if (drag && press && !dragging && Math.hypot(x - press.x, y - press.y) >= 3) {
-            // Only the draggable toy needs a physical ball. Other AppKit items
-            // use the same grip on the controller without creating a second toy.
-            dragging = held || cat.grab();
+        if (!drag || !press || dragging) return;
+        const moved = Math.hypot(x-press.x,y-press.y);
+        if (press.side === 'yarn') dragging = held && moved >= 3;
+        else if (moved > 4) holdPress();
+    }
+    function holdPress() {
+        if (!dragging && press?.side === 'left' && press.allowed && window.muciAction('drag')) {
+            dragging = cat.grab({height:2,dy:0});
         }
     }
     function release(toss) {
         if (held) {
             const now = performance.now();
-            releaseYarn(now);
+            releaseYarn(now,!toss);
             if (toss) {
                 if (!dragging && latest) {
                     const {x, y} = yarn.center();
@@ -142,6 +169,7 @@
         ink.restore();
     }
     function annotate(p, now) {
+        syncGuidePixels();
         ink.clearRect(0, 0, innerWidth, innerHeight);
         const target = p.hotspot;
         if (guides?.path) {
@@ -194,6 +222,8 @@
     // The desktop normally fades the toy. Here it remains available for dragging.
     drawYarn = function (p, dt, now) {
         latest = p;
+        // No separate timer survives a release, reset, blur or change of pet.
+        if (press && now-press.since >= 220) holdPress();
         if (yarn) {
             released = now;
             renderBall(p, dt, now);
@@ -209,19 +239,35 @@
         }
         // Timed triggers use the controller's clock, initialized by its first update.
         if (pending) {
-            cat.trigger(pending);
+            if (window.muciDemoEnabled(pending)) cat.trigger(pending);
             pending = null;
         }
     };
 
     window.muciPlay = {
         configure, place, down, move, audioFocus,
-        up(x, y) { move(x, y); release(true); },
+        visible(value) {
+            if (!value) {
+                window.muciPlay.cancel();
+                audioFocus(false);
+                cat?.setLoading(false);
+            }
+            setSceneVisible(!!value);
+            if (value) resize();
+        },
+        up(x, y) { if (sceneSuspended) return; move(x, y); release(true); },
         cancel() { chase = pending = null; release(false); cat?.pointerLeave(); trail = []; },
-        leave() { cat?.pointerLeave(); trail = []; },
-        scroll(x, y, dx, dy) { chase = null; input(x, y, coat, scale, 'scroll', dx, dy); },
-        trigger(action) { if (latest) cat.trigger(action); else pending = action; },
-        loading(value) { cat?.setLoading(value); },
-        meow(volume) { cat?.meow(volume); }
+        leave() {
+            if (!dragging && press?.side === 'left') press = null;
+            cat?.pointerLeave(); trail = [];
+        },
+        scroll(x, y, dx, dy) { if (sceneSuspended) return; chase = null; input(x, y, coat, scale, 'scroll', dx, dy); },
+        trigger(action) {
+            if (sceneSuspended) return;
+            if (!window.muciDemoEnabled(action)) return;
+            if (latest) cat.trigger(action); else pending = action;
+        },
+        loading(value) { if (!sceneSuspended) cat?.setLoading(value); },
+        meow(volume, manual=false) { if (!sceneSuspended) window.muciMeow(volume,manual); }
     };
 })();
