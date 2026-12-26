@@ -6,10 +6,12 @@
   for(let n=0;n<140;n++){if(f())return;await wait(65)}
   throw Error(String(f));
  }
+ const log=s=>chrome.webview.postMessage('diagnostic:'+String(s).slice(0,180));
+ addEventListener('error',e=>log(e.message+' at line '+e.lineno));
  let started=false;
  chrome.webview.addEventListener('message',async({data:m})=>{
   if(started||!(m.hardware?.test||m.state?.test))return;
-  started=true;
+  started=true;log(window.CatModels?"Desktop state received":"Studio state received");
   try{
    if(window.CatModels){
     await until(()=>!!cat);
@@ -27,13 +29,14 @@
      return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
     };
     await until(()=>ready&&page==='play'&&pixels());
+    log('Play ready');
     for(const a of animals){
      const id=a.variants[0].id;save({coat:id});
      await until(()=>state.coat===id&&scene.contentWindow.CatRig.coat===id&&pixels());
     }
     save({coat:'black'});
     for(const name of ['sheet','joints','play']){
-     changePage(name);await until(()=>ready&&pixels());
+     log(name);changePage(name);await until(()=>ready&&pixels());
      if(name==='sheet'){
       message({index:15,bone:true,rate:.25,step:1});await wait(200);await until(pixels);
      }
