@@ -139,7 +139,11 @@ def summary(data, threshold):
         last = t
     return dict(
         frames=len(frames), spaces=len(data.spaces), idle=len(data.idle), idle_ms=round(idle_span, 3),
-        other_status=len(data.status), blank=sum(f.image[0] == 0 for f in frames),
+        other_status=len(data.status),
+        # ScreenCaptureKit can also emit an explicit blank packet with
+        # no image. A failed read of a complete sample must not disappear.
+        blank=sum(f.image[0] == 0 for f in frames) + sum(code == 2 for _,code in data.status),
+        unreadable=sum(code == 0 for _,code in data.status),
         no_foreground=sum(f.image[1] == 0 for f in frames),
         duplicate_pts=sum(l.pts == r.pts for l, r in pairs),
         repeated_images=repeats, hold_ms=round(hold, 3),
@@ -343,6 +347,8 @@ def main():
                 describe(name, row)
         if row.get("blank") or row.get("no_foreground"):
             errors.append(f"{name}: empty sample")
+        if row.get("unreadable"):
+            errors.append(f"{name}: complete sample without readable pixels")
         if args.max_change_ms is not None and "frames" in row:
             # Idle packets must not hide a stall. Count leading/trailing
             # unchanged pixels too, even if the last frame never changes.

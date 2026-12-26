@@ -146,11 +146,11 @@ run_case() (
     if (( activation )); then
         "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
         wait "$b"; b=
-        # Closing B can activate A again. Let the last Cat draw batch
-        # arrive even on a 30 Hz test display (12 draws per batch).
+        # The activation-only runner has no trailing capture to wait for.
+        # Allow the closing window's focus notification to reach Cat.
         sleep 1
+        bash "$here/verify-activation.sh" "$1" --await-draws
         kill -0 "$catpid"
-        bash "$here/verify-activation.sh" "$1"
         echo "AppKit transitions verified (no screen metrics)"
         exit 0
     fi

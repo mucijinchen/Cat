@@ -125,7 +125,7 @@ class CaptureTest(unittest.TestCase):
 
     def test_fullscreen_exit_regressions(self):
         # Adjacent screen and independent-window timestamps from the two
-        # original exits and two subsequent hardware checks. Shift the time
+        # original exits and subsequent hardware checks. Shift the time
         # origin to 100 ms before each gap. No user input or pixels.
         cases = [
             ([61.692416, 86.692125, 99.191958, 140.858250, 165.857916],
@@ -136,6 +136,8 @@ class CaptureTest(unittest.TestCase):
              [47.832959, 85.605209, 133.705125, 176.417042], 33.332709, True),
             ([58.333667, 75.000250, 100, 137.499625, 145.832750, 154.165917, 162.499208, 170.832542],
              [49.099750, 94.633208, 135.670708, 170.313792], 35.670708, True),
+            ([50.000458, 66.667042, 75.000292, 100, 174.999250, 204.165208],
+             [54.452125, 93.283375, 177.439458, 212.372875], 74.999250, False),
         ]
         for live, peer, expected, within_limit in cases:
             with self.subTest(expected=expected):
@@ -144,7 +146,8 @@ class CaptureTest(unittest.TestCase):
                 a = stream(1000, "120 refresh 120 128", "115 status 115 1",
                            *(frame(t) for t in live))
                 b = stream(980, *(frame(t+20) for t in peer))
-                result = action_summary(a, b, ["1075 begin", "1164 end"])
+                end = 1000 + int(min(live[-1], peer[-1]))
+                result = action_summary(a, b, ["1075 begin", f"{end} end"])
                 gap = result["image_gap"]["ms"]
                 self.assertAlmostEqual(gap, expected, places=6)
                 self.assertEqual(gap <= 40, within_limit)
@@ -196,6 +199,9 @@ class CaptureTest(unittest.TestCase):
         ]:
             self.assertEqual(check("\n".join(rows), "--max-change-ms", "90"), 1)
         self.assertEqual(check(text.replace("20 20", "0 0")), 1)
+        # Neither a blank packet nor a failed pixel read is an idle frame.
+        for code in (0, 2):
+            self.assertEqual(check(text.replace("status 20 1", f"status 20 {code}")), 1)
 
 
 if __name__ == "__main__":

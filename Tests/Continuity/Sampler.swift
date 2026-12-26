@@ -97,8 +97,8 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func ingest(_ reading: Reading, image: CVPixelBuffer?) {
         let pending = Pending(row:reading,image:image)
-        // On 60 Hz desktops the callback can precede GPU completion
-        // by almost a full refresh. Locking the IOSurface immediately
+        // The callback can precede GPU completion by almost a full
+        // refresh, even at 120 Hz. Locking the IOSurface immediately
         // stalls capture. Let the next callback advance the producer
         // before reading this frame. Preserve its *original* PTS.
         if pipeline {
@@ -249,7 +249,13 @@ Task { @MainActor in
         config.captureResolution = .nominal
         config.ignoreShadowsSingleWindow = true
         config.ignoreShadowsDisplay = true
-        let divisor = independent ? 5 : 4
+        // Keep the entire transparent window in both channels. A cropped
+        // display may report idle while an occluded window is changing.
+        // Use less bandwidth on large, high-refresh desktops, without
+        // further reducing resolution on small or 60 Hz displays.
+        let highRefresh = hz > 60
+        let compact = highRefresh && display.width >= 1440 && display.height >= 900
+        let divisor = independent ? 5 : (compact ? 6 : 4)
         config.width = display.width/divisor
         config.height = display.height/divisor
         config.showsCursor = false
@@ -257,11 +263,12 @@ Task { @MainActor in
         config.pixelFormat = kCVPixelFormatType_32BGRA
         // Leave the display's native cadence intact. A 30 Hz witness on
         // a 60 Hz monitor can miss both sides of a two-frame interruption.
-        // On high refresh displays use the cheaper independent stream.
-        config.minimumFrameInterval = independent && hz > 60 ? CMTime(value:1,timescale:30) : .zero
+        // Allow one nominal 25 ms interval on the independent stream at
+        // high refresh. The display stream still runs at native cadence.
+        config.minimumFrameInterval = independent && highRefresh ? CMTime(value:1,timescale:40) : .zero
         config.backgroundColor = CGColor.clear
-        config.queueDepth = hz <= 60 ? 7 : (independent ? 5 : 6)
-        let sampler = Sampler(pipeline: hz <= 60)
+        config.queueDepth = highRefresh ? (independent ? 5 : 6) : 7
+        let sampler = Sampler(pipeline:true)
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream
         try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)

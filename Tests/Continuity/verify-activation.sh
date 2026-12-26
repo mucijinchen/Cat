@@ -32,10 +32,23 @@ fi
 # transition and delivered a full batch after the final edge. The
 # independent hardware timing test still requires real image samples.
 if [[ "$mode" != reference ]]; then
-    awk '/sample continuity edge$/ {edge=1; resumed=0}
-         edge && /sample continuity draws / && NF>=16 {resumed=1}
-         END {exit !resumed}' cat.log || {
-        echo "No Cat drawing after an observed transition" >&2
+    drawing() {
+        awk '/sample continuity edge$/ {edges++; resumed=0}
+             /sample continuity draws / && NF>=16 {batches++; if (edges) resumed++}
+             END {print "Drawing batches=" batches+0 " after final event=" resumed+0; exit !resumed}' cat.log
+    }
+    # Only the event test runs on a live process. Wait for a whole
+    # 12-draw IPC batch if a final focus notification arrived late.
+    # Recorded pixel trials are always checked as-is, without polling.
+    if [[ "${2:-}" == --await-draws ]]; then
+        for i in {1..30}; do
+            if drawing >/dev/null; then break; fi
+            sleep 0.1
+        done
+        echo "Draw polls after window close: $i"
+    fi
+    drawing || {
+        echo "No complete Cat draw batch after the final transition" >&2
         exit 1
     }
 fi
