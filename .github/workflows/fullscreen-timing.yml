@@ -1,0 +1,36 @@
+name: Full-screen image timing diagnostics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  continuity:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise focus and Spaces without requesting capture permissions
+        run: bash Tests/Continuity/run-continuity.sh --activation
+      - name: Verify both full-screen image streams on a dedicated desktop
+        if: ${{ !cancelled() }}
+        run: |
+          if swift -e 'import CoreGraphics; import Darwin; exit(CGPreflightScreenCaptureAccess() ? 0 : 1)'; then
+            export CONTINUITY_REPORT="$RUNNER_TEMP/continuity"
+            CONTINUITY_CASE=comparison bash Tests/Continuity/run-continuity.sh
+          else
+            echo "Hosted capture unavailable. Cannot verify image timing."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: cat-frame-timing-${{ matrix.runner }}
+          path: ${{ runner.temp }}/continuity
+          if-no-files-found: error
+          retention-days: 3

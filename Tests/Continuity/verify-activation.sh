@@ -28,6 +28,17 @@ else
     echo "Activations=$changes Cat notifications=$edges"
     (( changes >= 6 && edges >= 6 )) || { echo "Insufficient focus changes" >&2; exit 1; }
 fi
+# A running process alone is insufficient. Check the actual app received a
+# transition and delivered a full batch after the final edge. The
+# independent hardware timing test still requires real image samples.
+if [[ "$mode" != reference ]]; then
+    awk '/sample continuity edge$/ {edge=1; resumed=0}
+         edge && /sample continuity draws / && NF>=16 {resumed=1}
+         END {exit !resumed}' cat.log || {
+        echo "No Cat drawing after an observed transition" >&2
+        exit 1
+    }
+fi
 if [[ "$1" == spin+focus ]]; then
     [[ $(grep -c 'sample continuity delay' cat.log || true) -ge 2 ]]
 fi

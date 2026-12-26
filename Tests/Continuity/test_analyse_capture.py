@@ -3,7 +3,9 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -100,6 +102,55 @@ class CaptureTest(unittest.TestCase):
                      ["1110 begin", "1111 begin", "1190 end"]):
             with self.assertRaises(ValueError):
                 action_summary(a, b, cues)
+
+    @unittest.skipIf(sys.platform == "win32", "macOS shell harness")
+    def test_transition_must_finish_and_resume_drawing(self):
+        script = Path(__file__).with_name("verify-activation.sh").resolve()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            draw = "desktopUI sample continuity draws " + " ".join(map(str, range(12)))
+            edge = "desktopUI sample continuity edge"
+            cues = ["10 enter", "600 entered", "2000 full-active false",
+                    "3000 full-active true", "7420 exit", "8120 exited"]
+            def check(events, rows):
+                (root/"cues.log").write_text("\n".join(events)+"\n")
+                (root/"cat.log").write_text("desktopUI sample continuity active run\n"
+                                           + "\n".join(rows)+"\n")
+                return subprocess.run(["bash", str(script), "run+hold"], cwd=root,
+                                      capture_output=True).returncode
+            self.assertEqual(check(cues, [draw, edge, draw]), 0)
+            self.assertNotEqual(check(cues[:-1], [draw, edge, draw]), 0)
+            self.assertNotEqual(check(cues, [draw, edge, draw, edge]), 0)
+            self.assertNotEqual(check(cues, [draw, draw]), 0)
+
+    def test_fullscreen_exit_regressions(self):
+        # Adjacent screen and independent-window timestamps from the two
+        # original exits and two subsequent hardware checks. Shift the time
+        # origin to 100 ms before each gap. No user input or pixels.
+        cases = [
+            ([61.692416, 86.692125, 99.191958, 140.858250, 165.857916],
+             [61.692958, 80.905666, 100, 146.186041, 164.337625], 40.858250, False),
+            ([70.833792, 91.666917, 100, 166.666083, 179.165708],
+             [70.337625, 88.842708, 163.143666, 178.576500], 63.143666, False),
+            ([66.666875, 91.666709, 100, 133.332709, 149.999459, 162.499209, 174.999209],
+             [47.832959, 85.605209, 133.705125, 176.417042], 33.332709, True),
+            ([58.333667, 75.000250, 100, 137.499625, 145.832750, 154.165917, 162.499208, 170.832542],
+             [49.099750, 94.633208, 135.670708, 170.313792], 35.670708, True),
+        ]
+        for live, peer, expected, within_limit in cases:
+            with self.subTest(expected=expected):
+                # Use distinct stream epochs. A refresh tick, an idle
+                # sample and a layer update in the gap are not images.
+                a = stream(1000, "120 refresh 120 128", "115 status 115 1",
+                           *(frame(t) for t in live))
+                b = stream(980, *(frame(t+20) for t in peer))
+                result = action_summary(a, b, ["1075 begin", "1164 end"])
+                gap = result["image_gap"]["ms"]
+                self.assertAlmostEqual(gap, expected, places=6)
+                self.assertEqual(gap <= 40, within_limit)
+                layer = layer_summary(["sample spin-layer 1110000/1 1120000/2"], a, b, result)
+                self.assertEqual(layer["within_gap"], 2)
+                self.assertEqual(result["image_gap"]["ms"], gap)
 
     def test_action_gate_keeps_full_run_and_ignores_idle_as_pixels(self):
         files = {"cues": "1100 begin\n1240 end", "app": "desktopUI sample continuity draws 1900 2000 2250"}

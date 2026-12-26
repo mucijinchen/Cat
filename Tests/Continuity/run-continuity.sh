@@ -27,6 +27,7 @@ case "${CONTINUITY_CASE:-}" in
     '') ;;
     comparison) cases=(reference+hold spin+hold run+hold) ;;
     reference+hold) cases=(reference+hold) ;;
+    focus) cases=(spin+focus run+focus) ;;
     held) cases=(spin+hold run+hold) ;;
     spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold) cases=("$CONTINUITY_CASE") ;;
     *) echo "Expected one of ${cases[*]}" >&2; exit 2 ;;
@@ -145,6 +146,9 @@ run_case() (
     if (( activation )); then
         "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
         wait "$b"; b=
+        # Closing B can activate A again. Let the last Cat draw batch
+        # arrive even on a 30 Hz test display (12 draws per batch).
+        sleep 1
         kill -0 "$catpid"
         bash "$here/verify-activation.sh" "$1"
         echo "AppKit transitions verified (no screen metrics)"
