@@ -3,6 +3,57 @@
 import AppKit
 import QuartzCore
 
+// Only the activation-only focus test can vary the request cadence.
+// Do not send the next request before the expected process owns focus.
+// The fixed timing of recorded pixel tests is independent of this code.
+func focusSequence(now:@escaping ()->Double,
+                   schedule:@escaping (Double,@escaping ()->Void)->Void,
+                   request:@escaping (Bool)->Void,
+                   frontmost:@escaping (Bool)->Bool,
+                   confirmed:@escaping (Bool,Double)->Void,
+                   finished:@escaping (Bool)->Void) {
+    func send(_ index:Int) {
+        let b = index.isMultiple(of:2)
+        let sent = now()
+        request(b)
+        func observe() {
+            let elapsed = now() - sent
+            if elapsed > 4 { finished(false); return }
+            guard frontmost(b) else { schedule(0.05,observe); return }
+            confirmed(b,elapsed)
+            // Retain at least the original cadence and dwell time.
+            schedule(max(0.27, (index == 10 ? 1 : 0.72) - elapsed)) {
+                if index == 10 { finished(true) } else { send(index+1) }
+            }
+        }
+        schedule(0.45,observe)
+    }
+    send(0)
+}
+
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-focus"] {
+    // Simulate both a busy desktop and one that never grants focus.
+    // No GUI, input, sleeps or real activation requests in this check.
+    for blocked in [false,true] {
+        var clock=0.0, requests=[Double](), observed=[Bool]()
+        var success:Bool?
+        focusSequence(now:{clock},schedule:{dt,run in clock+=dt; run()},
+                      request:{ b in
+                          precondition(requests.count == observed.count)
+                          precondition(b == requests.count.isMultiple(of:2))
+                          if let last=requests.last { precondition(clock-last >= 0.719) }
+                          requests.append(clock)
+                      },frontmost:{ b in
+                          if blocked && observed.count == 7 { return false }
+                          return clock-requests.last! >= (b ? 0.1 : 1.2)
+                      },confirmed:{b,_ in observed.append(b)},finished:{success=$0})
+        precondition(success == !blocked && observed.count == (blocked ? 7 : 11))
+        precondition(requests.count == (blocked ? 8 : 11))
+    }
+    print("PASS delayed and missing focus handoff, serial requests and timeout")
+    exit(0)
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let testActivity = ProcessInfo.processInfo.beginActivity(
@@ -75,6 +126,28 @@ if stationary {
     func start() {
         let hasDock = !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").isEmpty
         log("has-dock "+String(hasDock))
+        if args.count == 3 && args[1] == "focus" {
+            later(0.6) {
+                log("begin")
+                focusSequence(now:CACurrentMediaTime,schedule:later,
+                    request:{ b in
+                        if b { window.makeKeyAndOrderFront(nil) }
+                        focus(b ? .current : other,b ? "B" : "A")
+                    },frontmost:{ b in
+                        let target = b ? NSRunningApplication.current : other
+                        return !target.isTerminated &&
+                            NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+                    },confirmed:{b,elapsed in
+                        log((b ? "B" : "A")+" true")
+                        log("focus-latency-ms "+String(Int(elapsed*1000)))
+                    },finished:{ok in
+                        if !ok { log("focus-timeout"); exit(3) }
+                        window.orderOut(nil)
+                        later(0.25) {log("end"); exit(0)}
+                    })
+            }
+            return
+        }
         // Bracket the actual requests using the same monotonic clock as Sampler.
         later(0.6) {log("begin"); activate(true)}
         let extra: Double = args[1] == "hold" ? 2.35 : 0

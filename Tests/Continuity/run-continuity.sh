@@ -161,8 +161,18 @@ run_case() (
     wait_for cat.log "sample continuity active $mode" "$catpid"
     sleep 0.7
     if (( activation )); then
+        if [[ "$stimulus" == focus ]]; then "$work/Stimulus" --check-focus; fi
         "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
-        wait "$b"; b=
+        if ! wait "$b"; then
+            b=
+            grep -E '^[0-9]+ (A |B |activation-failed|focus-timeout|focus-latency-ms)' cues.log >&2 || true
+            exit 1
+        fi
+        b=
+        if [[ "$stimulus" == focus ]]; then
+            awk '$2=="focus-latency-ms" {n++; if ($3>max) max=$3}
+                 END {print "Confirmed handoffs=" n+0 " longest observation (ms)=" max+0; exit n!=11}' cues.log
+        fi
         # The activation-only runner has no trailing capture to wait for.
         # Allow the closing window's focus notification to reach Cat.
         sleep 1

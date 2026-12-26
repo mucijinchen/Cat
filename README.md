@@ -211,7 +211,7 @@ open dist/Cat.app
 
 六组测试把原地转晕和奔跑分别与窗口激活、全屏切换、延后退出全屏组合。延后退出会让测试窗口在全屏多停留 2.35 秒，转晕与激活的组合则会短暂保持旧画面，验证原生播放。可用 `CONTINUITY_CASE=spin+focus`、`spin+full`、`spin+hold`、`run+focus`、`run+full` 或 `run+hold` 单独运行一组。用 `CONTINUITY_CASE=held` 一次验证两种延后退出场景。设置 `CONTINUITY_KEEP=1` 可以保留临时副本和日志。要在后台重新判定一轮已完成的测试，可用 `bash Tests/Continuity/verify-case.sh spin+hold 日志目录`，参数应与采集场景一致。复算不会激活窗口或重新取图。
 
-GitHub 推送检查会在 Apple 芯片环境中验证窗口焦点、进出全屏和桌面往返，在 Intel 环境中验证两组焦点切换。调用 `--activation` 时只检查窗口行为、应用通知和后续绘制，不申请录屏权限，也不判定画面间隔。Intel 托管桌面实测可以切换窗口，但对照程序也无法完成全屏切换。
+GitHub 推送检查会在 Apple 芯片环境中验证窗口焦点、进出全屏和桌面往返，在 Intel 环境中验证两组焦点切换。调用 `--activation` 时只检查窗口行为、应用通知和后续绘制，不申请录屏权限，也不判定画面间隔。仅检查焦点时，测试工具等待目标进程实际取得前台后再发起下一次切换。11 次都要确认，每次最多等待 4 秒。取图测试的时间安排保持不变。Intel 托管桌面实测可以切换窗口，但对照程序也无法完成全屏切换。
 
 发行前在实体 Mac 上对待发布的 `dist/Cat.zip` 运行 `CONTINUITY_CASE=held bash Tests/Continuity/run-continuity.sh`。两组均需通过下述图像检查。远端虚拟显示的定时诊断可在 GitHub Actions 单独运行 `Full-screen image timing diagnostics`。它保留相同的间隔限制，缺样和未完成切换都报错。虚拟显示测试与本机结果分开记录。
 
