@@ -51,9 +51,10 @@ Name: "{userdesktop}\Cat"; Filename: "{app}\Cat.exe"; WorkingDir: "{app}"; Tasks
 Filename: "{app}\Cat.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Cat}"; Flags: postinstall nowait skipifsilent
 
 [Code]
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command: String;
 begin

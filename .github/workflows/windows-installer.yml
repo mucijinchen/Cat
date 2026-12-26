@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
@@ -53,7 +53,7 @@ jobs:
           }
           ./Windows/test-installer.ps1 dist/Cat-Windows-x64-Setup.exe .build/installer/Cat
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Cat-Windows-x64-Setup
           path: dist/Cat-Windows-x64-Setup.exe
