@@ -1,6 +1,6 @@
 # Cat
 
-**[下载 Windows 1.9.7 · x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)** · **[下载 macOS 1.9.7 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg)** · [1.9.7 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.7) · [English](#english)
+**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.7 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg)** · [1.9.7 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.7) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
@@ -17,15 +17,30 @@
 
 ### Windows 10 / 11 · x64
 
-1. 下载 **[Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)**，右击选择「全部解压」，解压到新目录。请保留 `WebView2Loader.dll` 和 `web` 文件夹。
-2. 如果正在使用旧版，先右击任务栏通知区域的猫图标，选择「退出 Cat」。托盘找不到图标时，双击新目录中的 **Exit Cat.cmd**。若旧版仍无响应，按 `Ctrl + Shift + Esc`，在任务管理器中确认并结束旧版 `Cat.exe`。
-3. 打开解压后的 **Cat** 文件夹，双击 **Cat.exe**。如果「设置」提示登录启动仍指向旧目录，请关闭再开启「登录时启动」。
+1. 下载 **[Cat-Windows-x64-Setup.exe](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)**。如果旧版正在运行，请先右击任务栏通知区域的猫图标，选择「退出 Cat」。
+2. 双击安装包，按向导提示完成安装。默认仅为当前用户安装，可选创建桌面快捷方式。安装后从开始菜单打开 **Cat**。
+3. 从便携版切换过来时，若「设置」提示登录启动指向旧目录，请关闭再开启「登录时启动」。要卸载安装版，先退出 Cat，再到 Windows 的「设置 → 应用」中找到 Cat 并卸载。宠物偏好会保留。
+
+如需免安装，请下载 **[ZIP 便携版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)**，将整个压缩包解压到新目录，打开 **Cat** 文件夹并运行 **Cat.exe**。请保留同目录的 `WebView2Loader.dll` 和 `web` 文件夹。找不到托盘图标时，可双击 **Exit Cat.cmd** 退出。若旧版仍无响应，按 `Ctrl + Shift + Esc` 在任务管理器中确认并结束旧版 Cat.exe。
 
 **关闭面板后，宠物会继续在桌面运行。** 左击托盘猫图标可重新打开面板，右击可暂停或退出。要从命令行退出，在 Cat 目录打开 PowerShell，运行 `.\Cat.exe --quit`。
 
 Windows 版使用系统的 WebView2。若提示缺少运行时，请从[微软官网](https://developer.microsoft.com/microsoft-edge/webview2/)安装 Evergreen Runtime，再打开 Cat。无需安装 Node.js。
 
-> Windows 版尚未签名，系统可能提示未知发布者。请核对下载来源和下方校验值。部分触控板仅向前台应用发送手势，遇到这种情况可在试玩场内滚动。
+> Windows 安装包和应用均未签名，系统可能提示未知发布者。请核对下载来源和下方校验值。部分触控板仅向前台应用发送手势，遇到这种情况可在试玩场内滚动。
+
+<details>
+<summary>校验 Cat-Windows-x64-Setup.exe · SHA-256</summary>
+
+在下载目录打开 PowerShell，运行
+
+```powershell
+Get-FileHash .\Cat-Windows-x64-Setup.exe -Algorithm SHA256
+```
+
+`22d2346deff3fa2e151b9b311ad3c2042219b39c46058b2dd9ce34b73d043436`
+
+</details>
 
 <details>
 <summary>校验 Cat-Windows-x64.zip · SHA-256</summary>
@@ -118,7 +133,9 @@ Cat is a desktop pet for Windows and macOS that walks, runs, rolls and falls asl
 
 ### Windows 10 / 11 x64
 
-[Download Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip) and extract the entire archive into a new folder. Quit the previous version, then open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
+[Download the Windows installer](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe). Quit the previous version from the system tray, run the installer and launch **Cat** from the Start menu. The installer is for the current user. To uninstall, quit Cat and remove it from **Settings → Apps**. Preferences are kept.
+
+For a [portable copy](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip), extract the entire archive into a new folder. Open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
 
 If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or run `.\Cat.exe --quit` from PowerShell. If an older build is unresponsive, use Task Manager to end its Cat.exe process. If startup still points to the old folder, switch **登录时启动** off and back on. Some touchpad drivers send scroll events only to the active window. You can still roll the pet inside the playground.
 
