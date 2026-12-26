@@ -11,6 +11,13 @@ struct CatRelease: Decodable {
         guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0 >= "0" && $0 <= "9" } && Int($0) != nil }) else { return nil }
         return parts.compactMap { Int($0) }
     }
+    static func publicTag(_ url:URL?) -> String? {
+        guard let url, url.scheme=="https",url.host=="github.com",url.port==nil,
+              url.pathComponents.count==6,
+              Array(url.pathComponents.prefix(5))==["/","mucijinchen","Cat","releases","tag"],
+              version(url.lastPathComponent) != nil else {return nil}
+        return url.lastPathComponent
+    }
     func newer(than current:String) -> Bool {
         guard !draft, !prerelease, assets.contains(where:{$0.name=="Cat.zip"}),
               let a=Self.version(current), let b=Self.version(tag_name) else {return false}
@@ -22,6 +29,7 @@ final class UpdateCheck: NSObject {
     private let defaults=UserDefaults.standard
     private let page=URL(string:"https://github.com/mucijinchen/Cat/releases/latest")!
     private let api=URL(string:"https://api.github.com/repos/mucijinchen/Cat/releases/latest")!
+    private let session=URLSession(configuration:.ephemeral)
     private var active=false
     private var interactive=false
     private var timer: Timer?
@@ -44,11 +52,34 @@ final class UpdateCheck: NSObject {
         guard !active else {return}
         active=true
         let request=URLRequest(url:api,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
-        URLSession(configuration:.ephemeral).dataTask(with:request) { data,response,_ in
+        session.dataTask(with:request) { data,response,_ in
             let release:CatRelease? = (response as? HTTPURLResponse)?.statusCode == 200 ?
                 data.flatMap {try? JSONDecoder().decode(CatRelease.self,from:$0)} : nil
-            DispatchQueue.main.async { self.finish(release) }
+            if let release { DispatchQueue.main.async { self.finish(release) } }
+            else { self.checkPublicPage() }
         }.resume()
+    }
+    // Public latest-release links keep working if the anonymous API is unavailable.
+    private func head(_ url:URL, completion:@escaping (URL?) -> Void) {
+        var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+        request.httpMethod="HEAD"
+        session.dataTask(with:request) { _,response,_ in
+            completion((response as? HTTPURLResponse)?.statusCode == 200 ? response?.url : nil)
+        }.resume()
+    }
+    private func checkPublicPage() {
+        head(page) { url in
+            guard let tag=CatRelease.publicTag(url) else {
+                DispatchQueue.main.async { self.finish(nil) }
+                return
+            }
+            let zip=self.page.deletingLastPathComponent().appendingPathComponent("download").appendingPathComponent(tag).appendingPathComponent("Cat.zip")
+            self.head(zip) { result in
+                let valid=result?.scheme=="https" && ["github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"].contains(result?.host ?? "")
+                let r=valid ? CatRelease(tag_name:tag,draft:false,prerelease:false,assets:[.init(name:"Cat.zip")]) : nil
+                DispatchQueue.main.async { self.finish(r) }
+            }
+        }
     }
     private func finish(_ release:CatRelease?) {
         let manual=interactive

@@ -11,6 +11,10 @@ for (tag,expected) in [("v1.10.0",true),("1.9.0",false),("v1.8.2",false),("2.0.0
 }
 check(!CatRelease(tag_name:"2.0.0",draft:false,prerelease:false,assets:[]).newer(than:"1.9.0"),"缺少安装包时不推荐升级")
 check(!CatRelease(tag_name:"2.0.0",draft:false,prerelease:true,assets:[.init(name:"Cat.zip")]).newer(than:"1.9.0"),"跳过预发布")
+check(CatRelease.publicTag(URL(string:"https://github.com/mucijinchen/Cat/releases/tag/v1.9.1"))=="v1.9.1","公开发布页版本")
+for bad in ["https://example.com/mucijinchen/Cat/releases/tag/v2.0.0","https://github.com/mucijinchen/Cat/releases/tag/v1.9.2-beta","https://github.com/mucijinchen/Other/releases/tag/v2.0.0"] {
+    check(CatRelease.publicTag(URL(string:bad))==nil,"忽略非目标发布页")
+}
 testSound(check)
 testSheetStep(check)
 let c = CatConfig()

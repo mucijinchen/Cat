@@ -1,6 +1,6 @@
 # Cat
 
-**[下载 Cat 1.9.0 for macOS](https://github.com/mucijinchen/Cat/releases/download/v1.9.0/Cat.zip)** · [Release notes](https://github.com/mucijinchen/Cat/releases/tag/v1.9.0) · [English](#english)
+**[下载 Cat 1.9.1 for macOS](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip)** · [Release notes](https://github.com/mucijinchen/Cat/releases/tag/v1.9.1) · [English](#english)
 
 一只跟着 Mac 指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
@@ -8,11 +8,11 @@
 
 ## 安装
 
-1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.0/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
+1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
 2. 升级前先从菜单栏猫脸退出旧版。双击压缩包，把 **Cat.app** 拖到「应用程序」，打开它。旧版偏好设置会保留。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
-> 1.9.0 使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
+> 1.9.1 使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
 
 <details>
 <summary>校验 Cat.zip · SHA-256</summary>
@@ -21,11 +21,11 @@
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`bf4e9548325a3434f7336ecef2b2088c997ddee215fc986a490949a7aa7d78fa`
+`4775613302536c3ee4165a48a32fb5967de1632d939e4b1375c4f9a6ff60104e`
 
 </details>
 
-![Cat 1.9.0 试玩场，右上角爪印可切换宠物](Docs/Screenshots/playground.png)
+![Cat 1.9.1 试玩场，右上角爪印可切换宠物](Docs/Screenshots/playground.png)
 
 ## 和宠物互动
 
@@ -52,6 +52,8 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 ## 更新与隐私
 
+- 1.9.1 在 GitHub API 不可用时，会通过公开发布页和安装包响应确认最新版本，无需登录。
+
 - 1.9.0 减少启动预绘工作，分批解码录音。悬停菜单栏猫脸可查看绘制频率和最长帧间隔。详见[验收报告](验收报告.md)。
 - 菜单栏提供「检查更新…」和「每天自动检查更新」。自动检查默认开启，可随时关闭。应用启动后或持续运行时查询 GitHub 最新正式版，成功后 24 小时内不重复自动查询，失败时每小时重试。
 - 更新请求不上传指针轨迹或设置。发现新版时由你选择是否打开发布页，应用不会自动下载安装。关闭自动检查后仍可离线使用宠物。
@@ -60,7 +62,7 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 Cat is a macOS menu bar pet that walks, runs, rolls and falls asleep beside your pointer. Choose from 12 pets and 66 appearances. The interface is in Simplified Chinese.
 
-1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.0/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
+1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
