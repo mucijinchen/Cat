@@ -2,7 +2,8 @@
  const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage(data,'*');
  const clips=CatClips.names.map(n=>CatClips.clips[n]);
  let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,capture=null;
- let blocked=false;
+ let blocked=false,demoTimer=null;
+ const foreground=()=>parent.document?.hasFocus?.()!==false;
  const duration=()=>index<0?4:clips[index].duration;
  const clock=()=>elapsed+(active?(performance.now()-origin)*rate/1000:0);
  function repaint(){
@@ -15,9 +16,15 @@
    if(id!=null&&document.body.hasPointerCapture(id))document.body.releasePointerCapture(id);
    muciPlay.cancel();
  }
+ // Claim the native route before starting samples, release it after stopping.
+ function routeSound(v){
+   if(v)post({inside:true});
+   muciPlay.audioFocus(v);
+   if(!v)post({inside:false});
+ }
  function listen(v){
-   if(!v)clearTimeout(window.demoTimer);
-   focus=v;post({inside:v});muciPlay.audioFocus(v);
+   clearTimeout(demoTimer);demoTimer=null;
+   focus=v;routeSound(v);
    if(!v)cancelDrag();
  }
  addEventListener('message',e=>{
@@ -31,7 +38,7 @@
    if((changed&&blocked)||m.cancel)listen(false);
   }
   if(m.cancel&&!m.state)return;
-  if(capture!=null&&(m.reset||m.state&&m.state.coat!==state.coat))listen(false);
+  if((capture!=null||demoTimer!=null)&&(m.reset||m.state&&m.state.coat!==state.coat))listen(false);
   if(m.state)state=m.state;
   if(!state)return;
   if(sheet){
@@ -58,11 +65,14 @@
   }
   if(blocked)return;
   if(m.reset)reset();
+  // A queued demo may arrive after WM_ACTIVATE cancelled the scene.
+  // The isolated, muted self-check can run without keyboard focus.
+  if(!state.test&&!foreground())return;
   if('voice'in m)muciPlay.meow(m.voice);
   if(m.trigger!=null||'simulate'in m){
-    muciPlay.audioFocus(true);
+    clearTimeout(demoTimer);routeSound(true);
     if('simulate'in m)muciPlay.meow(m.simulate);else muciPlay.trigger(CatClips.names[m.trigger]);
-    clearTimeout(window.demoTimer);window.demoTimer=setTimeout(()=>muciPlay.audioFocus(focus),2500);
+    demoTimer=setTimeout(()=>{demoTimer=null;if(!focus)routeSound(false)},2500);
   }
  });
  if(sheet){
@@ -73,30 +83,37 @@
    document.body.style.cssText='margin:0;width:100vw;height:100vh;overflow:hidden';
    // Only the pointer that started a grip may move or release it. A
    // missing pointerup can be detected on the next uncaptured hover.
+   // A click can activate the window before the document receives focus.
+   // Guard only passive input so the first click and releases still work.
    const ours=e=>!blocked&&(capture==null?e.isPrimary!==false:e.pointerId===capture);
-   const gripping=e=>capture!=null&&e.buttons!==0&&document.body.hasPointerCapture(capture);
+   let button;
+   const gripping=e=>capture!=null&&(e.buttons&[1,4,2][button])&&document.body.hasPointerCapture(capture);
    const outside=e=>e.clientX<0||e.clientX>=innerWidth||e.clientY<0||e.clientY>=innerHeight;
-   document.body.addEventListener('pointerenter',e=>{if(ours(e))listen(true)});
+   document.body.addEventListener('pointerenter',e=>{if(ours(e)&&foreground())listen(true)});
    document.body.addEventListener('pointerleave',e=>{if(ours(e)&&!gripping(e))listen(false)});
    addEventListener('blur',()=>listen(false));
    addEventListener('pagehide',()=>listen(false));
    addEventListener('lostpointercapture',e=>{if(capture===e.pointerId&&!document.body.hasPointerCapture(capture))listen(false)});
    addEventListener('contextmenu',e=>e.preventDefault());
    addEventListener('pointerdown',e=>{
-     if(!cat||!ours(e))return;
+     if(!cat||!ours(e)||e.button<0||e.button>2)return;
      if(capture!=null)cancelDrag();
      try{document.body.setPointerCapture(e.pointerId)}
      catch{listen(false);return}
      if(!document.body.hasPointerCapture(e.pointerId)){listen(false);return}
-     capture=e.pointerId;listen(true);
+     capture=e.pointerId;button=e.button;listen(true);
      const b=yarn?.center(),hit=b&&Math.hypot(b.x-e.clientX,b.y-e.clientY)<yarn.b.r+7;
-     muciPlay.down(e.clientX,e.clientY,hit&&e.button===0?'yarn':['left','both','right'][e.button]||'both');
+     muciPlay.down(e.clientX,e.clientY,hit&&e.button===0?'yarn':['left','both','right'][e.button]);
    });
-   addEventListener('pointerup',e=>{if(capture!==e.pointerId)return;capture=null;muciPlay.up(e.clientX,e.clientY);
-    if(outside(e))listen(false)});
+   addEventListener('pointerup',e=>{
+     if(capture!==e.pointerId)return;
+     if(e.button!==button)cancelDrag();
+     else{capture=null;muciPlay.up(e.clientX,e.clientY)}
+     if(outside(e))listen(false);
+   });
    addEventListener('pointercancel',e=>{if(ours(e))listen(false)});
    addEventListener('pointermove',e=>{
-     if(!cat||!ours(e))return;
+     if(!cat||!ours(e)||!foreground())return;
      if(capture!=null&&!gripping(e)){
        if(outside(e)){listen(false);return}
        cancelDrag();
@@ -105,7 +122,7 @@
      muciPlay.move(e.clientX,e.clientY,capture!=null);
    });
    addEventListener('wheel',e=>{
-     if(blocked||!cat)return;
+     if(blocked||!cat||!foreground())return;
      e.preventDefault();if(!focus)listen(true);
      const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1;
      muciPlay.scroll(e.clientX,e.clientY,e.deltaX*unit,e.deltaY*unit);

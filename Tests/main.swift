@@ -26,6 +26,25 @@ check(ScreenMap.frame(for:CGPoint(x:-3,y:680),in:[a,b]) == b, "负原点外接�
 check(ScreenMap.frame(for:CGPoint(x:0,y:680),in:[a,b]) == a, "主屏边缘")
 check(ScreenMap.frame(for:CGPoint(x:-40,y:8),in:[a,b]) == a, "屏幕缝隙选择最近一侧")
 check(ScreenMap.frame(for:.zero,in:[]) == nil, "无屏幕")
+let invalid = [CGRect.zero, CGRect(x:10,y:10,width:-10,height:11)]
+check(ScreenMap.frame(for:.zero,in:invalid) == nil &&
+      ScreenMap.frame(for:CGPoint(x:-10,y:0),in:invalid+[a]) == a, "切屏时跳过无效区域")
+let above = a.offsetBy(dx:0,dy:a.height)
+let seam = CGPoint(x:120,y:a.maxY)
+check(ScreenMap.contains(seam,in:a) && !ScreenMap.contains(seam,in:above) &&
+      ScreenMap.frame(for:seam,in:[above,a]) == a, "纵向接缝的缓存与实际屏幕一致")
+var wheel = ScrollBatch()
+let packets = (0..<1000).map { "input(32,88,'black',0.64,'scroll',\($0),\(10-$0%20))" }
+var batches = packets.compactMap { wheel.append($0) }
+if let remainder = wheel.drain() { batches.append(remainder) }
+check(batches.first == packets[0] && batches.count < 70 &&
+      batches.joined(separator:";") == packets.joined(separator:";"), "千次滚轮输入保持首包即时且顺序、幅度和方向完整")
+check(wheel.drain() == nil && wheel.append("next") == "next", "下一帧无残留滚轮输入")
+var settings = CatConfig(black:true,variant:"dog",speed:1.8,soundEnabled:false,volume:0.23,excluded:["test":"App"])
+settings.resetInteraction()
+check(settings.speed == 1 && settings.black && settings.variant == "dog" &&
+      !settings.soundEnabled && settings.volume == 0.23 && settings.excluded["test"] == "App",
+      "恢复互动默认值保留当前宠物、声音与排除列表")
 check(ScreenMap.cocoaPoint(CGPoint(x:-620,y:80),primary:a) == CGPoint(x:-620,y:820), "跨屏按下时取事件热点")
 let user = AppModel(defaults:nil)
 user.config.black = true

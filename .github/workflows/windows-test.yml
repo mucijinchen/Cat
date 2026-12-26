@@ -18,6 +18,15 @@ jobs:
           ditto -x -k dist/Cat.zip .build
           codesign --verify --deep --strict .build/Cat.app
           .build/Cat.app/Contents/MacOS/Cat --self-check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and test the current macOS sources
+        run: |
+          bash Scripts/test.sh
+          export OUTPUT_DIR="$RUNNER_TEMP/current-cat"
+          SKIP_OVERVIEW=1 bash Scripts/build.sh
+          bash Scripts/check-app.sh
   windows:
     runs-on: windows-2025
     timeout-minutes: 20
@@ -65,6 +74,10 @@ jobs:
           node Windows/studio-test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Windows/volume-test.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Windows/native-test.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node Tests/viewport.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/build.mjs --test-stall
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

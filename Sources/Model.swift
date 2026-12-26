@@ -35,6 +35,15 @@ struct CatConfig: Codable, Equatable {
     // Missing in 1.0 preferences. Nil follows the system accessibility setting.
     var fullRoll: Bool? = nil
     var excluded: [String:String] = [:]
+    mutating func resetInteraction() {
+        var defaults = CatConfig()
+        defaults.black = black
+        defaults.variant = variant
+        defaults.soundEnabled = soundEnabled
+        defaults.volume = volume
+        defaults.excluded = excluded
+        self = defaults
+    }
     var sitDelay: Double { 1 * rest }
     var lieDelay: Double { 2.2 * rest }
     var sleepDelay: Double { lieDelay + 2.1 * (1 - 0.2775) }
