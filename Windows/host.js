@@ -21,7 +21,7 @@
      clearTimeout(holdTimer);motion.clear();last=null;
      if(was)receive({stop:true});
    }else{
-     receive({state:{...state,audio:cfg.audio&&cfg.volume>0}});
+     receive({state:{...state,audio:!!last&&cfg.audio&&cfg.volume>0}});
      if(last)receive({input:[last.x,last.y,'',0,0]});
    }
    post('flags:'+Number(active)+Number(cfg.audio&&cfg.volume>0)+Number(cfg.paused)+Number(toy)+':'+cfg.coat);
@@ -68,9 +68,10 @@
    }
    if(m.point&&active){
      const [x,y,a,dx,dy]=m.point;
-     if(m.screen){motion.clear();clearTimeout(holdTimer);receive({stop:true});publish()}
+     if(m.screen){motion.clear();clearTimeout(holdTimer);if(last)receive({stop:true});last=null}
      const fresh=!last||m.screen;
      last={x,y};
+     if(fresh)publish();
      motion.step(last,a,dx,dy);
      if(a==='left'){
        clearTimeout(holdTimer);

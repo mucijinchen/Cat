@@ -18,6 +18,7 @@
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
     await until(()=>sound.diagnostics().decoded===43);
     log('Audio '+JSON.stringify(sound.diagnostics()));
+    if(!sound.diagnostics().running)await until(()=>sound.diagnostics().running);
     const probe=s=>chrome.webview.postMessage('probe:'+s);
     const render=CatRig.draw,rows=[];
     CatRig.draw=(c,p,o)=>{

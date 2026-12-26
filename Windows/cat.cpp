@@ -285,8 +285,8 @@ void message(bool main,PCWSTR s){
    if(active!=on){
     active=on;
     desk.visible(on);
-    if(on){previous.x=LONG_MIN;sample();}
     ShowWindow(desk.h,on?SW_SHOWNOACTIVATE:SW_HIDE);
+    if(on){previous.x=LONG_MIN;sample();}
    }
   }else if(!wcsncmp(s,L"fps:",4)){
    StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);tray.uFlags=NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);
@@ -306,6 +306,16 @@ void message(bool main,PCWSTR s){
  }
 }
 using Web=ICoreWebView2*;
+// Only Cat's local pages may start the pet sounds without receiving a click.
+// The desktop controller is intentionally click-through.
+Handler<ICoreWebView2PermissionRequestedEventHandler,Web,ICoreWebView2PermissionRequestedEventArgs*> permissions(
+ [](Web,ICoreWebView2PermissionRequestedEventArgs* args)->HRESULT{
+  COREWEBVIEW2_PERMISSION_KIND kind{};LPWSTR url=nullptr;
+  bool allow=SUCCEEDED(args->get_PermissionKind(&kind))&&kind==COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY&&
+    SUCCEEDED(args->get_Uri(&url))&&url&&!wcsncmp(url,site,lstrlenW(site));
+  CoTaskMemFree(url);
+  return args->put_State(allow?COREWEBVIEW2_PERMISSION_STATE_ALLOW:COREWEBVIEW2_PERMISSION_STATE_DENY);
+ });
 Handler<ICoreWebView2WebMessageReceivedEventHandler,Web,ICoreWebView2WebMessageReceivedEventArgs*> receiver(
  [](Web src,ICoreWebView2WebMessageReceivedEventArgs* args)->HRESULT{
   LPWSTR origin=nullptr,s=nullptr;
@@ -339,6 +349,7 @@ HRESULT attach(View& v,ICoreWebView2Controller* c){
  settings->put_IsStatusBarEnabled(FALSE);
  settings->Release();
  EventRegistrationToken token{};
+ CHECK(v.web->add_PermissionRequested(&permissions,&token));
  CHECK(v.web->add_WebMessageReceived(&receiver,&token));
  CHECK(v.web->add_NavigationStarting(&navigation,&token));
  CHECK(v.web->add_NewWindowRequested(&blockPopup,&token));
