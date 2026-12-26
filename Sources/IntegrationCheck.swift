@@ -93,7 +93,7 @@ extension CatApp {
                       if (!cat || !yarn || !reported || ballCanvas.hidden || held !== \(dragging)) return false;
                       const q = window.spaceProbe = {
                         cat, yarn, lastMove, draw:drawYarn, stop:window.muciStop, stops:0, frames:0,
-                        last:performance.now(), worst:0, intact:true
+                        last:performance.now(), worst:0, intact:true, initialDeadline:recoverUntil
                       };
                       window.muciStop = () => { q.stops++; q.stop(); };
                       drawYarn = (p,dt,t) => {
@@ -126,7 +126,7 @@ extension CatApp {
                       window.muciStop = q.stop;
                       delete window.spaceProbe;
                       return [q.stops,q.frames,Math.max(q.worst,performance.now()-q.last),
-                        q.intact && q.cat===cat && q.yarn===yarn && held===\(dragging) &&
+                        q.intact && recoverUntil>q.initialDeadline && q.cat===cat && q.yarn===yarn && held===\(dragging) &&
                         reported && !ballCanvas.hidden && \(pixels)];
                     })()
                     """

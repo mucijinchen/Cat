@@ -1,14 +1,14 @@
 # Cat
 
-**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.9 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.9/Cat.dmg)** · [macOS 1.9.9 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.9) · [English](#english)
+**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.10 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.dmg)** · [macOS 1.9.10 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.10) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
-## macOS 1.9.9 更新
+## macOS 1.9.10 更新
 
-修复退出调度中心时猫猫画面偶尔停住约 0.3 秒的问题。Cat 用全透明的系统视图让桌面动画在窗口总览收起时继续更新。原有动作、外观和交互功能均保留。
+左右切换桌面空间时，即使鼠标静止，Cat 也会在 WebKit 延迟绘制时补帧。行走或奔跑时，macOS 原生动画会在相邻位置之间平滑移动，减少画面恢复时的跳动。遇到短暂停绘，宠物可以沿原方向继续移动最多 20 点。开启「减少动态效果」或拖动毛线球时会停用这段位移。
 
 本次仅更新 macOS 版。Windows 安装版和便携版继续使用 1.9.7。
 
@@ -56,11 +56,11 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.9/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.9/Cat.zip)。
+1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.zip)。
 2. 如果已开启「登录时自动启动」且要更换安装位置，请先在旧版设置中关闭该选项，注销旧版登录项。点击菜单栏猫脸，选择「退出 Cat」。双击 **Cat.dmg**，将左侧的 **Cat** 拖到右侧的「应用程序」文件夹。升级时替换旧版。推出磁盘映像，再从「应用程序」打开 Cat。旧版偏好设置会保留。如需登录时自动启动，可在新版设置中重新开启。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
-为让宠物在空间切换时保持可见，Cat 1.9.9 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
+为让宠物在空间切换时保持可见，Cat 1.9.10 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
 
 如遇显示异常，可先从菜单栏退出 Cat，再在「终端」运行以下命令，仅本次启动禁用 SkyLight 悬浮层。下次正常打开 Cat 即可恢复默认行为。
 
@@ -77,7 +77,7 @@ open -a Cat --args -CatUseAppKitSpaces YES
 shasum -a 256 ~/Downloads/Cat.dmg
 ```
 
-`e8dcf4a126dbc05e762117e9124051b952158d16052b29b8bb571d00579ca90a`
+`e6631da2042731f8010fac4b08b1ac3b753d6f5a3033fd9827544ba1bbaed6f3`
 
 </details>
 
@@ -88,7 +88,7 @@ shasum -a 256 ~/Downloads/Cat.dmg
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`3b77188fd897a4b91a47565916d7950685ec873e0ad8548a69d962852f1a9f45`
+`0d85f6c74cb750ac6a3a71215f0693ed2adf2e81a969c92a05059615f84d0a77`
 
 </details>
 
@@ -148,12 +148,12 @@ If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or 
 
 ### macOS
 
-1. [Download Cat.dmg 1.9.9](https://github.com/mucijinchen/Cat/releases/download/v1.9.9/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.9.9](https://github.com/mucijinchen/Cat/releases/download/v1.9.9/Cat.zip) is also available.
+1. [Download Cat.dmg 1.9.10](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.9.10](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.zip) is also available.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
 
-Version 1.9.9 keeps the desktop animation updating as Mission Control closes. This addresses the brief freeze that could occur during the transition.
+Version 1.9.10 adds a fallback frame timer for macOS Spaces transitions, even when the pointer is still. Core Animation smooths the path between updates. During a brief rendering delay, it can carry a walking or running pet forward by up to 20 points. This motion is disabled with Reduce Motion or while dragging the yarn ball.
 
 Cat uses a private macOS SkyLight API for its overlay. The API may change in future macOS releases. Cat falls back to standard AppKit windows if the API is unavailable. To use AppKit for one session, quit Cat and run `open -a Cat --args -CatUseAppKitSpaces YES` in Terminal. Launch Cat normally to restore the default.
 

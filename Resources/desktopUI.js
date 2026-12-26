@@ -5,28 +5,91 @@
     const report = text => webkit.messageHandlers.status.postMessage(text);
     const upstreamDraw = drawYarn;
     let pinned = false, marker = false, state, lastBox;
-    window.desktopOptions = options => { muciSettings(options); marker = options.debug; };
+    // Keep Cat near the center of its transparent surface. AppKit moves
+    // the surface to the intended coordinates independently of WebKit's
+    // paint commits. Clamp the shift to keep the whole yarn canvas in view.
+    let previous, reduced = false;
+    function surfaceOffset(center, side, ball, span) {
+        const d = Math.round((center-side/2)*ratio)/ratio;
+        if (!yarn || ballCanvas.hidden) return d;
+        // Keep any already clipped edge at the edge of the viewport.
+        return Math.max(Math.min(0,ball+span-side), Math.min(Math.max(0,ball),d));
+    }
+    if (!window.chrome?.webview) window.desktopMotion = (p,t) => {
+        const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
+        const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);
+        const place = (node,a,b,correction) => {
+            node.style.transform = 'translate3d('+(a-x)+'px,'+(b-y)+'px,0)'+correction;
+        };
+        place(canvas,p.originX,p.originY,canvasCorrection);
+        if (yarn && !ballCanvas.hidden) place(ballCanvas,ballX,ballY,ballCorrection);
+
+        const moving = !reduced && !marker && !held && !pinned && !yarn &&
+            (p.state === 'walk' || p.state === 'run');
+        const lastPose = previous;
+        if (lastPose && lastPose.x===x && lastPose.y===y && !lastPose.moving && !moving) return;
+        previous = {x,y,t,scale:p.scale,moving};
+        const smooth = moving && lastPose?.moving && lastPose.scale === p.scale;
+        let vx = 0, vy = 0;
+        if (smooth) {
+            const dx = x-lastPose.x, dy = y-lastPose.y, ms = t-lastPose.t;
+            const length = Math.hypot(dx,dy);
+            // Continue a short distance only while approaching the target.
+            // Limit it by paw distance too, so stopping cannot cause recoil.
+            if (ms>=5 && ms<=60 && length>0 && (lastPose.dx===undefined ||
+                dx*lastPose.dx+dy*lastPose.dy>0)) {
+                const remaining = ((p.hotspot.x-p.x)*dx+(p.hotspot.y-p.y)*dy)/length;
+                const k = Math.max(0,Math.min(72*length/ms,remaining,p.away,20))/length;
+                vx = dx*k;
+                vy = dy*k;
+            }
+            previous.dx = dx;
+            previous.dy = dy;
+        }
+        report(['motion',x,y,vx,vy,smooth ? 1 : 0].join(' '));
+    };
+    window.desktopOptions = options => {
+        previous = null;
+        muciSettings(options);
+        marker = options.debug;
+        reduced = options.reduced;
+    };
     window.muciStop = () => {
+        previous = null;
         stopCat();
         pinned = false;
         reported = false;
         state = lastBox = null;
         frameCount = started = worst = 0;
     };
-    // WebKit may defer a display callback while its host changes Spaces.
-    // Re-arm it when the page is visible, even with a stationary pointer.
-    // Keep the last bitmap, the same controller and exactly one draw loop.
-    document.addEventListener?.('visibilitychange', () => {
-        if (document.hidden || !cat || window.chrome?.webview) return;
+    // WebKit can defer requestAnimationFrame across a Space switch even
+    // when visibility never changes. Protect the *pending* frame as well
+    // as later ones. A second notification must not starve the first draw.
+    function protectFrames(duration) {
+        if (!cat || document.hidden !== false || window.chrome?.webview) return;
         const now = performance.now();
-        if (last !== null && now - last < 20) return;
+        const wasIdle = now >= recoverUntil;
+        recoverUntil = Math.max(recoverUntil, now + duration);
+        if (last !== null && now - last < 20) {
+            if (wasIdle || recoveryTimer === null) {
+                if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+                cancelAnimationFrame(frame);
+                nextFrame(last, true);
+            }
+            return;
+        }
         if (recoveryTimer !== null) clearTimeout(recoveryTimer);
         recoveryTimer = null;
         cancelAnimationFrame(frame);
-        recoverUntil = Math.max(recoverUntil,now+200);
-        tick(now,true);
+        tick(now, true);
+    }
+    window.muciSpaceChanged = () => protectFrames(850);
+    document.addEventListener?.('visibilitychange', () => {
+        if (document.hidden) previous = null;
+        else protectFrames(200);
     });
     window.pinBall = show => {
+        previous = null;
         pinned = show;
         lastBox = null;
         if (!show) {

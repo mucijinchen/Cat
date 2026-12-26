@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const noop = () => {};
-function desktop() {
-    let now = 1000, next, ball, pose, timer;
+function desktop(windows=false) {
+    let now = 1000, serial = 0, next, ball, pose, timer;
     const messages = [], listeners = [], visibility = [];
     const paint = new Proxy({}, {get: () => noop});
     const surface = () => ({style:{}, getContext:()=>paint, cloneNode:surface});
@@ -17,11 +17,12 @@ function desktop() {
         webkit:{messageHandlers:{status:{postMessage:text=>messages.push(text)}}},
         requestAnimationFrame:f=>{assert.ok(!next);next=f;return 1},
         cancelAnimationFrame:()=>{next=null},
-        setTimeout:(f,delay)=>{assert.ok(!timer);timer={f,delay};return 1},
+        setTimeout:(f,delay)=>{assert.ok(!timer);timer={f,delay};return ++serial},
         clearTimeout:()=>{timer=null},
         addEventListener:(type,f)=>{if(type==='resize')listeners.push(f)}
     });
     w.window = w;
+    if(windows) w.chrome={webview:{}};
     const run = code => vm.runInContext(code,w);
     for (const [,name] of read('Resources/index.html').matchAll(/<script src="([^"]+)"/g)) {
         const dir = name==='yarn.js' ? 'Vendor/CatCursor/Resources/' :
@@ -61,8 +62,14 @@ function desktop() {
         for (const f of visibility) f();
         return pose;
     }
-    return {w,canvas,ball,messages,input,tick,resize,run,timeout,showAfter,
-            pending:()=>[!!next,!!timer]};
+    function spaceAfter(ms) {
+        now+=ms;
+        pose=null;
+        w.muciSpaceChanged();
+        return pose;
+    }
+    return {w,canvas,ball,messages,input,tick,resize,run,timeout,showAfter,spaceAfter,
+            deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
 
 // The browser may round fractional layout lengths before applying transforms.
@@ -142,7 +149,8 @@ function checkPixels(layer,dpr) {
     assert.deepEqual(d.pending(),[false,false]);
     d.input(320,240);
     for(let i=0;i<40;i++)assert.ok(d.tick());
-    assert.deepEqual(d.pending(),[true,false]);
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.ok(Math.abs(d.deadline()-32)<.001);
     // A small change in position must also recover the first frame after
     // rest, even if the pending display callback has already been delayed.
     for(let i=1;i<=4;i++) {
@@ -152,14 +160,16 @@ function checkPixels(layer,dpr) {
         for(let j=0;j<6;j++)assert.ok(d.tick());
     }
     for(let i=0;i<20;i++)assert.ok(d.tick());
-    assert.deepEqual(d.pending(),[true,false]);
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.ok(Math.abs(d.deadline()-32)<.001);
     // A roll can start well after the initial WebKit warm-up.
     d.w.input(322,240,'orange',.64,'scroll',0,32);
     assert.equal(d.tick().state,'roll');
     assert.deepEqual(d.pending(),[true,true]);
     assert.equal(d.timeout().state,'roll');
     for(let i=0;i<150;i++)assert.ok(d.tick());
-    assert.deepEqual(d.pending(),[true,false]);
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.ok(Math.abs(d.deadline()-32)<.001);
     d.w.muciStop();
     d.w.chrome={webview:{}};
     d.input(320,240);d.tick();
@@ -187,4 +197,133 @@ function checkPixels(layer,dpr) {
     assert.equal(d.showAfter(100),null);
     assert.deepEqual(d.pending(),[true,false]);
 }
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.input(312,246);
+    for(let i=0;i<70;i++)d.tick();
+    const cat=d.run('cat'), pointer=d.run('lastMove');
+    assert.deepEqual(d.pending(),[true,true]);
+    // Physical swipes can begin well before either native notification.
+    for(let i=0;i<4;i++) {
+        const before=d.run('last');
+        assert.ok(d.timeout());
+        assert.equal(d.run('last')-before,32);
+    }
+    assert.ok(d.tick());
+    // Activation just after a healthy draw, then a 100+ ms loss of RAF.
+    assert.equal(d.spaceAfter(2),null);
+    assert.deepEqual(d.pending(),[true,true]);
+    const handle=d.run('recoveryTimer');
+    for(let i=0;i<120;i++)assert.equal(d.spaceAfter(0),null);
+    assert.equal(d.run('recoveryTimer'),handle);
+    for(let i=0;i<6;i++) {
+        const before=d.run('last');
+        assert.ok(d.timeout());
+        assert.ok(d.run('last')-before<=21.001);
+    }
+    assert.equal(d.run('cat'),cat);
+    assert.equal(d.run('lastMove'),pointer);
+    assert.ok(d.spaceAfter(100)); // already stale at delivery
+    for(let i=0;i<55;i++)assert.ok(d.tick());
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.ok(Math.abs(d.deadline()-32)<.001); // normal deadline restored
+    d.w.document.hidden=true;
+    assert.equal(d.timeout(),null);
+    assert.equal(d.spaceAfter(110),null);
+    assert.deepEqual(d.pending(),[true,false]);
+    assert.ok(d.showAfter(0));
+    d.w.muciStop();
+    assert.equal(d.spaceAfter(200),null);
+    assert.deepEqual(d.pending(),[false,false]);
+    d.w.chrome={webview:{}};
+    d.input(10,10);d.tick();
+    assert.equal(d.spaceAfter(110),null);
+    assert.deepEqual(d.pending(),[true,false]);
+}
+console.log('PASS stationary Space switch, missed RAF recovery, coalescing, expiry and cancellation');
 console.log('PASS viewport recovery, zero-size startup, DPR alignment and desktop frame recovery/cancellation');
+
+function motion(d) {
+    return d.messages.filter(m=>m.startsWith('motion ')).at(-1).split(' ').slice(1).map(Number);
+}
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    const step=(x,t,options={})=>d.w.desktopMotion(
+        {x,y:0,scale:.64,state:'run',away:200,hotspot:{x:200,y:0},...options},t);
+    step(0,10);
+    assert.deepEqual(motion(d),[-400,-300,0,0,0]);
+    step(10,20);
+    assert.deepEqual(motion(d),[-390,-300,20,0,1]);
+    step(15,60,{hotspot:{x:17,y:0}});
+    assert.equal(motion(d)[2],2);
+    step(13,70,{hotspot:{x:0,y:0}});
+    assert.equal(motion(d)[2],0); // reversal
+    d.w.muciStop();step(0,80);
+    step(9,96,{away:5.7});
+    assert.ok(Math.abs(motion(d)[2]-5.7)<1e-6);
+    step(29,216);
+    assert.equal(motion(d)[2],0); // stale samples must not predict motion
+    for (const settings of [{reduced:true},{debug:true}]) {
+        d.w.desktopOptions(settings);
+        step(5,300);step(7,316);
+        assert.deepEqual(motion(d).slice(2),[0,0,0]);
+    }
+    d.w.desktopOptions({});
+    step(0,400);step(1,416);
+    assert.equal(motion(d)[2],4.5);
+    step(2,432,{state:'sit'});
+    assert.deepEqual(motion(d).slice(2),[0,0,0]);
+    const count=d.messages.length;
+    step(2,448,{state:'sit'});
+    assert.equal(d.messages.length,count);
+    d.w.muciStop();
+    step(5,464);
+    assert.deepEqual(motion(d).slice(2),[0,0,0]);
+}
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.input(120,240);d.tick();
+    for(let x=129;x<=570;x+=9) { d.input(x,240); d.tick(); }
+    const p=d.tick();
+    const [,,dx,dy]=motion(d);
+    assert.ok(Math.hypot(dx,dy)>0 && Math.hypot(dx,dy)<=p.away+1e-6);
+    d.input(300,240);
+    d.timeout();
+    assert.equal(motion(d)[2],0);
+    // Verify that native and CSS offsets sum to the original desktop position.
+    function checkOrigin(layer,originX,originY) {
+        const coords=layer.style.transform.match(/^translate3d\(([^p]+)px,([^p]+)px/);
+        const [x,y]=motion(d);
+        assert.equal(Number(coords[1])+x,originX);
+        assert.equal(Number(coords[2])+y,originY);
+    }
+    for(const [x,y] of [[0,0],[792,593],[10,590],[795,8]]) {
+        d.input(x,y,.64,'drag');
+        const cat=d.tick();
+        checkOrigin(d.canvas,cat.originX,cat.originY);
+        checkOrigin(d.ball,d.run('ballX'),d.run('ballY'));
+        assert.deepEqual(motion(d).slice(2),[0,0,0]);
+        for (const [origin,shift,bound] of [[d.run('ballX'),motion(d)[0],800],[d.run('ballY'),motion(d)[1],600]]) {
+            assert.ok(origin-shift>=Math.min(0,origin));
+            assert.ok(origin+300-shift<=Math.max(bound,origin+300));
+        }
+    }
+    d.input(31,43,.64,'drop');d.tick();
+    d.w.pinBall(true);d.tick();
+    assert.deepEqual(motion(d).slice(2),[0,0,0]);
+    d.w.muciStop();
+}
+{
+    const d=desktop(true);
+    d.w.document.hidden=false;
+    d.input(140,120);d.tick();
+    d.input(300,260,.64,'drag');d.tick();
+    assert.equal(d.w.desktopMotion,undefined);
+    assert.equal(d.messages.some(m=>m.startsWith('motion ')),false);
+    assert.deepEqual(d.pending(),[true,false]);
+    checkPixels(d.canvas,2);checkPixels(d.ball,2);
+}
+console.log('PASS bounded native travel, reversal, stop, toys, motion settings, alignment and WebView2');

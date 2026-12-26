@@ -90,6 +90,7 @@ final class DesktopController: NSObject {
   private var timer: CADisplayLink?
   private var overlaySpace: OverlaySpace?
   private var visibilityCheck: DispatchWorkItem?
+  private var lastFrameGuard = -Double.infinity
   var usesOverlaySpace: Bool { overlaySpace != nil }
   private var monitors = [Any]()
   private var observers: [(NotificationCenter,NSObjectProtocol)] = []
@@ -178,8 +179,14 @@ final class DesktopController: NSObject {
         observers.append((center,token))
     }
     watch(NSApplication.didChangeScreenParametersNotification) { d,_ in d.updateDisplay() }
-    watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in d.reconnect() }
-    watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in d.evaluateFocus() }
+    watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in
+      d.reconnect()
+      d.protectFrames()
+    }
+    watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in
+      d.evaluateFocus()
+      d.protectFrames()
+    }
     watch(NSWorkspace.didLaunchApplicationNotification,ws) { d,note in
         guard d.model.config.launchReaction && !d.paused,
               let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -236,6 +243,17 @@ final class DesktopController: NSObject {
     move(at:point, leftPressed:testing ? pressOrigin != nil : nil, remap:true)
   }
 
+  // App activation can lead the actual Space change by several frames.
+  // A stationary pointer and an always-visible page produce no input or
+  // visibility event. Cover both edges without flooding the WebKit queue.
+  private func protectFrames() {
+    guard !paused, web.isReady, panel.isVisible else { return }
+    let now = CACurrentMediaTime()
+    guard now - lastFrameGuard >= 0.1 else { return }
+    lastFrameGuard = now
+    web.send("window.muciSpaceChanged()")
+  }
+
   private func reconnect() {
     evaluateFocus()
     refresh()
@@ -259,6 +277,8 @@ final class DesktopController: NSObject {
   }
 
   func restore() {
+    stopMotion()
+    lastFrameGuard = -Double.infinity
     visibilityCheck?.cancel()
     visibilityCheck = nil
     timer?.isPaused = true
@@ -364,6 +384,7 @@ final class DesktopController: NSObject {
     if !batchScroll { flushWheel() }
     previous = p
     if switched {
+      stopMotion()
       let movingAcrossDisplays = screen != nil && screen != frame
       screen = frame
       if panel.frame != frame {
@@ -433,9 +454,67 @@ final class DesktopController: NSObject {
     handles.forEach { $0.orderOut(nil) }
     web.send("pinBall(false)")
   }
+
+  private static let motionKey = "Cat.motion"
+  private var motionTarget: CGPoint?
+
+  private func stopMotion() {
+    motionTarget = nil
+    guard let layer = web.layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.removeAnimation(forKey:Self.motionKey)
+    layer.transform = CATransform3DIdentity
+    CATransaction.commit()
+  }
+
+  // Move the displayed surface independently from WebKit's pose updates.
+  // Start from the actual on-screen position, even when updates arrive
+  // together after a Space transition. Never move the window or cursor.
+  private func continueMotion(_ message: String) {
+    let parts = message.split(separator:" ")
+    guard parts.count == 6, let x = Double(parts[1]), let y = Double(parts[2]),
+          let dx = Double(parts[3]), let dy = Double(parts[4]),
+          panel.isVisible, let layer = web.layer,
+          abs(x) <= panel.frame.width, abs(y) <= panel.frame.height,
+          hypot(dx,dy) <= 20.001 else { return }
+    let sign = web.superview?.isFlipped == true ? 1.0 : -1.0
+    let target = CGPoint(x:x,y:sign*y)
+    var start = target
+    if parts[5] == "1", !toyVisible, !dragging, !longPress,
+       let last = motionTarget, let live = layer.presentation() {
+      let shown = CGPoint(x:live.transform.m41,y:live.transform.m42)
+      if hypot(last.x-x,last.y-target.y) < 140 && hypot(shown.x-x,shown.y-target.y) < 140 {
+        start = shown
+      }
+    }
+    let offset = (toyVisible || dragging || longPress) ? target : CGPoint(x:x+dx,y:sign*(y+dy))
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    // Keep a real model position if a Space change discards animations.
+    layer.transform = CATransform3DMakeTranslation(x,target.y,0)
+    layer.removeAnimation(forKey:Self.motionKey)
+    if start != target || offset != target {
+      let step = CAKeyframeAnimation(keyPath:"transform")
+      step.values = [start,target,offset].map { NSValue(caTransform3D:CATransform3DMakeTranslation($0.x,$0.y,0)) }
+      let distance = hypot(start.x-x,start.y-target.y)
+      // Blend small steps over one display frame and larger gaps over up to 42 ms.
+      let delay = min(0.042,max(0.017,distance/1500))
+      step.keyTimes = [0,NSNumber(value:delay/0.13),1]
+      step.duration = 0.13
+      step.fillMode = .forwards
+      step.isRemovedOnCompletion = false
+      layer.add(step,forKey:Self.motionKey)
+    }
+    CATransaction.commit()
+    motionTarget = target
+  }
+
   private func received(_ info:String) {
     guard !paused else { return }
-    if info.hasPrefix("fps ") {
+    if info.hasPrefix("motion ") {
+      continueMotion(info)
+    } else if info.hasPrefix("fps ") {
       fps = info
       onReading("Cat · " + info.replacingOccurrences(of:"worstMs",with:"最长帧间隔 (ms)"))
     } else if info == "drawn" {

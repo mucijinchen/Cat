@@ -8,19 +8,21 @@ let ratio = devicePixelRatio;
 canvas.width = canvas.height = 300 * ratio;
 ctx.scale(ratio, ratio);
 let cat, last, lastMove, frame, reported, freshMotion=false;
-let canvasX, canvasY, canvasCorrection, ballCorrection;
+let ballX, ballY, canvasX, canvasY, canvasCorrection, ballCorrection;
 let viewportWidth, viewportHeight;
 let frameCount = 0, started = 0, worst = 0;
 let recoveryTimer = null, recoverUntil = 0;
 
-// WKWebView can miss several display callbacks while other tasks still run.
-// Only protect startup and interaction on the visible Mac desktop.
-// Idle animation uses the regular display clock without an extra timer.
+// A trackpad swipe can interrupt WebKit before macOS announces a Space
+// change. Arm a deadline for each visible Mac desktop frame, even when the
+// pointer is still. Normally RAF cancels it before it fires. Only the first
+// callback may draw, and a hidden or stopped pet has no fallback work.
 function nextFrame(now, recovered) {
-    if (!recoverUntil || (now >= recoverUntil && cat.state !== 'roll') || document.hidden !== false) {
+    if (!recoverUntil || document.hidden !== false) {
         frame = requestAnimationFrame(tick);
         return;
     }
+    const budget = now < recoverUntil || cat.state === 'roll' ? 21 : 32;
     frame = requestAnimationFrame(t => {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;
@@ -33,7 +35,7 @@ function nextFrame(now, recovered) {
         if (document.hidden || !cat) return;
         cancelAnimationFrame(frame);
         tick(performance.now(),true);
-    },Math.max(6,now + 21 - performance.now()));
+    },Math.max(6,now + budget - performance.now()));
 }
 
 // WebKit and Chromium can round fractional CSS layout sizes before compositing.
@@ -114,7 +116,7 @@ function tick(now,recovered = false) {
     const x=Math.round((p.x-125*p.scale)*ratio)/ratio, y=Math.round((p.y-175*p.scale)*ratio)/ratio;
     p.originX=x; p.originY=y;
     ctx.setTransform(ratio,0,0,ratio,0,0);
-    if (canvasX!==x || canvasY!==y) {
+    if (!window.desktopMotion && (canvasX!==x || canvasY!==y)) {
         canvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + canvasCorrection;
         canvasX=x; canvasY=y;
     }
@@ -124,6 +126,7 @@ function tick(now,recovered = false) {
     CatRig.draw(ctx,p.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,viewportWidth,viewportHeight]});
     ctx.restore();
     drawYarn(p,dt,now);
+    window.desktopMotion?.(p,now);
     if (!reported) {
         reported = true;
         webkit.messageHandlers.status.postMessage('drawn');
@@ -148,10 +151,12 @@ function input(x,y,coat,scale,action,dx,dy) {
     }
     const moved = !lastMove || x!==lastMove.x || y!==lastMove.y;
     if (recoverUntil && (moved || action)) {
-        // Cover the next few frames even for a half-point movement. When
-        // leaving idle, the outstanding frame had no recovery timer.
+        // Tighten the deadline after input. Also cover the first frame
+        // after a hidden view becomes active again.
+        const wasIdle = now >= recoverUntil;
         recoverUntil = Math.max(recoverUntil,now+200);
-        if (last !== null && recoveryTimer === null && document.hidden === false) {
+        if (last !== null && (wasIdle || recoveryTimer === null) && document.hidden === false) {
+            if (recoveryTimer !== null) clearTimeout(recoveryTimer);
             cancelAnimationFrame(frame);
             nextFrame(last,false);
         }
@@ -242,7 +247,8 @@ function drawYarn(p,dt,now) {
     const y = Math.round(b.z*sin*ratio-ballCanvas.height/2)/ratio;
     ballCanvas.hidden = false;
     ballCanvas.style.opacity = held ? 1 : Math.min(1,(900-now+released)/500);
-    ballCanvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + ballCorrection;
+    ballX=x; ballY=y;
+    if (!window.desktopMotion) ballCanvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + ballCorrection;
     brush.clearRect(0,0,ballCanvas.width/ratio,ballCanvas.height/ratio);
     brush.save();
     brush.translate(-x,-y);
