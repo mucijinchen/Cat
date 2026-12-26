@@ -1,4 +1,4 @@
-// Only adapt MuciCat controls. Keep the pinned CatCursor files intact.
+// Only adapt Cat controls. Keep the pinned CatCursor files intact.
 (() => {
     'use strict';
     // The black theme uses CatRig's own outline switch to omit the white

@@ -1,6 +1,6 @@
 'use strict';
 // Identical input and display timestamps go through two isolated copies of the
-// upstream page. One page also loads the actual MuciCat UI bindings. Compare
+// upstream page. One page also loads the actual Cat UI bindings. Compare
 // in world space before the UI's black-coat border preference is applied.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -68,5 +68,5 @@ for (const rate of [60,120]) {
         states.add(state);
     }
     for (const s of ['walk','run','roll','pawRight','stretch','sit','lieDown','sleep']) assert.ok(states.has(s),s);
-    console.log('✓ DMG 核心接入 MuciCat 默认设置前后相符', rate+' Hz',15*rate,'帧',Array.from(states).join(' / '));
+    console.log('✓ DMG 核心接入 Cat 默认设置前后相符', rate+' Hz',15*rate,'帧',Array.from(states).join(' / '));
 }

@@ -83,7 +83,7 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
     private func failed(_ error: String) {
         lastFailure = error
         isReady = false
-        NSLog("MuciCat (%@) %@",extra,error)
+        NSLog("Cat (%@) %@",extra,error)
         onFailure?(error)
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

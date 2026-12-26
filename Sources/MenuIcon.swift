@@ -1,6 +1,6 @@
 import AppKit
 
-// Existing MuciCat status-item silhouette, independent of the animated cats.
+// Existing Cat status-item silhouette, independent of the animated cats.
 func menuIcon() -> NSImage {
     let image = NSImage(size:NSSize(width:20,height:18),flipped:false) { bounds in
         guard let g = NSGraphicsContext.current?.cgContext else { return false }

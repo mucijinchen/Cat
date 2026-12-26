@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let model = AppModel(defaults: CommandLine.arguments.contains("--self-check") ? nil : .standard)
+    private let updates = UpdateCheck()
     private var item: NSStatusItem!
     private(set) var studio: NSWindow?
     private(set) var desktop: DesktopController!
@@ -10,8 +11,8 @@ final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
         NSApp.setActivationPolicy(.accessory)
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.button?.image = menuIcon()
-        item.button?.toolTip = "MuciCat"
-        item.button?.setAccessibilityLabel("MuciCat")
+        item.button?.toolTip = "Cat"
+        item.button?.setAccessibilityLabel("Cat")
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self; item.menu = menu
@@ -26,6 +27,7 @@ final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
             checkIntegration()
             return
         }
+        updates.start()
         let defaults = UserDefaults.standard
         if CommandLine.arguments.contains("--studio") || !defaults.bool(forKey:"OpenedStudio.v1") {
             if !CommandLine.arguments.contains("--studio") { defaults.set(true,forKey:"OpenedStudio.v1") }
@@ -34,13 +36,13 @@ final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
     }
     private func installMainMenu() {
         let top = NSMenu()
-        let app = NSMenu(title:"MuciCat")
-        let sub = top.addItem(withTitle:"MuciCat",action:nil,keyEquivalent:"")
+        let app = NSMenu(title:"Cat")
+        let sub = top.addItem(withTitle:"Cat",action:nil,keyEquivalent:"")
         sub.submenu = app
         app.addItem(withTitle:"设置…",action:#selector(settings),keyEquivalent:",").target = self
         app.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         app.addItem(.separator())
-        app.addItem(withTitle:"退出 MuciCat",action:#selector(quit),keyEquivalent:"q").target = self
+        app.addItem(withTitle:"退出 Cat",action:#selector(quit),keyEquivalent:"q").target = self
         NSApp.mainMenu = top
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -82,7 +84,13 @@ final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
         add("动作原理","point.3.connected.trianglepath.dotted",#selector(mechanism))
         add("设置…","gearshape",#selector(settings))
         menu.addItem(.separator())
-        add("退出 MuciCat","power",#selector(quit))
+        let manual=menu.addItem(withTitle:"检查更新…",action:#selector(UpdateCheck.manualCheck),keyEquivalent:"")
+        manual.target=updates
+        let auto=menu.addItem(withTitle:"每天自动检查更新",action:#selector(UpdateCheck.toggle),keyEquivalent:"")
+        auto.target=updates
+        auto.state=updates.enabled ? .on : .off
+        menu.addItem(.separator())
+        add("退出 Cat","power",#selector(quit))
     }
     @objc private func pauseCat() { model.paused.toggle() }
     @objc private func swapColor() { model.config.swapCat() }
@@ -104,7 +112,7 @@ final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
         if studio == nil {
             let window = NSWindow(contentRect:NSRect(x:0,y:0,width:930,height:684),
                                   styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-            window.title = "MuciCat"; window.titleVisibility = .hidden
+            window.title = "Cat"; window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false; window.acceptsMouseMovedEvents = true; window.delegate = self
             window.contentMinSize = NSSize(width:830,height:619)

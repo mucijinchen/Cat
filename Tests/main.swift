@@ -6,6 +6,11 @@ func check(_ passed: Bool, _ label: String) {
     if !passed { failed += 1 }
     print(passed ? "✓" : "✕",label)
 }
+for (tag,expected) in [("v1.10.0",true),("1.9.0",false),("v1.8.2",false),("2.0.0",true),("v1.9.1-beta",false),("1..10.2",false)] {
+    check(CatRelease(tag_name:tag,draft:false,prerelease:false,assets:[.init(name:"Cat.zip")]).newer(than:"1.9.0")==expected,"更新比较 "+tag)
+}
+check(!CatRelease(tag_name:"2.0.0",draft:false,prerelease:false,assets:[]).newer(than:"1.9.0"),"缺少安装包时不推荐升级")
+check(!CatRelease(tag_name:"2.0.0",draft:false,prerelease:true,assets:[.init(name:"Cat.zip")]).newer(than:"1.9.0"),"跳过预发布")
 testSound(check)
 testSheetStep(check)
 let c = CatConfig()

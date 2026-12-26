@@ -75,7 +75,7 @@ if (typeof document.createElement === 'function') {
     scratch.width=320; scratch.height=300;
     const g=scratch.getContext('2d'), warm=CatController.create({x:160,y:145,scale:.68});
     warm.setBounds(320,300);
-    for(let i=0;i<10;i++) {
+    for(let i=0;i<3;i++) {
         const t=1000+i*16;
         warm.scroll(0,20,t);
         const p=warm.update(.016,t);

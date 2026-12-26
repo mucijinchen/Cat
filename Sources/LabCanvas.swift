@@ -711,7 +711,7 @@ final class LabCanvas: LabDisplayView {
             LabInk.plate(fill, radius: 2, fill: LabInk.orange)
         } else if showContents {
             LabInk.text(contents, x: x, y: rect.maxY - 58, size: 14)
-            LabInk.text("—  MuciCat", x: rect.maxX - 16, y: rect.minY + 28, ink: .secondaryLabelColor, align: .right)
+            LabInk.text("—  Cat", x: rect.maxX - 16, y: rect.minY + 28, ink: .secondaryLabelColor, align: .right)
         } else {
             let rows = [("种类", "纯文本文稿"), ("大小", "\(contents.utf8.count) 字节"), ("位置", "试玩场 / 虚拟桌面")]
             for (i, row) in rows.enumerated() {

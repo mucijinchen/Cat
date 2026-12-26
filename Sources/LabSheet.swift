@@ -45,7 +45,7 @@ enum LabInk {
 @MainActor
 enum LabOverview {
     private static func error(_ description: String) -> NSError {
-        NSError(domain: "MuciCat.Overview", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
+        NSError(domain: "Cat.Overview", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
     }
 
     // CLI only. An offscreen web view needs the main run loop to finish its
@@ -109,7 +109,7 @@ enum LabOverview {
     static func save() {
         let panel = NSSavePanel()
         panel.title = "导出双毛色动作图鉴"
-        panel.nameFieldStringValue = "MuciCat-动作图鉴.png"
+        panel.nameFieldStringValue = "Cat-动作图鉴.png"
         panel.allowedContentTypes = [.png]
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }

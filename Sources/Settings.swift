@@ -55,7 +55,7 @@ final class AppModel: ObservableObject {
     func reloadLogin() {
         let status = SMAppService.mainApp.status
         loginEnabled = status == .enabled || status == .requiresApproval
-        loginNote = status == .requiresApproval ? "请在系统设置的登录项中允许 MuciCat。" : ""
+        loginNote = status == .requiresApproval ? "请在系统设置的登录项中允许 Cat。" : ""
     }
     func login(_ enable: Bool) {
         do {
@@ -195,7 +195,7 @@ struct StudioView: View {
     private var header: some View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:34,height:34)
-            Text("MuciCat").font(.system(size:18,weight:.bold,design:.rounded))
+            Text("Cat").font(.system(size:18,weight:.bold,design:.rounded))
             Spacer()
             HStack(spacing:3) {
                 ForEach(Page.allCases,id:\.rawValue) { tab in

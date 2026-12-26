@@ -3,7 +3,7 @@ import WebKit
 
 // In-app self-check. All synthetic mouse input goes to CatCursor's Swift move()
 // or its own WebView. The checks never post an event or capture another app.
-extension MuciApp {
+extension CatApp {
     func checkIntegration() {
         Task { @MainActor in
             var passed = true
@@ -203,7 +203,7 @@ extension MuciApp {
                       const titles=[\(names)], g=canvas.getContext('2d');
                       canvas.width=2400; canvas.height=1700; g.scale(2,2);
                       g.fillStyle='#f4f3ef'; g.fillRect(0,0,1200,850);
-                      g.fillStyle='#222'; g.font='bold 29px -apple-system'; g.fillText('MuciCat   /   宠物图鉴',32,53);
+                      g.fillStyle='#222'; g.font='bold 29px -apple-system'; g.fillText('Cat   /   宠物图鉴',32,53);
                       g.font='17px -apple-system'; g.fillText('12 种模型   ·   66 种外观',968,51);
                       Object.values(CatGroups).flat().forEach((a,i)=>{
                         const x=32+(i%4)*287, y=84+Math.floor(i/4)*247;

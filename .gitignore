@@ -1,7 +1,8 @@
 .build/
 .DS_Store
 dist/*
-!dist/MuciCat.png
-!dist/MuciCat.zip
+!dist/Cat.png
+!dist/Cat.zip
 验收记录/*
+!验收记录/1.9.0/
 !验收记录/1.8.2/

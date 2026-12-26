@@ -1,71 +1,73 @@
-# DesktopPets · MuciCat 1.8.2
+# Cat
 
-一只跟着 Mac 指针走的桌面宠物。慢慢移动，它会小步跟上。双指上下滚动，它会跟着翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
+**[下载 Cat 1.9.0 for macOS](https://github.com/mucijinchen/Cat/releases/download/v1.9.0/Cat.zip)** · [Release notes](https://github.com/mucijinchen/Cat/releases/tag/v1.9.0) · [English](#english)
 
-**[下载 MuciCat.zip](https://github.com/mucijinchen/DesktopPets/releases/download/v1.8.2/MuciCat.zip)** · [版本说明](https://github.com/mucijinchen/DesktopPets/releases/tag/v1.8.2) · [测试记录](验收报告.md)
+一只跟着 Mac 指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
-支持 **macOS 14 及以上**，同一个安装包适用于 Apple 芯片和 Intel Mac。中文界面，可离线运行。
+![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
-![MuciCat 试玩场中的黑猫、虚拟文件和毛线球](Docs/Screenshots/playground.png)
+## 安装
 
-## 安装与首次使用
+1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.0/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
+2. 升级前先从菜单栏猫脸退出旧版。双击压缩包，把 **Cat.app** 拖到「应用程序」，打开它。旧版偏好设置会保留。
+3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
-1. 登录有仓库访问权限的 GitHub 账号，在 [1.8.2 发布页](https://github.com/mucijinchen/DesktopPets/releases/tag/v1.8.2) 的 **Assets** 中下载 **MuciCat.zip**。标有 Source code 的压缩包供开发者使用。
-2. 如果旧版正在运行，先在菜单栏猫脸中退出。双击 ZIP 解压，将 **MuciCat.app** 拖入「应用程序」。
-3. 双击应用启动。点击屏幕顶部的猫脸，打开「试玩场」，拖一下毛线球，或点「滚动」试试翻滚。
-4. 在「选择宠物」中切换宠物和毛色。关闭试玩场后，宠物继续跟随指针。需要暂时隐藏时，从菜单栏暂停桌面互动。
-
-> 此版本采用本地临时签名，未经 Apple 公证。如果 macOS 阻止打开，请先确认下载来源和校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」，查看针对 MuciCat 的「仍要打开」选项。
+> 1.9.0 使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
 
 <details>
-<summary>核对下载文件的 SHA-256</summary>
-
-在终端执行以下命令。若下载位置不同，请替换文件路径。
+<summary>校验 Cat.zip · SHA-256</summary>
 
 ```sh
-shasum -a 256 ~/Downloads/MuciCat.zip
+shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-1.8.2 的预期结果为 `6bd401beb24c64e6b60fe5427dd97dd680442ebecc1633cc2083b4f7564cfe94`。如果结果不同，请勿运行该文件。
+`bf4e9548325a3434f7336ecef2b2088c997ddee215fc986a490949a7aa7d78fa`
 
 </details>
 
-## 互动方式
+![Cat 1.9.0 试玩场，右上角爪印可切换宠物](Docs/Screenshots/playground.png)
+
+## 和宠物互动
+
+在窗口右上角点爪印，或打开菜单栏的「选择宠物」，从 **12 种宠物、66 种外观** 中挑选。桌面和试玩场会同步切换。
 
 | 操作 | 宠物反应 |
 | --- | --- |
-| 慢移或快速移动指针 | 小步走或跑步追赶。设置中可以调整跟随距离和速度 |
+| 缓慢移动或快速移动指针 | 走路或奔跑。可调整体型、跟随距离和速度 |
 | 双指上下滑动或转动滚轮 | 连续翻滚，反向滑动时改变方向。可开启「始终完整翻滚」 |
 | 左键、右键、中键 | 分别伸出左爪、右爪或双爪 |
 | 按住约 0.22 秒或拖动毛线球 | 抓握、拖动，松开后球会滚动 |
 | 轻轻来回移动或快速摇晃 | 呼噜转身或转晕 |
 | 停下指针 | 默认约 1 秒坐下，2.2 秒趴下，3.7 秒入睡 |
-| 调节系统音量 | 触发不同强度的叫声。需要启用音效，且输出设备支持音量通知 |
+| 调节系统音量 | 根据音量变化发出不同强度的叫声。需要启用音效且输出设备支持音量通知 |
 
-## 选择宠物
-
-12 种宠物、66 种外观。除了短毛猫、缅因猫和暹罗猫，还可以选择狗、兔子、仓鼠、小鼠或蜘蛛。桌面与试玩场同步切换。
-
-![1.8.2 的十二种宠物及各自可选外观数量](验收记录/1.8.2/宠物图鉴.png)
-
-## 查看动作
+## 观察每一步
 
 | 动作图鉴 | 动作原理 |
 | --- | --- |
-| ![黑猫的十六个动作](Docs/Screenshots/actions.png) | ![行走时的骨骼和脚掌接地点](Docs/Screenshots/joints.png) |
-| 选择 16 个动作和 8 个方向，以 0.25×、0.5× 或 1× 播放，也可以暂停逐帧查看。 | 打开骨骼、关节和跟随路径，慢放观察四只爪子的抬起与落地。 |
+| ![黑猫的十六个动作](Docs/Screenshots/actions.png) | ![行走时的关节和接地点](Docs/Screenshots/joints.png) |
+| 查看 16 个动作和 8 个方向，以 0.25×、0.5× 或 1× 播放，也可以暂停逐帧查看。 | 打开骨骼、关节和跟随路径，慢放观察四只爪子的抬起与落地。 |
 
-窗口截图取自早期实机版本。1.8.2 还可通过爪印菜单切换宠物，宠物图鉴来自本版。
+图片由 Cat 1.9.0 界面和动画引擎离屏渲染。[查看双色动作总览](dist/Cat.png)
 
-## 1.8.2 更新
+## 更新与隐私
 
-- 启动时在屏幕外预绘动作，优先解码翻滚与拍爪音效，其余录音分批加载。
-- 宠物位置不变时跳过重复的画布移动，保留原有的步态和换向逻辑。
-- 菜单栏猫脸悬停可查看帧率和最长帧间隔。启动时仍可能偶发长帧，详见[验收报告](验收报告.md)。
+- 1.9.0 减少启动预绘工作，分批解码录音。悬停菜单栏猫脸可查看绘制频率和最长帧间隔。详见[验收报告](验收报告.md)。
+- 菜单栏提供「检查更新…」和「每天自动检查更新」。自动检查默认开启，可随时关闭。应用启动后或持续运行时查询 GitHub 最新正式版，成功后 24 小时内不重复自动查询，失败时每小时重试。
+- 更新请求不上传指针轨迹或设置。发现新版时由你选择是否打开发布页，应用不会自动下载安装。关闭自动检查后仍可离线使用宠物。
 
-## 开发与测试
+## English
 
-安装支持 macOS 14 的 Xcode 或命令行工具。测试需 Node.js 18 或以上，源码打包需 Python 3，均不需下载额外依赖。在源码根目录依次执行以下命令。图鉴导出和桌面自检需要可见的登录会话。运行自检前可从菜单退出日常使用的实例。
+Cat is a macOS menu bar pet that walks, runs, rolls and falls asleep beside your pointer. Choose from 12 pets and 66 appearances. The interface is in Simplified Chinese.
+
+1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.0/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
+2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
+3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
+4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
+
+## 构建与验证
+
+需要支持 macOS 14 的 Xcode 或命令行工具、Node.js 18+ 和 Python 3。运行桌面测试时请保持登录会话可见。
 
 ```sh
 bash Scripts/test.sh
@@ -73,11 +75,11 @@ bash Scripts/build.sh
 bash Scripts/check-app.sh
 python3 Scripts/source-release.py
 shasum -a 256 -c dist/SHA256.txt
-open dist/MuciCat.app
+open dist/Cat.app
 ```
 
-仅构建本机架构时加上 `--native`。源码包包含上游版本、界面、资源、测试和本版验收记录。日常运行不依赖 Node、Python 或网络。许可和修改范围见[素材与许可](素材与许可.md)。
+使用 `bash Scripts/build.sh --native` 仅构建本机架构。发布者可以同时提供 `CAT_SIGN_ID`（Developer ID Application 身份）和 `CAT_NOTARY_PROFILE`（本机钥匙串中的公证配置名）来签名、送审并装订公证票据。请勿将凭据提交至仓库。
 
-需要诊断时可在项目根目录执行 `dist/MuciCat.app/Contents/MacOS/MuciCat --measure`。仅在指定此参数时向标准输出写入两秒汇总。stats 依次记录微移、翻滚及快速换向附近的绘制间隔。每组依次为数量、合计毫秒、最长毫秒、超过 25 毫秒的次数。没有指针坐标或录音。诊断前先退出日常实例。
+退出日常实例后，可运行 `dist/Cat.app/Contents/MacOS/Cat --measure` 查看每两秒的微移、翻滚和换向统计。每组依次为间隔数、总毫秒、最长毫秒及超过 25 毫秒的次数。
 
-动画与音效来自本地 Cat Cursor 0.1.0 模块，使用 WebKit 渲染，窗口与系统事件由 Swift 管理。请在分发前核对[素材与许可](素材与许可.md)。
+[素材、源码和许可范围](素材与许可.md)

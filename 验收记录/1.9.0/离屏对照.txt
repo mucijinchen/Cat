@@ -1,0 +1,12 @@
+dist/MuciCat.app
+cold PASS{"warmMS":52,"roll":360,"turns":11,"total":533,"peak":3,"soundCount":43}
+dist/Cat.app
+cold PASS{"warmMS":31,"roll":360,"turns":11,"total":463,"peak":5,"soundCount":43}
+dist/MuciCat.app
+cold PASS{"warmMS":53,"roll":360,"turns":11,"total":519,"peak":3,"soundCount":43}
+dist/Cat.app
+cold PASS{"warmMS":31,"roll":360,"turns":11,"total":443,"peak":5,"soundCount":43}
+dist/MuciCat.app
+cold PASS{"warmMS":53,"roll":360,"turns":11,"total":536,"peak":3,"soundCount":43}
+dist/Cat.app
+cold PASS{"warmMS":30,"roll":360,"turns":11,"total":456,"peak":4,"soundCount":43}

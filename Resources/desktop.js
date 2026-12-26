@@ -1,6 +1,6 @@
 'use strict';
 // Cat Cursor DMG wake rules and camera. The separate ball layer is from
-// the MIT CatCursor desktop adapter used in MuciCat 1.7.
+// the MIT CatCursor desktop adapter used in Cat 1.7.
 Object.assign(CatController.TUNE, {wakePx:2, runWakePx:0});
 const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');

@@ -75,7 +75,7 @@
     const clipAt = index => CatClips.clips[CatClips.names[index]];
 
     // CatCursor's yaw is measured from the viewer (+z), while the first item
-    // of MuciCat's picker is right (+x) and the next item is upper right.
+    // of Cat's picker is right (+x) and the next item is upper right.
     const yawFor = direction => ((direction + 6) % 8 - 4) * Math.PI / 4;
     const sample = (index, seconds, direction) => {
         const clip = clipAt(index), yaw = yawFor(direction);
@@ -188,7 +188,7 @@
         }
         ctx.fillStyle = '#f3f3f3';
         ctx.fillRect(0, 0, 1440, 1008);
-        text('MuciCat', 32, 52, 32, 700, '#242424');
+        text('Cat', 32, 52, 32, 700, '#242424');
         text('动作图鉴', 182, 53, 24, 500, '#242424');
         text('橘色虎斑   /   黑猫      ·      16 个动作', 1408, 53, 17, 500, '#666', 'right');
         const fractions = [.3, .14, .22, .64, .46, .7, .6, .46,

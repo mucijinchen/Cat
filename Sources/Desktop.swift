@@ -1,5 +1,5 @@
 // CatCursor main.swift (MIT, 2026 CatCursor contributors). See Vendor/CatCursor.
-// MuciCat hosts the upstream desktop controller, leaving its status menu to App.swift.
+// Cat hosts the upstream desktop controller, leaving its status menu to App.swift.
 // System pointer remains in place. No cursor-hide calls or private frame-rate switches.
 import Cocoa
 import WebKit
@@ -193,7 +193,7 @@ final class DesktopController: NSObject {
     drawn = false
     fps = nil
 
-    onReading(paused ? "MuciCat · 桌面互动已暂停" : "MuciCat")
+    onReading(paused ? "Cat · 桌面互动已暂停" : "Cat")
     if web.isReady { web.send("muciStop()") }
   }
 
@@ -306,7 +306,7 @@ final class DesktopController: NSObject {
     guard !paused else { return }
     if info.hasPrefix("fps ") {
       fps = info
-      onReading("MuciCat · " + info.replacingOccurrences(of:"worstMs",with:"最长帧间隔 (ms)"))
+      onReading("Cat · " + info.replacingOccurrences(of:"worstMs",with:"最长帧间隔 (ms)"))
     } else if info == "drawn" {
       drawn = true
     } else if info.hasPrefix("ball "), let screen, toyVisible, !dragging {

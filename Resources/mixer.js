@@ -44,7 +44,7 @@ const sound = (() => {
           }
           ctx.decodeAudioData(bytes.buffer, a=>{buf[n]=a;}, ()=>{});
         }
-        if(queue.length) setTimeout(decodeBatch,8);
+        if(queue.length) setTimeout(decodeBatch,20);
       }
       decodeBatch();
     }

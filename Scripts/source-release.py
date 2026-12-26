@@ -12,11 +12,11 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-APP_ZIP = DIST / "MuciCat.zip"
-SOURCE_ZIP = DIST / "MuciCat-source.zip"
+APP_ZIP = DIST / "Cat.zip"
+SOURCE_ZIP = DIST / "Cat-source.zip"
 INCLUDE = (
     "Docs/Screenshots", "Vendor", "Sources", "Scripts", "Resources", "Tests", "README.md", "素材与许可.md",
-    "验收报告.md", "验收记录/1.8.2", "dist/MuciCat.png", ".gitignore",
+    "验收报告.md", "验收记录/1.9.0", "dist/Cat.png", ".gitignore",
 )
 
 
@@ -40,7 +40,7 @@ def package(output, files):
         for rel in files:
             path = ROOT / rel
             # 固定顺序、时间和权限，只保留可执行标志，重复构建不受文件复制时间影响。
-            entry = ZipInfo("MuciCat/" + rel.as_posix(), (1980, 1, 1, 0, 0, 0))
+            entry = ZipInfo("Cat/" + rel.as_posix(), (1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
             mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
@@ -49,11 +49,11 @@ def package(output, files):
 
 def verify_sources(output, files, temporary):
     with ZipFile(output) as archive:
-        expected = ["MuciCat/" + rel.as_posix() for rel in files]
+        expected = ["Cat/" + rel.as_posix() for rel in files]
         if archive.namelist() != expected:
             raise ValueError("源码包目录清单或文件顺序不一致")
         archive.extractall(temporary)
-    base = temporary / "MuciCat"
+    base = temporary / "Cat"
     for rel in files:
         if (base / rel).read_bytes() != (ROOT / rel).read_bytes():
             raise ValueError(f"源码包解压后字节不一致 {rel}")
@@ -93,15 +93,15 @@ def verify_links(base):
 
 
 def verify_app():
-    app = DIST / "MuciCat.app"
-    binary = "MuciCat.app/Contents/MacOS/MuciCat"
+    app = DIST / "Cat.app"
+    binary = "Cat.app/Contents/MacOS/Cat"
     files = {p.relative_to(DIST).as_posix(): p for p in app.rglob("*") if p.is_file()}
     with ZipFile(APP_ZIP) as archive:
         # ditto 生成的 __MACOSX 目录保存 AppleDouble 元数据，不属于应用文件树。
         names = [i.filename for i in archive.infolist()
                  if not i.is_dir() and not i.filename.startswith("__MACOSX/")]
         if binary not in files or sorted(names) != sorted(files):
-            raise ValueError("应用包清单与 dist/MuciCat.app 不匹配，请先重新构建")
+            raise ValueError("应用包清单与 dist/Cat.app 不匹配，请先重新构建")
         for name in names:
             if archive.read(name) != files[name].read_bytes():
                 raise ValueError(f"应用包字节不一致 {name}")
@@ -128,7 +128,7 @@ def main():
         output.replace(SOURCE_ZIP)
         checksums.replace(DIST / checksums.name)
     print(f"已核对 {len(files)} 个源码文件、{links} 个本地链接和 {app_files} 个应用文件。")
-    print("已生成 dist/MuciCat-source.zip 和 dist/SHA256.txt")
+    print("已生成 dist/Cat-source.zip 和 dist/SHA256.txt")
 
 
 if __name__ == "__main__":

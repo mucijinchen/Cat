@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""离线重建 MuciCat 两段原创拟声音效，仅用 Python 3 标准库。"""
+"""离线重建 Cat 两段原创拟声音效，仅用 Python 3 标准库。"""
 import array
 import math
 from pathlib import Path
