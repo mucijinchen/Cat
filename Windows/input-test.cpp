@@ -1,6 +1,6 @@
 #include "input.h"
-#include <cassert>
-#include <cstdio>
+#include <assert.h>
+#include <stdio.h>
 int main(){
  assert(inputChecks());
  for(int mode=0;mode<4;mode++){
