@@ -54,9 +54,9 @@ echo "Continuity test files: $work"
 "$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
 if [[ "$plate" == 1 || "$activation" == 1 ]]; then
-    mkdir "$work/plate"
-    cp "$here/Plate.swift" "$work/plate/main.swift"
-    "$SWIFTC" "${flags[@]}" -O "$work/plate/main.swift" "$here/../../Sources/OverlaySpace.swift" -o "$work/Plate"
+    mkdir "$work/plate-src"
+    cp "$here/Plate.swift" "$work/plate-src/main.swift"
+    "$SWIFTC" "${flags[@]}" -O "$work/plate-src/main.swift" "$here/../../Sources/OverlaySpace.swift" -o "$work/Plate"
     "$work/Plate" --check
 fi
 # Use two distinct test application identities so the activation manager
