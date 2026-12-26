@@ -38,8 +38,9 @@
    try{
      const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=20',{credentials:'omit',signal:AbortSignal.timeout(9000)});
      if(!r.ok)throw Error();
-     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.4','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
-     if(newer||manual)post(newer?'newer':'current');
+     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.5','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
+     if(manual)post(newer?'newer':'current');
+     else if(newer&&cfg.updates)post('available');
    }catch{if(manual)post('offline')}
  }
  port.addEventListener('message',({data:m})=>{
@@ -65,7 +66,7 @@
    if(m.command==='sound')save({audio:!(cfg.audio&&cfg.volume>0),volume:audibleVolume});
    if(m.command==='toy'){toy=!toy;receive({toy});publish()}
    if(m.command==='updates')update(true);
-   if('inside'in m){inside=m.inside;publish()}
+   if('inside'in m){inside=!locked&&m.inside;publish()}
    if('locked'in m){locked=m.locked;if(locked)inside=false;publish()}
    if('voice'in m&&cfg.audio&&cfg.volume>0&&!locked&&!cfg.paused){
      if(inside)post('sync:'+JSON.stringify({voice:m.voice}));else receive(m);

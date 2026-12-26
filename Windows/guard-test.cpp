@@ -75,6 +75,42 @@ static bool cancelTray(HWND target){
  return catThread(panel)&&SendMessageTimeoutW(panel,WM_CANCELMODE,0,0,SMTO_ABORTIFHUNG,2000,&ignored)&&
         waitFor([]{return menuState(false)&&passive();});
 }
+// Simulate the startup gap in an isolated process, without a live Cat instance.
+static DWORD WINAPI awaitStop(void*){
+ return stopCat();
+}
+static int startupGap(){
+ HANDLE mutex=CreateMutexW(nullptr,FALSE,desktopClass);
+ if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS)return 30;
+ HANDLE quit=CreateThread(nullptr,0,awaitStop,nullptr,0,nullptr);
+ if(!quit||WaitForSingleObject(quit,200)!=WAIT_TIMEOUT)return 31;
+ HANDLE event=CreateEventW(nullptr,TRUE,FALSE,stopName);
+ if(!event||GetLastError()==ERROR_ALREADY_EXISTS||WaitForSingleObject(event,3000)!=WAIT_OBJECT_0)return 32;
+ CloseHandle(event);CloseHandle(mutex);
+ DWORD code=1;
+ if(WaitForSingleObject(quit,3000)!=WAIT_OBJECT_0||!GetExitCodeThread(quit,&code)||code)return 33;
+ CloseHandle(quit);
+ puts("PASS quit during startup waited for delayed stop event");
+ return 0;
+}
+static bool openEarly(HWND h){
+ // Deliver a tray click as soon as the real host window exists, even if
+ // WebView2 has not created either controller yet.
+ if(!waitFor([]{
+  overlay=FindWindowW(desktopClass,desktopTitle);
+  return catThread(overlay)!=0;
+ },10000))return false;
+ if(!postTray(h,WM_LBUTTONUP))return false;
+ if(!waitFor([]{
+  panel=FindWindowW(desktopClass,L"Cat");
+  return catThread(panel)&&IsWindowVisible(panel)&&GetWindow(panel,GW_CHILD);
+ },25000))return false;
+ pump(900);
+ if(!PostMessageW(panel,WM_CLOSE,0,0))return false;
+ if(!waitFor([]{return catThread(panel)&&!IsWindowVisible(panel)&&passive();}))return false;
+ puts("PASS early tray request created the panel and its WebView child");
+ return true;
+}
 // Deliver notifications to this Cat only, without locking/suspending Windows.
 static bool transition(UINT msg,WPARAM event,bool visible){
  DWORD_PTR ignored;
@@ -114,6 +150,7 @@ static int clickBatch(HWND h,const char* stage){
 int main(int argc,char** argv){
  WCHAR ci[8]{};
  if(argc!=2||!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,ARRAYSIZE(ci))||lstrcmpiW(ci,L"true"))return 2;
+ if(!lstrcmpA(argv[1],"startup"))return startupGap();
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  WNDCLASSW c{};c.lpfnWndProc=target;c.hInstance=GetModuleHandleW(nullptr);
  c.lpszClassName=L"Cat.Isolated.ClickTarget";c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
@@ -126,12 +163,9 @@ int main(int argc,char** argv){
   Sleep(20000);return 6;
  }
  if(!bindCat(argv[1]))return 7;
- ShowWindow(h,SW_SHOW);SetForegroundWindow(h);pump(300);
- if(!waitFor([]{
-  overlay=FindWindowW(L"Cat.Win32.Desktop",L"Cat Overlay");
-  panel=FindWindowW(L"Cat.Win32.Desktop",L"Cat");
-  return passive()&&catThread(panel)==catThread(overlay)&&!IsWindowVisible(panel);
- },20000))return 9;
+ ShowWindow(h,SW_SHOW);SetForegroundWindow(h);
+ if(!openEarly(h))return 9;
+ SetForegroundWindow(h);pump(300);
  const auto start=GetTickCount64();
  if(int error=clickBatch(h,"at startup"))return error;
  pump(15000);
@@ -144,9 +178,12 @@ int main(int argc,char** argv){
  if(!cancelTray(h))return 16;
  SetForegroundWindow(h);pump(300);
  if(int error=clickBatch(h,"after tray menu cancellation"))return error;
+ if(!postTray(h,WM_RBUTTONUP)||!waitFor([]{return menuState(true);}))return 21;
  if(!transition(WM_WTSSESSION_CHANGE,WTS_SESSION_LOCK,false)||
+    !waitFor([]{return menuState(false);})||
     !transition(WM_WTSSESSION_CHANGE,WTS_SESSION_UNLOCK,true))return 17;
- if(int error=clickBatch(h,"after simulated lock/unlock"))return error;
+ SetForegroundWindow(h);pump(300);
+ if(int error=clickBatch(h,"after locking with an open tray menu and unlocking"))return error;
  if(!transition(WM_POWERBROADCAST,PBT_APMSUSPEND,false)||
     !transition(WM_POWERBROADCAST,PBT_APMRESUMEAUTOMATIC,true))return 18;
  if(int error=clickBatch(h,"after simulated suspend/resume"))return error;
@@ -155,9 +192,21 @@ int main(int argc,char** argv){
     !transition(WM_POWERBROADCAST,PBT_APMRESUMEAUTOMATIC,false)||
     !transition(WM_WTSSESSION_CHANGE,WTS_SESSION_UNLOCK,true))return 19;
  if(int error=clickBatch(h,"after resume while locked, then unlock"))return error;
- while(GetTickCount64()-start<65000){pump(250);if(!passive()||GetForegroundWindow()!=h)return 20;}
- if(int error=clickBatch(h,"after 65+ s of operation"))return error;
- printf("PASS %d real clicks through Cat in %llu ms. Ready for independent quit.\n",clicks,GetTickCount64()-start);
+ DWORD baseline=0,handles=0;
+ if(!GetProcessHandleCount(catProcess,&baseline))return 22;
+ for(int round=0;round<12;round++){
+  if(!cyclePanel(h))return 15;
+  SetForegroundWindow(h);pump(300);
+  if(int error=clickBatch(h,"after repeated panel open/close"))return error;
+  pump(6000);
+  if(!passive()||GetForegroundWindow()!=h)return 20;
+ }
+ if(!GetProcessHandleCount(catProcess,&handles))return 22;
+ printf("Host handles before and after 12 additional panel cycles: %lu, %lu\n",baseline,handles);
+ while(GetTickCount64()-start<180000){pump(250);if(!passive()||GetForegroundWindow()!=h)return 20;}
+ if(int error=clickBatch(h,"after 180+ s of operation"))return error;
+ if(!postTray(h,WM_RBUTTONUP)||!waitFor([]{return menuState(true);}))return 23;
+ printf("PASS %d real clicks through Cat in %llu ms. Tray menu open for independent quit.\n",clicks,GetTickCount64()-start);
  CloseHandle(catProcess);
  DestroyWindow(h);return 0;
 }

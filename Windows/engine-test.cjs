@@ -7,15 +7,18 @@ function view(name,hash=''){
  let t=1000,fn,accept,draws=0;
  const e={},msg=[],paint=new Proxy({getTransform:()=>({a:1,b:0}),measureText:()=>({width:50}),fill(){draws++}},{get:(o,k)=>o[k]||(()=>{})});
  function surface(){return {style:{},cloneNode:surface,getContext:()=>paint,addEventListener(){},append(){}}}
+ const captured=new Set(),body=surface();
+ Object.assign(body,{addEventListener:(key,f)=>{e[key]=f},setPointerCapture:id=>captured.add(id),
+  hasPointerCapture:id=>captured.has(id),releasePointerCapture:id=>captured.delete(id)});
  const canvas=surface(),parent={postMessage:m=>msg.push(m)};
- const w=vm.createContext({console,location:{hash},parent,document:{body:surface(),querySelector:()=>canvas,createElement:surface},
+ const w=vm.createContext({console,location:{hash},parent,document:{body,querySelector:()=>canvas,createElement:surface},
   addEventListener:(key,f)=>{e[key]=f},innerWidth:1024,innerHeight:640,devicePixelRatio:1.25,
   catHost:{send:(...v)=>msg.push(v),receive:f=>{accept=f}},requestAnimationFrame:f=>{fn=f;return 1},
   performance:{now:()=>t},cancelAnimationFrame:()=>{fn=null},setInterval(){},clearTimeout(){},setTimeout(){}});
  w.window=w;
  const run=src=>vm.runInContext(src,w);
  for(const [,file] of read(name+'.html').matchAll(/<script src="([^"]+)"/g))vm.runInContext(read(file),w,{filename:file});
- return {run,msg,send(m){if(accept)accept(m);else e.message({data:m,source:parent})},step(ms=1000/60){t+=ms;fn?.(t)},draws:()=>draws};
+ return {run,msg,events:e,captured,send(m){if(accept)accept(m);else e.message({data:m,source:parent})},step(ms=1000/60){t+=ms;fn?.(t)},draws:()=>draws};
 }
 const desktop=view('desktop'),play=view('scene','#play'),bones=view('scene','#joints'),sheet=view('scene','#sheet');
 for(const v of [desktop,play,bones,sheet]){
@@ -28,6 +31,34 @@ for(const v of [desktop,play,bones,sheet]){
 }
 for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  sheet.send({index:i,direction,active:false,bone:true});sheet.send({step:1});sheet.send({step:-1});
+}
+// The scene receives browser pointer events, independently of desktop Raw Input.
+{
+ const {events:e,captured,run,msg}=play;
+ const inside=()=>msg.findLast(m=>'inside'in m)?.inside;
+ const grip=()=>{
+  play.send({state:config,reset:true});play.step();
+  const {x,y}=run('yarn.center()');
+  const p={clientX:x,clientY:y,pointerId:1,button:0,buttons:1};
+  e.pointerenter(p);e.pointerdown(p);e.pointermove({...p,clientX:x+20});
+  assert(run('held')&&captured.has(1)&&inside());
+  return p;
+ };
+ const p=grip(),other={...p,pointerId:2};
+ e.pointerdown(other);e.pointermove({...other,buttons:0});
+ e.pointerup(other);e.pointercancel(other);e.pointerleave(other);
+ assert(run('held')&&captured.has(1)&&!captured.has(2)&&inside());
+ e.pointermove({...p,buttons:0}); // no up, capture still reported
+ assert(!run('held')&&!captured.size);
+ e.pointerleave({...p,buttons:0});assert(!inside());
+ const gone=grip();captured.clear();e.pointerleave(gone);
+ assert(!run('held')&&!inside());
+ grip();play.send({state:{...config,coat:'mainecoon'}});
+ assert(!run('held')&&!captured.size&&!inside());
+ grip();e.blur();assert(!run('held')&&!captured.size&&!inside());
+ const up=grip();e.pointerup({...up,buttons:0,clientX:-1});captured.clear();
+ assert(!run('held')&&!inside());
+ console.log('Playground pointer ownership, missed releases, pet switch and blur passed.');
 }
 desktop.send({state:config});desktop.send({input:[450,270,'',0,0]});desktop.step();
 desktop.send({toy:true});desktop.step();

@@ -54,8 +54,10 @@ IAudioEndpointVolume* output;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 WCHAR path[MAX_PATH],exe[MAX_PATH],data[MAX_PATH],page[32]=L"play";
-bool pendingTab,testing,quiet,mouseOK,active,paused,toy,locked,opened,enabled=true;
+bool pendingTab,testing,openPending,mouseOK,active,paused,toy,locked,opened,enabled=true;
 bool sessionLocked,suspended,trayPresent;
+bool menuOpen,dialogOpen;
+WPARAM pendingInfo;
 LeftButton leftButton;
 int coat;
 HMONITOR monitor;
@@ -268,12 +270,16 @@ void sessionChanged(){
  locked=blocked;
  previous.x=LONG_MIN;monitor=nullptr;gate.valid=false;
  if(locked){
+  if(menuOpen)EndMenu();
   setActive(false);
   for(auto& channel:channels)channel.stop();
   desk.responsive();ui.responsive();
   desk.send(L"{\"locked\":true}");
   ui.send(L"{\"cancel\":true}");
- }else desk.send(L"{\"locked\":false}");
+ }else{
+  desk.send(L"{\"locked\":false}");
+  if(openPending&&desk.ready)PostMessageW(desk.h,OPEN,1,0);
+ }
 }
 void message(bool main,PCWSTR s){
  (main?desk:ui).responsive();
@@ -285,13 +291,13 @@ void message(bool main,PCWSTR s){
   (main?desk:ui).ready=true;
   if(!main)pendingTab=true;
   hardware();
-  if(main){if(!quiet)PostMessageW(desk.h,OPEN,0,0);}
+  if(main&&openPending)PostMessageW(desk.h,OPEN,1,0);
   return;
  }
  if(!wcsncmp(s,L"pcm:",4)&&(s[4]=='0'||s[4]=='1')&&s[5]==':'){
   int index=s[4]-'0';
   if(!s[6]){if(owner[index]==main)channels[index].stop();return;}
-  if(!enabled||locked||paused||(main&&!active))return;
+  if(!enabled||locked||paused||(main?!active:(!opened||IsIconic(ui.h))))return;
   owner[index]=main;
   bool played=channels[index].play(s+6,index==1,testing);
   if(testing&&main&&played)desk.send(index?L"{\"pcmLoop\":true}":L"{\"pcmVoice\":true}");
@@ -337,13 +343,13 @@ void message(bool main,PCWSTR s){
   }else if(!wcsncmp(s,L"fps:",4)){
    StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);
    if(trayPresent)updateIcon(false);
-  }else if(!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
+  }else if(!lstrcmpW(s,L"available")||!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
    PostMessageW(desk.h,INFO,*s,0);
  }else{
   if(!wcsncmp(s,L"settings:",9)&&wcslen(s)<400){
    wchar_t m[450];StringCchPrintfW(m,450,L"{\"settings\":%s}",s+9);desk.send(m);
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
-    desk.send(s[7]=='t'?L"{\"inside\":true}":L"{\"inside\":false}");
+    desk.send(s[7]=='t'&&opened&&!locked&&!IsIconic(ui.h)?L"{\"inside\":true}":L"{\"inside\":false}");
   else if(!wcsncmp(s,L"login:",6)&&!testing){startup(s[6]=='t');hardware();}
   else if(!lstrcmpW(s,L"purr"))desk.send(L"{\"command\":\"purr\"}");
   else if(!lstrcmpW(s,L"voice"))desk.send(L"{\"voice\":1}");
@@ -433,7 +439,11 @@ Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,HRESULT,ICoreW
   return attach(ui,c);
  });
 void show(PCWSTR name){
- StringCchCopyW(page,32,name);
+ if(name)StringCchCopyW(page,32,name);
+ // Tray clicks and a second launch may arrive before WebView2 exists.
+ // Keep the requested page until a controller can actually be attached.
+ if(!desk.ready||locked){openPending=true;return;}
+ openPending=false;
  opened=true;
  ShowWindow(ui.h,IsIconic(ui.h)?SW_RESTORE:SW_SHOW);
  SetForegroundWindow(ui.h);
@@ -469,6 +479,8 @@ Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICore
   e3->Release();return S_OK;
  });
 void menu(){
+ if(locked||menuOpen||dialogOpen)return;
+ menuOpen=true;
  HMENU m=CreatePopupMenu(),pets=CreatePopupMenu();
  AppendMenuW(m,0,1,L"打开试玩场");
  AppendMenuW(m,0,2,L"动作图鉴");
@@ -483,9 +495,12 @@ void menu(){
  AppendMenuW(m,0,8,L"设置");
  AppendMenuW(m,0,9,L"检查更新…");
  AppendMenuW(m,0,10,L"退出 Cat");
- POINT p;GetCursorPos(&p);SetForegroundWindow(ui.h);
+ POINT p{};GetCursorPos(&p);SetForegroundWindow(ui.h);
  int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,ui.h,nullptr);
+ menuOpen=false;
  DestroyMenu(m);PostMessageW(ui.h,WM_NULL,0,0);
+ if(pendingInfo&&!locked&&id!=10)PostMessageW(desk.h,INFO,pendingInfo,0);
+ pendingInfo=0;
  switch(id){
   case 1:show(L"play");break;
   case 2:show(L"sheet");break;
@@ -521,7 +536,11 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_SIZE:
   if(main)desk.bounds();
   else if(ui.controller){ui.visible(w!=SIZE_MINIMIZED);ui.bounds();}
-  if(w==SIZE_MINIMIZED&&!main)desk.send(L"{\"inside\":false}");
+  if(w==SIZE_MINIMIZED&&h==ui.h){
+   for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();
+   ui.send(L"{\"cancel\":true}");
+   desk.send(L"{\"inside\":false}");
+  }
   break;
  case WM_ACTIVATE:
   if(!main&&LOWORD(w)==WA_INACTIVE)desk.send(L"{\"inside\":false}");
@@ -566,7 +585,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    if(leftButton.down&&leftButton.missingUp(GetAsyncKeyState(VK_LBUTTON)<0,GetTickCount64()))sample(L"up");
    else sample();
   }
-  if(w==2&&!pendingVolume)volume();
+  if(w==2){
+   for(auto& channel:channels)channel.maintain();
+   if(!pendingVolume)volume();
+  }
   if(w==6){KillTimer(h,6);pendingVolume=false;volume(true);}
   if(w==4&&testing){
    KillTimer(h,4);recordMemory(L"Panel open");
@@ -579,13 +601,30 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   }
   if(w==3){report(L"FAIL timeout");PostQuitMessage(1);}
   return 0;
- case OPEN:if(env)show(L"play");return 0;
+ case OPEN:show(w?nullptr:L"play");return 0;
  case INFO:{
+  if(locked||dialogOpen)return 0;
+  if(w=='a'){
+   // A background check must never open a modal dialog over another app.
+   if(trayPresent){
+    NOTIFYICONDATAW notice=tray;
+    notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_INFO;
+    StringCchCopyW(notice.szInfoTitle,ARRAYSIZE(notice.szInfoTitle),L"Cat 有可用更新");
+    StringCchCopyW(notice.szInfo,ARRAYSIZE(notice.szInfo),L"点击查看 Windows 版下载和更新说明。");
+    Shell_NotifyIconW(NIM_MODIFY,&notice);
+   }
+   return 0;
+  }
+  if(menuOpen){pendingInfo=w;return 0;}
+  dialogOpen=true;
   auto text=w=='n'?L"发现新版 Cat，是否打开发布页？":w=='c'?L"目前没有更新的 Windows 版。是否查看发布页？":L"暂时无法检查更新。是否打开发布页？";
   if(MessageBoxW(ui.h,text,L"Cat",MB_YESNO)==IDYES)
     ShellExecuteW(nullptr,L"open",L"https://github.com/mucijinchen/Cat/releases",nullptr,nullptr,SW_SHOW);
+  dialogOpen=false;
   return 0;}
  case TRAY:
+  if(!locked&&l==NIN_BALLOONUSERCLICK)
+   ShellExecuteW(nullptr,L"open",L"https://github.com/mucijinchen/Cat/releases",nullptr,nullptr,SW_SHOW);
   if(l==WM_LBUTTONUP)show(L"play");
   if(l==WM_RBUTTONUP)menu();
   return 0;
@@ -599,7 +638,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  if(!lstrcmpW(cmd,L"--quit"))return stopCat();
  DisableProcessWindowsGhosting();
- testing=!lstrcmpW(cmd,L"--self-check");quiet=!lstrcmpW(cmd,L"--tray");
+ testing=!lstrcmpW(cmd,L"--self-check");openPending=lstrcmpW(cmd,L"--tray")!=0;
  if(testing&&!inputChecks())return 2;
  if(testing){FILE* f=_wfopen(L"selfcheck.txt",L"w");if(f)fclose(f);report(L"Cat Win32 + WebView2");}
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -610,8 +649,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  if(!mutex)return 1;
  if(GetLastError()==ERROR_ALREADY_EXISTS){
   if(testing)return 1;
-  if(quiet)return 0;
-  HWND other=FindWindowW(cls,desktopTitle);
+  if(!openPending)return 0;
+  HWND other=waitForDesktop(false);
   WCHAR current[MAX_PATH]{};
   HANDLE process=runningCat(other,current);
   if(process)CloseHandle(process);

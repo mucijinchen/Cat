@@ -33,6 +33,27 @@ bool startGuard(HWND h){
 }
 constexpr WCHAR desktopClass[]=L"Cat.Win32.Desktop";
 constexpr WCHAR desktopTitle[]=L"Cat Overlay";
+// The singleton is established before the overlay and the stop event.
+// Allow a concurrent launch to finish initialization, but never keep the
+// singleton alive ourselves while sleeping or report a timeout as success.
+bool instanceStarting(){
+ HANDLE mutex=OpenMutexW(SYNCHRONIZE,FALSE,desktopClass);
+ if(!mutex)return GetLastError()!=ERROR_FILE_NOT_FOUND;
+ CloseHandle(mutex);
+ return true;
+}
+HWND waitForDesktop(bool quitting){
+ const auto until=GetTickCount64()+2500;
+ for(;;){
+  HWND window=FindWindowW(desktopClass,desktopTitle);
+  if(window||!instanceStarting()||GetTickCount64()>=until)return window;
+  if(quitting){
+   HANDLE event=OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName);
+   if(event){CloseHandle(event);return nullptr;}
+  }
+  Sleep(25);
+ }
+}
 HANDLE runningCat(HWND window,WCHAR (&path)[MAX_PATH]){
  DWORD pid=0,n=MAX_PATH;
  if(!window||!GetWindowThreadProcessId(window,&pid)||!pid)return nullptr;
@@ -42,7 +63,7 @@ HANDLE runningCat(HWND window,WCHAR (&path)[MAX_PATH]){
  CloseHandle(process);return nullptr;
 }
 int stopCat(){
- HWND window=FindWindowW(desktopClass,desktopTitle);
+ HWND window=waitForDesktop(true);
  WCHAR path[MAX_PATH]{};
  HANDLE process=runningCat(window,path);
  HANDLE event=OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName);
@@ -54,7 +75,7 @@ int stopCat(){
   // Older Cat builds have no stop event. Ask only the verified Cat overlay
   // to close. A hung legacy process must never be reported as stopped.
   int n=lstrlenW(path);
-  if(!window)ok=true;
+  if(!window)ok=!instanceStarting();
   else if(process&&n>=8&&!lstrcmpiW(path+n-8,L"\\Cat.exe")&&
           WaitForSingleObject(process,0)==WAIT_TIMEOUT&&window==FindWindowW(desktopClass,desktopTitle))
    ok=PostMessageW(window,WM_CLOSE,0,0)!=FALSE;
@@ -62,6 +83,12 @@ int stopCat(){
  if(process){
   if(ok)ok=WaitForSingleObject(process,5500)==WAIT_OBJECT_0;
   CloseHandle(process);
+ }else if(ok){
+  auto until=GetTickCount64()+5500;
+  while(instanceStarting()){
+   if(GetTickCount64()>=until)return 1;
+   Sleep(25);
+  }
  }
  return ok?0:1;
 }

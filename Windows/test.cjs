@@ -41,7 +41,7 @@ message({inside:false});message({point:[15,15,'',0,0]});assert(frames.at(-1).toy
 for(const v of [1,-1,1,-1]){message({point:[12,10,'scroll',0,v]});assert.equal(frames.at(-1).input[4],v)}
 message({locked:true});const count=frames.length;message({point:[0,0,'left',0,0]});assert.equal(frames.length,count);
 message({locked:false});
-message({inside:true});message({locked:true});message({locked:false});
+message({inside:true});message({locked:true});message({inside:true});message({locked:false});
 assert.equal(outgoing.at(-2),'flags:1101:orange');
 message({command:'pause'});assert(outgoing.includes('flags:0111:orange'));
 message({command:'sound'});assert(outgoing.includes('flags:0011:orange'));
@@ -73,3 +73,24 @@ assert.equal(samples[1].slice(0,6),'pcm:1:');
 assert.equal(Buffer.from(samples[1].slice(6),'base64').readInt16LE(2),16384);
 loop.stop();assert.equal(samples[2],'pcm:1:');
 console.log('Native PCM channel selection, conversion and stale audio cancellation passed.');
+// Background update results must never open a modal prompt.
+(async()=>{
+ let deliver,scheduled;
+ const messages=[];
+ const context=vm.createContext({
+  CatConfig:require('./state.cjs'),CatModels:w.CatModels,matchMedia:w.matchMedia,
+  chrome:{webview:{addEventListener:(_,f)=>deliver=data=>f({data}),postMessage:s=>messages.push(s)}},
+  AbortSignal,clearTimeout(){},setInterval(){},setTimeout:f=>scheduled=f,
+  fetch:async()=>({ok:true,json:async()=>[{tag_name:'v9.0.0',assets:[{name:'Cat-Windows-x64.zip'}]}]})
+ });
+ context.window=context.top=context;
+ vm.runInContext(fs.readFileSync('Windows/host.js','utf8'),context);
+ context.catHost.receive(()=>{});
+ deliver({hardware:{test:false}});scheduled();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(messages.at(-1),'available');
+ deliver({command:'updates'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(messages.at(-1),'newer');
+ console.log('Automatic and manual update notifications are distinct.');
+})().catch(err=>{console.error(err);process.exitCode=1});

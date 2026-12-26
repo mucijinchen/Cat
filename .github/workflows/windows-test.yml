@@ -54,6 +54,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\input-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/pcm-test.cpp -o pcm-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\pcm-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/build.mjs
@@ -79,6 +83,8 @@ jobs:
         run: |
           & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/guard-test.cpp -o guard-test.exe -luser32
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\guard-test.exe startup
+          if ($LASTEXITCODE) { throw "Startup quit test failed at $LASTEXITCODE" }
           $exe = "$PWD/unpacked/Cat/Cat.exe"
           $p = Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
           try {
