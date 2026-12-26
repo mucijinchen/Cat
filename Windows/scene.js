@@ -1,7 +1,7 @@
 (()=>{
  const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage(data,'*');
  const clips=CatClips.names.map(n=>CatClips.clips[n]);
- let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,down=false;
+ let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,down=false,capture=null;
  const duration=()=>index<0?4:clips[index].duration;
  const clock=()=>elapsed+(active?(performance.now()-origin)*rate/1000:0);
  function repaint(){
@@ -10,7 +10,11 @@
  function reset(){muciPlay.place(innerWidth*.43,innerHeight*.5,true)}
  function listen(v){
    focus=v;post({inside:v});muciPlay.audioFocus(v);
-   if(!v){down=false;muciPlay.cancel()}
+   if(!v){
+     down=false;
+     if(capture!=null&&document.body.hasPointerCapture(capture))document.body.releasePointerCapture(capture);
+     capture=null;muciPlay.cancel();
+   }
  }
  addEventListener('message',e=>{
   if(e.source!==parent)return;
@@ -56,14 +60,16 @@
    document.body.addEventListener('pointerenter',()=>listen(true));
    document.body.addEventListener('pointerleave',()=>{if(!down)listen(false)});
    addEventListener('blur',()=>listen(false));
+   addEventListener('pagehide',()=>listen(false));
+   addEventListener('lostpointercapture',e=>{if(down&&capture===e.pointerId)listen(false)});
    addEventListener('contextmenu',e=>e.preventDefault());
    addEventListener('pointerdown',e=>{
      if(!cat)return;
-     listen(true);down=true;document.body.setPointerCapture(e.pointerId);
+     listen(true);down=true;capture=e.pointerId;document.body.setPointerCapture(capture);
      const b=yarn?.center(),hit=b&&Math.hypot(b.x-e.clientX,b.y-e.clientY)<yarn.b.r+7;
      muciPlay.down(e.clientX,e.clientY,hit&&e.button===0?'yarn':['left','both','right'][e.button]||'both');
    });
-   addEventListener('pointerup',e=>{if(!down)return;down=false;muciPlay.up(e.clientX,e.clientY);
+   addEventListener('pointerup',e=>{if(!down)return;down=false;capture=null;muciPlay.up(e.clientX,e.clientY);
     if(e.clientX<0||e.clientX>innerWidth||e.clientY<0||e.clientY>innerHeight)listen(false)});
    addEventListener('pointercancel',()=>listen(false));
    addEventListener('pointermove',e=>{if(cat){if(!focus)listen(true);muciPlay.move(e.clientX,e.clientY,down)}});

@@ -62,6 +62,25 @@ jobs:
           if (!$p.WaitForExit(75000)) { $p.Kill(); throw "Cat self-check timeout" }
           if (Test-Path selfcheck.txt) { Get-Content selfcheck.txt }
           if ($p.ExitCode -ne 0 -or !(Test-Path selfcheck.txt) -or !(Select-String -Path selfcheck.txt -Pattern '^PASS$')) { throw "Cat self-check failed" }
+      - name: Verify background clicks, independent quit and hung pump recovery
+        shell: pwsh
+        run: |
+          & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/guard-test.cpp -o guard-test.exe -luser32
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = "$PWD/unpacked/Cat/Cat.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
+          try {
+            .\guard-test.exe
+            if ($LASTEXITCODE) { throw "Click test failed at $LASTEXITCODE" }
+            $quit = Start-Process -FilePath $exe -ArgumentList '--quit' -PassThru -Wait
+            if ($quit.ExitCode -ne 0 -or !$p.WaitForExit(6000) -or $p.ExitCode -ne 0) { throw 'Independent quit failed' }
+            Write-Output 'PASS normal tray shutdown via independent quit'
+          } finally {
+            if (!$p.HasExited) { $p.Kill() }
+          }
+          $hang = Start-Process -FilePath "$PWD/guard-test.exe" -ArgumentList 'hang' -PassThru
+          if (!$hang.WaitForExit(16000) -or $hang.ExitCode -ne 23) { throw 'Watchdog did not recover' }
+          Write-Output 'PASS stalled message pump recovery'
       - name: Replay all appearances and rotations
         run: node Windows/engine-test.cjs
       - uses: actions/upload-artifact@v4

@@ -1,5 +1,6 @@
 (()=>{
  let state,ball=false;
+ addEventListener('error',()=>catHost.send('renderFailed'));
  catHost.receive(m=>{
    if(m.stop){muciStop();if(!m.state)sound.set(false)}
    if(m.state){

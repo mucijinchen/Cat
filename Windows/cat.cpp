@@ -13,6 +13,7 @@
 #include <strsafe.h>
 #include "pets.h"
 #include "input.h"
+#include "guard.h"
 #include "pcm.h"
 WaveChannel channels[2];
 bool owner[2];
@@ -125,7 +126,7 @@ void hardware(){
  testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",startup()?L"true":L"false");
  desk.send(m);
 }
-constexpr UINT VOL_CHANGED=WM_APP+10,WHEEL_PACKET=WM_APP+11;
+constexpr UINT VOL_CHANGED=WM_APP+10;
 struct EndpointListener final:IAudioEndpointVolumeCallback {
  HWND window=nullptr;
  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out)override{
@@ -201,21 +202,10 @@ void sample(PCWSTR action,int dx,int dy){
   (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change);
  desk.send(m);
 }
-HHOOK wheelHook;
-WheelPairs pairs;
-void wheel(int d,bool horizontal,DWORD t,bool hook){
- if(!active||locked||!pairs.accept(t,d,horizontal,hook))return;
- int v=WheelPairs::pixels(d,horizontal);
+void wheel(int d,bool horizontal){
+ if(!active||locked||!d)return;
+ int v=wheelPixels(d,horizontal);
  sample(L"scroll",horizontal?v:0,horizontal?0:v);
-}
-// Some touchpads deliver only synthesized wheel messages. Observe wheel
-// deltas only, never block delivery or perform rendering on the hook stack.
-LRESULT CALLBACK observeWheel(int code,WPARAM type,LPARAM data){
- if(code==HC_ACTION&&(type==WM_MOUSEWHEEL||type==WM_MOUSEHWHEEL)&&active&&!locked){
-  auto p=(MSLLHOOKSTRUCT*)data;
-  PostMessageW(desk.h,WHEEL_PACKET,MAKEWPARAM(HIWORD(p->mouseData),type==WM_MOUSEHWHEEL),p->time);
- }
- return CallNextHookEx(nullptr,code,type,data);
 }
 void motion(){
  static LARGE_INTEGER freq{},last{};
@@ -233,14 +223,22 @@ void raw(LPARAM l){
  if(f&RI_MOUSE_LEFT_BUTTON_UP)sample(L"up");
  if(f&RI_MOUSE_RIGHT_BUTTON_DOWN)sample(L"right");
  if(f&RI_MOUSE_MIDDLE_BUTTON_DOWN)sample(L"both");
- if(f&RI_MOUSE_WHEEL)wheel(d,false,GetMessageTime(),false);
- if(f&RI_MOUSE_HWHEEL)wheel(d,true,GetMessageTime(),false);
+ if(f&RI_MOUSE_WHEEL)wheel(d,false);
+ if(f&RI_MOUSE_HWHEEL)wheel(d,true);
  if(!f)motion();
 }
 void tab(){
  wchar_t m[64];StringCchPrintfW(m,64,L"{\"page\":\"%s\"}",page);ui.send(m);
 }
+bool passive(){
+ constexpr DWORD required=WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_NOACTIVATE;
+ const auto styles=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
+ return (styles&required)==required&&!IsWindowEnabled(desk.h);
+}
 void message(bool main,PCWSTR s){
+ if(main&&!lstrcmpW(s,L"renderFailed")){
+  ShowWindow(desk.h,SW_HIDE);PostQuitMessage(1);return;
+ }
  if(!lstrcmpW(s,L"ready")){
   report(main?L"Desktop ready":L"Studio ready");
   (main?desk:ui).ready=true;
@@ -267,8 +265,7 @@ void message(bool main,PCWSTR s){
    desk.send(line);
   }else if(!lstrcmpW(cmd,L"up")||!lstrcmpW(cmd,L"down")){
    int d=cmd[0]=='u'?32:-32;
-   DWORD now=GetTickCount();
-   wheel(d,false,now,true);wheel(d,false,now,false);
+   wheel(d,false);
   }else{
    static VolumeGate simulated;
    auto t=GetTickCount64();
@@ -298,6 +295,7 @@ void message(bool main,PCWSTR s){
    if(active!=on){
     active=on;
     desk.visible(on);
+    if(on&&!passive()){PostQuitMessage(1);return;}
     ShowWindow(desk.h,on?SW_SHOWNOACTIVATE:SW_HIDE);
     if(on){previous.x=LONG_MIN;sample();}
    }
@@ -475,7 +473,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_DISPLAYCHANGE:monitor=nullptr;previous.x=LONG_MIN;break;
  case WM_MOVE:if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();break;
- case WHEEL_PACKET:wheel((SHORT)LOWORD(w),HIWORD(w)!=0,(DWORD)l,true);return 0;
+ case pulseMessage:
+  InterlockedIncrement(&pumpSequence);
+  if(main&&active&&!passive()){ShowWindow(h,SW_HIDE);PostQuitMessage(1);}
+  return 0;
  case VOL_CHANGED:
   if(!pendingVolume)pendingVolume=SetTimer(h,6,26,nullptr)!=0;
   return 0;
@@ -512,13 +513,15 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(l==WM_RBUTTONUP)menu();
   return 0;
  case WM_CLOSE:
-  if(main)PostQuitMessage(0);
+  if(main){ShowWindow(h,SW_HIDE);PostQuitMessage(0);}
   else{for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();opened=false;ShowWindow(h,SW_HIDE);ui.close();desk.send(L"{\"inside\":false}");}
   return 0;
  }
  return DefWindowProcW(h,msg,w,l);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
+ if(!lstrcmpW(cmd,L"--quit"))return stopCat();
+ DisableProcessWindowsGhosting();
  testing=!lstrcmpW(cmd,L"--self-check");quiet=!lstrcmpW(cmd,L"--tray");
  if(testing&&!inputChecks())return 2;
  if(testing){FILE* f=_wfopen(L"selfcheck.txt",L"w");if(f)fclose(f);report(L"Cat Win32 + WebView2");}
@@ -544,9 +547,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
  RegisterClassW(&wc);
  desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
-  cls,L"Cat Overlay",WS_POPUP,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
+  cls,L"Cat Overlay",WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
  MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
- SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA);
+ if(!SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA))return 1;
  int dpi=GetDpiForSystem();
  RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
  auto min=[](int a,int b){return a<b?a:b;};
@@ -555,14 +558,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  if(!desk.h||!ui.h){fail(L"无法创建 Cat 窗口",E_FAIL);return 1;}
  tray.cbSize=sizeof(tray);tray.hWnd=desk.h;tray.uID=1;tray.uCallbackMessage=TRAY;tray.hIcon=wc.hIcon;
  StringCchCopyW(tray.szTip,128,L"Cat");taskbar=RegisterWindowMessageW(L"TaskbarCreated");
- if(!testing)addIcon();
+ if(!testing){
+  if(!startGuard(desk.h))return 1;
+  addIcon();
+ }
  RAWINPUTDEVICE mouse{1,2,RIDEV_INPUTSINK,desk.h};
  mouseOK=RegisterRawInputDevices(&mouse,1,sizeof(mouse));
  WTSRegisterSessionNotification(desk.h,NOTIFY_FOR_THIS_SESSION);
  if(!testing){
   CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
   listener.window=desk.h;
-  wheelHook=SetWindowsHookExW(WH_MOUSE_LL,observeWheel,instance,0);
+
   volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,50,nullptr);
  }else SetTimer(desk.h,3,60000,nullptr);
  HRESULT hr=create(nullptr,data,nullptr,&environmentReady);
@@ -574,8 +580,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ if(stopSignal)SetEvent(stopSignal);
+ ShowWindow(desk.h,SW_HIDE);
  for(auto& channel:channels)channel.stop();
- if(wheelHook)UnhookWindowsHookEx(wheelHook);
+ RAWINPUTDEVICE remove{1,2,RIDEV_REMOVE,nullptr};RegisterRawInputDevices(&remove,1,sizeof(remove));
  WTSUnRegisterSessionNotification(desk.h);
  if(!testing)Shell_NotifyIconW(NIM_DELETE,&tray);
  ui.close();desk.close();

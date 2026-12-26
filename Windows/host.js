@@ -36,7 +36,7 @@
    try{
      const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=20',{credentials:'omit',signal:AbortSignal.timeout(9000)});
      if(!r.ok)throw Error();
-     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.2','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
+     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.3','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
      if(newer||manual)post(newer?'newer':'current');
    }catch{if(manual)post('offline')}
  }

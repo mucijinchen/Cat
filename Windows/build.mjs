@@ -47,6 +47,7 @@ for(const n of ['desktop','mixer','bridge','desktopUI','play','sheet'])copy('Res
 const html=read('Resources/index.html').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
 for(const [name,js] of Object.entries({desktop:['model','host','bridge','desktopUI','check','desktop-client'],scene:['bridge','sheet','play','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
+save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));
 const env={...process.env,ZIG_GLOBAL_CACHE_DIR:path.join(cache,'cache'),ZIG_LOCAL_CACHE_DIR:path.join(cache,'local')};
 const cmd=(...args)=>run(zig,args,{cwd:cache,env,stdio:'inherit'});
