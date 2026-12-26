@@ -178,6 +178,34 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(check(42, 40), 1)
         self.assertEqual(check(42, 42), 0)
 
+    def test_independent_window_cannot_mask_a_plate_gap(self):
+        def trial(times, mode, window):
+            rows = [f"{t} frame {t} 20 {i+1} {t} {t+1}" if mode == "plate" else frame(t, i)
+                    for i,t in enumerate(times)]
+            return "\n".join([f"0 mode {mode} base=450", f"0 started {window}", *rows])
+        same = [0, 15, 40, 70, 90, 120]
+        witness = trial(same, "window", "11")
+        files = {"peer": witness, "cues": "460 begin\n545 end"}
+        for gap, expected in [(40,0), (40.0004,1), (60,1)]:
+            files["main"] = trial([0, 15, 15+gap, 90, 120], "plate", "11")
+            with patch.object(sys, "argv", ["analyse_capture", "main", "peer", "--json",
+                                           "--cues", "cues", "--max-action-gap-ms", "40"]), \
+                 patch.object(Path, "read_text", lambda p: files[str(p)]), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), expected)
+            action = json.loads(stdout.getvalue())["action"]
+            self.assertLessEqual(action["image_gap"]["ms"], 40)
+            self.assertAlmostEqual(action["primary_image_gap"]["ms"], gap)
+        a = parse(trial(same, "plate", "11").splitlines())
+        for mode, target in [("window", "12"), ("live", "11")]:
+            with self.assertRaises(ValueError):
+                compare(a, parse(trial(same, mode, target).splitlines()))
+
+    def test_plate_rejects_incomplete_or_blank_frame(self):
+        for row in (frame(5), "5 frame 5 0 2 5 5", "5 frame 5 102 3 5 6", "5 frame 5 102 2 9 7"):
+            with self.assertRaises(ValueError):
+                parse(["0 mode plate base=0", "0 frame 0 100 1 0 1", row])
+
     def test_cli_regression_limits(self):
         text = "\n".join([frame(0), "20 status 20 1", frame(40), frame(50), "50 SPACE"])
         def check(data, *args):

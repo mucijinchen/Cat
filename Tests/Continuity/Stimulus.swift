@@ -17,6 +17,11 @@ let stationary = args.count == 1
 let window = NSWindow(contentRect:NSRect(x:64,y:120,width:420,height:220),
     styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
 window.title = stationary ? "Cat · Desktop A" : "Cat · Desktop B"
+// A dark, opaque background avoids a white flash, while preserving
+// the standard AppKit window and native full-screen transition.
+window.appearance = NSAppearance(named:.darkAqua)
+window.backgroundColor = NSColor(white:0.09,alpha:1)
+window.isOpaque = true
 window.isReleasedWhenClosed = false
 window.collectionBehavior = [.fullScreenPrimary]
 if !stationary { window.center() }

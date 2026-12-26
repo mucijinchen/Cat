@@ -22,6 +22,17 @@ for log in main.log peer.log; do
          $2=="frame" {if (!frames++) start=$3; end=$3}
          END {if (blank || end-start<coverage) {print "Blank or incomplete capture", FILENAME; exit 1}}' "$log"
 done
+if grep -q ' mode plate ' main.log; then
+    # The synthetic target must be distinct from the matte throughout.
+    # Reject truncated recordings, dropped frames or a mismatched count.
+    awk '$2=="frame" {n++; serial=$5}
+         $2=="total" {totals++; if ($3==n && $4=="different" && $5==serial && $5>=3 && $6=="dropped" && $7==0) seen=n}
+         END {exit !(n>0 && totals==1 && n==seen)}' main.log || {
+        echo "Missing or dropped display plate samples" >&2; exit 1
+    }
+elif [[ "${CONTINUITY_PLATE:-0}" == 1 ]]; then
+    echo "Requested display plate evidence is missing" >&2; exit 1
+fi
 set -- --min-spaces "$spaces"
 if [[ "$mode" != reference ]]; then set -- "$@" --app-log cat.log; fi
 if [[ "$mode" == spin ]]; then set -- "$@" --require-layer; fi

@@ -15,6 +15,7 @@ elif (( $# )); then
 fi
 archive="$PWD/dist/Cat.zip"
 [[ -f "$archive" ]] || { echo "Build dist/Cat.zip first" >&2; exit 2; }
+plate=${CONTINUITY_PLATE:-0}
 peer=${CONTINUITY_PEER:-window}
 action_limit=${CONTINUITY_MAX_ACTION_GAP_MS:-40}
 case "$peer" in
@@ -36,12 +37,28 @@ esac
 if [[ "$activation" == 1 && "${cases[0]}" == reference+hold ]]; then
     echo "Reference requires screen samples" >&2; exit 2
 fi
+case "$plate" in
+    0) ;;
+    1)
+        [[ "$activation" == 0 && "$peer" == window && "${cases[0]}" != reference+hold ]] || {
+            echo "The plate needs a scripted Cat test and independent window stream" >&2; exit 2
+        }
+        echo "Local display test: measuring only inside a visible opaque panel. Keep other windows clear."
+        ;;
+    *) echo "CONTINUITY_PLATE must be 0 or 1" >&2; exit 2 ;;
+esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/Cat-continuity.XXXXXXXX")
 echo "Continuity test files: $work"
 "$SWIFTC" "${flags[@]}" -O "$here/Stimulus.swift" -o "$work/Stimulus"
 "$SWIFTC" "${flags[@]}" -O "$here/Sampler.swift" -o "$work/SamplerA"
 "$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
+if [[ "$plate" == 1 || "$activation" == 1 ]]; then
+    mkdir "$work/plate"
+    cp "$here/Plate.swift" "$work/plate/main.swift"
+    "$SWIFTC" "${flags[@]}" -O "$work/plate/main.swift" "$here/../../Sources/OverlaySpace.swift" -o "$work/Plate"
+    "$work/Plate" --check
+fi
 # Use two distinct test application identities so the activation manager
 # can coordinate focus rather than grouping identical command-line tools.
 for side in A B; do
@@ -163,16 +180,31 @@ run_case() (
     "$work/SamplerB" "$peer" "$catpid" "$((duration+2))" "$mode" > peer.log 2>&1 & second=$!
     wait_for peer.log 'pixels ready' "$second"
     sleep 0.12
-    "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
-    wait_for main.log 'pixels ready' "$first"
     wait_for peer.log ' started ' "$second"
+    if [[ "$plate" == 1 ]]; then
+        local target
+        target=$(awk '$2=="started" {print $3; exit}' peer.log)
+        "$work/Plate" "$mode" "$duration" "$catpid" "$target" > main.log 2>&1 & first=$!
+    else
+        "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
+    fi
+    wait_for main.log 'pixels ready' "$first"
     # Protect the first activation against cold WebKit, signing and
     # capture start-up. This wait is outside the stimulus. Both streams
     # still have to bracket all actions including the final window exit.
     sleep 1.25
-    kill -USR1 "$b"
-    wait "$b"; b=
     local pid
+    for pid in "$first" "$second" "$catpid"; do kill -0 "$pid"; done
+    kill -USR1 "$b"
+    if [[ "$plate" == 1 ]]; then
+        # Terminate the stimulus if the panel is ever obscured or the
+        # paired stream stops. Do not continue switching without evidence.
+        while kill -0 "$b" 2>/dev/null; do
+            for pid in "$first" "$second" "$catpid"; do kill -0 "$pid" 2>/dev/null || exit 1; done
+            sleep 0.25
+        done
+    fi
+    wait "$b"; b=
     for pid in "$first" "$second" "$catpid"; do
         kill -0 "$pid" || { echo "Capture ended early" >&2; exit 1; }
     done
@@ -193,6 +225,11 @@ for scenario in "${cases[@]}"; do
     if (( result )); then
         echo "FAILED $scenario (exit $result)" >&2
         failed=1
+        if [[ "$plate" == 1 ]] && { ! grep -q ' total [1-9].* dropped 0$' "$work/$scenario/main.log" 2>/dev/null ||
+                                    grep -q ' STOP ' "$work/$scenario/main.log"; }; then
+            echo "Display panel unavailable. Stopping further activations." >&2
+            break
+        fi
     fi
 done
 if (( failed )); then exit 1; fi

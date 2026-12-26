@@ -23,7 +23,9 @@ final class OverlaySpace {
     private let attach: Attach
     private let destroy: Destroy
 
-    init?() {
+    // The optional measurement backdrop belongs just below the overlay.
+    // Production call sites retain the same level as previous releases.
+    init?(level: Int32 = 10) {
         guard !UserDefaults.standard.bool(forKey:"CatUseAppKitSpaces"),
               let process = dlopen(nil, RTLD_LAZY) else { return nil }
         defer { dlclose(process) }
@@ -44,7 +46,6 @@ final class OverlaySpace {
         let space = create(owner,1,nil)
         guard space != 0, space != UInt64.max else { return nil }
         // The level here is a Space level, independent of the panels' z-order.
-        let level: Int32 = 10
         setLevel(owner,space,level)
         guard getLevel(owner,space) == level else {
             release(owner,space)

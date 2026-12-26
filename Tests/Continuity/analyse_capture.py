@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyse Cat ScreenCaptureKit logs. All times are milliseconds on the primary PTS clock.
+"""Analyse Cat display and window capture logs. All times are milliseconds on the primary PTS clock.
 
 Use one log or two simultaneous captures of the same window. An idle status
 describes the stream, without providing pixel evidence. Repeated pixels alone
@@ -25,6 +25,7 @@ class Frame:
 
 @dataclass
 class Stream:
+    mode: str = None
     base: float = None
     window: str = None
     wall: float = None
@@ -50,6 +51,9 @@ def parse(lines):
         kind = parts[1]
         try:
             if kind == "mode":
+                if data.mode is not None:
+                    raise ValueError("duplicate capture mode")
+                data.mode = parts[2]
                 for part in parts[2:]:
                     if part.startswith("base="):
                         if data.base is not None:
@@ -68,12 +72,23 @@ def parse(lines):
                 else:
                     data.status.append((pts, code))
             elif kind == "frame":
-                # Old logs print after hashing. New logs append callback entry and scan end.
-                if len(parts) not in (9, 11):
-                    raise ValueError("expected frame pts opacity foreground hash alpha x0 x1 [entry end]")
                 pts = number(parts[2])
-                image = tuple(map(int, parts[3:9]))
-                timed = len(parts) == 11
+                if data.mode == "plate":
+                    # In an opaque display region only the foreground area and
+                    # change counter are measured. There is no window alpha.
+                    if len(parts) != 7:
+                        raise ValueError("expected frame pts foreground serial entry end")
+                    image = tuple(map(int, parts[3:5]))
+                    previous = data.frames[-1].image[1] if data.frames else 0
+                    if image[0] <= 0 or image[1] not in (previous, previous+1) or image[1] < 1:
+                        raise ValueError("missing plate foreground or invalid counter")
+                    timed = True
+                else:
+                    # Old logs print after hashing. New logs append callback entry and scan end.
+                    if len(parts) not in (9, 11):
+                        raise ValueError("expected frame pts opacity foreground hash alpha x0 x1 [entry end]")
+                    image = tuple(map(int, parts[3:9]))
+                    timed = len(parts) == 11
                 entry, end = map(number, parts[-2:]) if timed else (number(parts[0]),) * 2
                 if end < entry:
                     raise ValueError("scan end precedes callback entry")
@@ -144,7 +159,7 @@ def summary(data, threshold):
         # no image. A failed read of a complete sample must not disappear.
         blank=sum(f.image[0] == 0 for f in frames) + sum(code == 2 for _,code in data.status),
         unreadable=sum(code == 0 for _,code in data.status),
-        no_foreground=sum(f.image[1] == 0 for f in frames),
+        no_foreground=sum(f.image[0 if data.mode == "plate" else 1] == 0 for f in frames),
         duplicate_pts=sum(l.pts == r.pts for l, r in pairs),
         repeated_images=repeats, hold_ms=round(hold, 3),
         tail_ms=round(pts[-1]-changes[-1],3),
@@ -159,6 +174,9 @@ def summary(data, threshold):
 
 
 def compare(primary, witness):
+    if primary.mode == "plate" and (witness.mode != "window" or
+                                    not primary.window or not witness.window):
+        raise ValueError("display plate requires the paired independent window")
     if primary.base is None or witness.base is None:
         raise ValueError("paired capture requires mode base= timestamps")
     if primary.window and witness.window and primary.window != witness.window:
@@ -210,7 +228,10 @@ def action_summary(primary, witness, cues):
         # Never insert the begin/end markers as if they were delivered images.
         return largest(times[bisect_right(times, start)-1:bisect_left(times, end)+1])
 
-    return dict(start=round(start, 3), end=round(end, 3),
+    # Independently evaluate the displayed image stream. The window
+    # witness must never fill a hole in physical display measurements.
+    display = spanning_gap([f.pts for f in primary.frames])
+    return dict(start=round(start, 3), end=round(end, 3), primary_image_gap=display,
                 primary_frames=counts[0], witness_frames=counts[1],
                 spaces=sum(start <= t <= end for t in primary.spaces),
                 image_gap=spanning_gap(images), unobserved=spanning_gap(images + idle))
@@ -274,7 +295,8 @@ def describe(name, row):
                   f"arrival_delta={lag['arrival_delta_ms']}")
     elif name == "action":
         detail = (f"window=[{row['start']},{row['end']}] spaces={row['spaces']} "
-                  f"primary_frames={row['primary_frames']} witness_frames={row['witness_frames']}")
+                  f"primary_frames={row['primary_frames']} witness_frames={row['witness_frames']} "
+                  f"primary_action_gap={row['primary_image_gap']['ms']:.6f}")
     else:
         detail = (f"offset={row['offset_ms']} samples_in_primary_gap={row['in_primary_gap']} "
                   f"new_images={row['new_images_in_primary_gap']}")
@@ -334,6 +356,9 @@ def main():
         errors.append("insufficient SPACE events inside action window")
     if args.max_action_gap_ms is not None and out["action"]["image_gap"]["ms"] > args.max_action_gap_ms:
         errors.append(f"action image gap exceeds {args.max_action_gap_ms:g} ms")
+    if (primary.mode == "plate" and args.max_action_gap_ms is not None
+            and out["action"]["primary_image_gap"]["ms"] > args.max_action_gap_ms):
+        errors.append(f"display plate gap exceeds {args.max_action_gap_ms:g} ms")
     coverage = out.get("combined", out["primary"])
     if args.max_gap_ms is not None and coverage["image_gap"]["ms"] > args.max_gap_ms:
         errors.append("remaining image gap exceeds limit")
