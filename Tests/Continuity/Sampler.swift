@@ -243,14 +243,13 @@ Task { @MainActor in
         link?.add(to:.main,forMode:.common)
         defer { link?.invalidate() }
         let config = SCStreamConfiguration()
-        // Avoid an extra GPU rescale pass for small, single-density
-        // virtual screens. For larger displays reduce the pixel count
-        // at the source. Both paths include the complete field of view.
+        // Preserve the whole field of view with a reduced output buffer.
+        // Full-resolution CPU readback on a software display can be slower
+        // than the frame period, even if the foreground is very small.
         config.captureResolution = .nominal
         config.ignoreShadowsSingleWindow = true
         config.ignoreShadowsDisplay = true
-        let small = display.width <= 1280 && display.height <= 900 && (screen?.backingScaleFactor ?? 2) == 1
-        let divisor = small ? 1 : (independent ? 5 : 4)
+        let divisor = independent ? 5 : 4
         config.width = display.width/divisor
         config.height = display.height/divisor
         config.showsCursor = false

@@ -1,8 +1,9 @@
 import AppKit
 import QuartzCore
 
-// A transparent test panel only. No WebKit, event monitors, private Space APIs,
-// synthetic inputs or per-frame application work. Core Animation owns the motion.
+// A transparent panel using the same Space placement as the pet.
+// Core Animation owns all motion. No pet, WebKit, event monitors,
+// synthetic inputs or per-frame application work are involved.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 guard let screen = NSScreen.main else {exit(2)}
@@ -19,6 +20,7 @@ panel.animationBehavior = .none
 panel.isReleasedWhenClosed = false
 panel.canHide = false
 panel.isExcludedFromWindowsMenu = true
+let placement = OverlaySpace()
 let view = NSView(frame:NSRect(origin:.zero,size:screen.frame.size))
 view.wantsLayer = true
 panel.contentView = view
@@ -45,9 +47,10 @@ animation.timingFunction = CAMediaTimingFunction(name:.linear)
 let hz = Float(max(1,screen.maximumFramesPerSecond))
 animation.preferredFrameRateRange = CAFrameRateRange(minimum:min(hz,60),maximum:hz,preferred:hz)
 panel.orderFrontRegardless()
+placement?.include(panel)
 rotor.add(animation,forKey:"rotate")
 CATransaction.flush()
-print("reference sample continuity active reference")
+print("reference sample continuity active reference",placement == nil ? "AppKit" : "overlay")
 fflush(stdout)
 DispatchQueue.main.asyncAfter(deadline:.now()+35){exit(0)}
 app.run()

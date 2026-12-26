@@ -41,6 +41,24 @@ echo "Continuity test files: $work"
 "$SWIFTC" "${flags[@]}" -O "$here/Sampler.swift" -o "$work/SamplerA"
 "$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
+# Use two distinct test application identities so the activation manager
+# can coordinate focus rather than grouping identical command-line tools.
+for side in A B; do
+    helper="$work/Desktop$side.app/Contents"
+    mkdir -p "$helper/MacOS"
+    cp "$work/Stimulus" "$helper/MacOS/Stimulus"
+    cat > "$helper/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.march.CatDesktop$side</string>
+<key>CFBundleExecutable</key><string>Stimulus</string>
+<key>CFBundleName</key><string>Cat Desktop $side</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+PLIST
+    codesign --force --sign - --timestamp=none "$work/Desktop$side.app"
+done
 if [[ "${cases[0]}" == reference+hold ]]; then
     ref="$work/Reference.app/Contents"
     mkdir -p "$ref/MacOS"
@@ -55,7 +73,8 @@ if [[ "${cases[0]}" == reference+hold ]]; then
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-    "$SWIFTC" "${flags[@]}" -O "$here/Reference.swift" -o "$ref/MacOS/Reference"
+    cp "$here/Reference.swift" "$work/main.swift"
+    "$SWIFTC" "${flags[@]}" -O "$work/main.swift" "$here/../../Sources/OverlaySpace.swift" -o "$ref/MacOS/Reference"
     codesign --force --sign - --timestamp=none "$work/Reference.app"
 fi
 
@@ -114,7 +133,7 @@ run_case() (
         codesign --force --sign - --timestamp=none Cat.app
         codesign --verify --strict --deep Cat.app
     fi
-    "$work/Stimulus" > stationary.log 2>&1 & a=$!
+    "$work/DesktopA.app/Contents/MacOS/Stimulus" > stationary.log 2>&1 & a=$!
     if [[ "$mode" == reference ]]; then
         "$work/Reference.app/Contents/MacOS/Reference" > cat.log 2>&1 & catpid=$!
     else
@@ -124,14 +143,14 @@ run_case() (
     wait_for cat.log "sample continuity active $mode" "$catpid"
     sleep 0.7
     if (( activation )); then
-        "$work/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
+        "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
         wait "$b"; b=
         kill -0 "$catpid"
         bash "$here/verify-activation.sh" "$1"
         echo "AppKit transitions verified (no screen metrics)"
         exit 0
     fi
-    "$work/Stimulus" "$stimulus" "$a" --armed > cues.log 2>&1 & b=$!
+    "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" --armed > cues.log 2>&1 & b=$!
     wait_for cues.log "armed" "$b"
     # Dispatch order does not imply attachment order. On a cold launch
     # the second executable can beat the first by hundreds of milliseconds.

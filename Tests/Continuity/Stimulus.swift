@@ -9,7 +9,7 @@ let testActivity = ProcessInfo.processInfo.beginActivity(
     options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],
     reason:"Measure scheduled test-window activations")
 let args = CommandLine.arguments
-var armingSignal: DispatchSourceSignal?
+var armingSignal, handoffSignal: DispatchSourceSignal?
 let stationary = args.count == 1
 let window = NSWindow(contentRect:NSRect(x:64,y:120,width:420,height:220),
     styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
@@ -24,20 +24,43 @@ func log(_ event:String) {
     print(Int(CACurrentMediaTime()*1000),event)
     fflush(stdout)
 }
+// Restrict process handoff to the paired, disposable helper bundle.
+func isPeer(_ target:NSRunningApplication, _ side:String) -> Bool {
+    let folder = Bundle.main.bundleURL.deletingLastPathComponent()
+    let expected = folder.appendingPathComponent("Desktop"+side+".app")
+    return target.bundleIdentifier == "local.march.CatDesktop"+side &&
+        target.bundleURL?.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path
+}
+func offerFocus(to target:NSRunningApplication) {
+    app.yieldActivation(to:target)
+    _ = target.activate(from:.current,options:[])
+}
 if stationary {
+    signal(SIGUSR2,SIG_IGN)
+    let grant = DispatchSource.makeSignalSource(signal:SIGUSR2,queue:.main)
+    grant.setEventHandler {
+        let helpers = NSRunningApplication.runningApplications(withBundleIdentifier:"local.march.CatDesktopB")
+        if let target = helpers.first(where:{isPeer($0,"B")}) { offerFocus(to:target) }
+    }
+    handoffSignal = grant
+    grant.resume()
     window.makeKeyAndOrderFront(nil)
     app.activate()
     later(60) {exit(0)}
 } else {
     guard args.count == 3 || (args.count == 4 && args[3] == "--armed"), let pid = Int32(args[2]),
-          let other = NSRunningApplication(processIdentifier:pid) else {exit(2)}
+          let other = NSRunningApplication(processIdentifier:pid), isPeer(other,"A") else {exit(2)}
     func activate(_ b:Bool) {
-        if b {window.makeKeyAndOrderFront(nil)}
         let target = b ? NSRunningApplication.current : other
-        // A and B are the two disposable helpers in this test.
-        if !b {app.yieldActivation(to:other)}
-        _ = target.activate(options:.activateIgnoringOtherApps)
-        later(0.25) {log((b ? "B " : "A ") + String(target.isActive))}
+        if b {
+            window.makeKeyAndOrderFront(nil)
+            if !other.isTerminated && isPeer(other,"A") { kill(pid,SIGUSR2) }
+            app.activate()
+        } else {
+            offerFocus(to:other)
+        }
+        // Observe activation, not just the return value of the request.
+        later(0.45) {log((b ? "B " : "A ") + String(target.isActive))}
     }
     func start() {
         // Bracket the actual requests using the same monotonic clock as Sampler.
