@@ -57,6 +57,18 @@ extension CatApp {
             let mid = NSPoint(x:desk.panel.frame.midX,y:desk.panel.frame.midY)
             let next = NSPoint(x:mid.x+56,y:mid.y+15)
             check(desk.panel.isVisible && desk.panel.ignoresMouseEvents && !desk.panel.isKeyWindow && !desk.panel.isOpaque, "透明桌面层穿透且不占焦点")
+            if let host = desk.panel.contentView,
+               let material = host.subviews.first as? NSVisualEffectView,
+               let data = material.maskImage?.tiffRepresentation,
+               let image = NSBitmapImageRep(data:data) {
+                let clear = (0..<image.pixelsHigh).allSatisfy { y in
+                    (0..<image.pixelsWide).allSatisfy { image.colorAt(x:$0,y:y)?.alphaComponent == 0 }
+                }
+                check(clear && material.bounds.size == NSSize(width:1,height:1) &&
+                      material.blendingMode == .behindWindow && material.state == .active &&
+                      host.subviews.last === w && w.frame == host.bounds && w.frame.size == desk.panel.frame.size,
+                      "调度中心实时合成层蒙版全透明，桌面画布覆盖整个窗口")
+            } else { check(false,"调度中心实时合成层与透明蒙版") }
             check(desk.installedMonitors == 2,"已安装本地和跨应用鼠标观察")
             let pixels = "Array.prototype.some.call(ctx.getImageData(0,0,canvas.width,canvas.height).data, (x,i)=>i%4===3 && x>0)"
             // Post only to this process. Do not move the system pointer or switch the user's Space.

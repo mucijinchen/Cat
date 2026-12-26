@@ -118,7 +118,26 @@ final class DesktopController: NSObject {
       self?.model.inputStatus = error
       self?.onReading(error)
     }
-    panel.contentView = web
+    // During Mission Control, macOS can snapshot even a stationary panel
+    // while WebKit continues drawing. A behind-window material keeps this
+    // window in live composition. Mask out its single point completely so
+    // it adds no tint or blur. It needs no polling or transition callbacks.
+    let host = NSView(frame:panel.contentView?.bounds ?? .zero)
+    host.wantsLayer = true
+    let material = NSVisualEffectView(frame:NSRect(x:0,y:0,width:1,height:1))
+    material.blendingMode = .behindWindow
+    material.material = .hudWindow
+    material.state = .active
+    material.maskImage = NSImage(size:material.bounds.size,flipped:false) { rect in
+      NSColor.clear.setFill()
+      rect.fill(using:.copy)
+      return true
+    }
+    host.addSubview(material)
+    web.frame = host.bounds
+    web.autoresizingMask = [.width, .height]
+    host.addSubview(web)
+    panel.contentView = host
   }
 
   func start() {
