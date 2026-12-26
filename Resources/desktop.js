@@ -13,9 +13,9 @@ let viewportWidth, viewportHeight;
 let frameCount = 0, started = 0, worst = 0;
 let recoveryTimer = null, recoverUntil = 0;
 
-// During WKWebView startup the display callback can miss several refreshes
-// while ordinary tasks continue to run. Limit recovery to the first half
-// second and active rolls on the visible Mac desktop. Never poll at rest.
+// WKWebView can miss several display callbacks while other tasks still run.
+// Only protect startup and interaction on the visible Mac desktop.
+// Idle animation uses the regular display clock without an extra timer.
 function nextFrame(now, recovered) {
     if (!recoverUntil || (now >= recoverUntil && cat.state !== 'roll') || document.hidden !== false) {
         frame = requestAnimationFrame(tick);
@@ -147,6 +147,15 @@ function input(x,y,coat,scale,action,dx,dy) {
         frame = requestAnimationFrame(tick);
     }
     const moved = !lastMove || x!==lastMove.x || y!==lastMove.y;
+    if (recoverUntil && (moved || action)) {
+        // Cover the next few frames even for a half-point movement. When
+        // leaving idle, the outstanding frame had no recovery timer.
+        recoverUntil = Math.max(recoverUntil,now+200);
+        if (last !== null && recoveryTimer === null && document.hidden === false) {
+            cancelAnimationFrame(frame);
+            nextFrame(last,false);
+        }
+    }
     if (moved) syncViewport(false);
     cat.setScale(scale);
     if (moved) {

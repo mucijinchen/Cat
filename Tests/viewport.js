@@ -135,8 +135,18 @@ function checkPixels(layer,dpr) {
     d.input(320,240);
     for(let i=0;i<40;i++)assert.ok(d.tick());
     assert.deepEqual(d.pending(),[true,false]);
+    // A small change in position must also recover the first frame after
+    // rest, even if the pending display callback has already been delayed.
+    for(let i=1;i<=4;i++) {
+        d.input(320+i*.5,240);
+        assert.deepEqual(d.pending(),[true,true]);
+        assert.equal(d.timeout().hotspot.x,320+i*.5);
+        for(let j=0;j<6;j++)assert.ok(d.tick());
+    }
+    for(let i=0;i<20;i++)assert.ok(d.tick());
+    assert.deepEqual(d.pending(),[true,false]);
     // A roll can start well after the initial WebKit warm-up.
-    d.w.input(320,240,'orange',.64,'scroll',0,32);
+    d.w.input(322,240,'orange',.64,'scroll',0,32);
     assert.equal(d.tick().state,'roll');
     assert.deepEqual(d.pending(),[true,true]);
     assert.equal(d.timeout().state,'roll');
