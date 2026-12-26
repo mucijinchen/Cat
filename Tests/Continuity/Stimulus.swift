@@ -9,7 +9,10 @@ let testActivity = ProcessInfo.processInfo.beginActivity(
     options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],
     reason:"Measure scheduled test-window activations")
 let args = CommandLine.arguments
-var armingSignal, handoffSignal: DispatchSourceSignal?
+// Reopening a known, running helper is a normal Launch Services
+// activation. Never run extra copies if a helper has already exited.
+if args.contains("--no-relaunch") { exit(2) }
+var armingSignal: DispatchSourceSignal?
 let stationary = args.count == 1
 let window = NSWindow(contentRect:NSRect(x:64,y:120,width:420,height:220),
     styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
@@ -31,44 +34,49 @@ func isPeer(_ target:NSRunningApplication, _ side:String) -> Bool {
     return target.bundleIdentifier == "local.march.CatDesktop"+side &&
         target.bundleURL?.resolvingSymlinksInPath().path == expected.resolvingSymlinksInPath().path
 }
-func offerFocus(to target:NSRunningApplication) {
-    app.yieldActivation(to:target)
-    _ = target.activate(from:.current,options:[])
+func focus(_ target:NSRunningApplication, _ side:String) {
+    guard !target.isTerminated && isPeer(target,side), let url = target.bundleURL else { exit(2) }
+    if target != .current { app.yieldActivation(to:target) }
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    config.addsToRecentItems = false
+    config.promptsUserIfNeeded = false
+    config.createsNewApplicationInstance = false
+    config.allowsRunningApplicationSubstitution = false
+    config.arguments = ["--no-relaunch"]
+    NSWorkspace.shared.openApplication(at:url,configuration:config) { result,error in
+        if result?.processIdentifier != target.processIdentifier || error != nil {
+            log("activation-failed "+side)
+        }
+    }
 }
 if stationary {
-    signal(SIGUSR2,SIG_IGN)
-    let grant = DispatchSource.makeSignalSource(signal:SIGUSR2,queue:.main)
-    grant.setEventHandler {
-        let helpers = NSRunningApplication.runningApplications(withBundleIdentifier:"local.march.CatDesktopB")
-        if let target = helpers.first(where:{isPeer($0,"B")}) { offerFocus(to:target) }
-    }
-    handoffSignal = grant
-    grant.resume()
     window.makeKeyAndOrderFront(nil)
-    app.activate()
+    later(0.1) { focus(.current,"A") }
     later(60) {exit(0)}
 } else {
     guard args.count == 3 || (args.count == 4 && args[3] == "--armed"), let pid = Int32(args[2]),
           let other = NSRunningApplication(processIdentifier:pid), isPeer(other,"A") else {exit(2)}
     func activate(_ b:Bool) {
         let target = b ? NSRunningApplication.current : other
-        if b {
-            window.makeKeyAndOrderFront(nil)
-            if !other.isTerminated && isPeer(other,"A") { kill(pid,SIGUSR2) }
-            app.activate()
-        } else {
-            offerFocus(to:other)
-        }
+        if b { window.makeKeyAndOrderFront(nil) }
+        focus(target,b ? "B" : "A")
         // Observe activation, not just the return value of the request.
-        later(0.45) {log((b ? "B " : "A ") + String(target.isActive))}
+        later(0.45) {
+            let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+            log((b ? "B " : "A ") + String(active))
+        }
     }
     func start() {
+        let hasDock = !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").isEmpty
+        log("has-dock "+String(hasDock))
         // Bracket the actual requests using the same monotonic clock as Sampler.
         later(0.6) {log("begin"); activate(true)}
         let extra: Double = args[1] == "hold" ? 2.35 : 0
         let full = args[1] == "full" || args[1] == "hold"
         if full {
-            for (name,event) in [(NSWindow.didEnterFullScreenNotification,"entered"),
+            for (name,event) in [(NSWindow.willEnterFullScreenNotification,"entering"),
+                                 (NSWindow.didEnterFullScreenNotification,"entered"),
                                  (NSWindow.didExitFullScreenNotification,"exited")] {
                 _ = NotificationCenter.default.addObserver(forName:name,object:window,queue:.main) { _ in log(event) }
             }
