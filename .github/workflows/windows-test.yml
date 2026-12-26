@@ -32,9 +32,21 @@ jobs:
       - name: Install verified Zig compiler
         shell: pwsh
         run: |
-          curl.exe -fLsS --retry 3 https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip -o "$env:RUNNER_TEMP/zig.zip"
-          if ((Get-FileHash "$env:RUNNER_TEMP/zig.zip").Hash -ne '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c') { throw "Zig checksum" }
+          $file = 'zig-x86_64-windows-0.14.1.zip'
+          $hash = '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c'
+          # Mirrors from https://ziglang.org/download/community-mirrors.txt
+          $verified = $false
+          foreach ($base in @('https://ziglang.org/download/0.14.1', 'https://pkg.hexops.org/zig', 'https://zigmirror.hryx.net/zig')) {
+            Write-Output "Fetching $file from $base"
+            curl.exe -fLsS --connect-timeout 12 --max-time 80 --speed-limit 65536 --speed-time 20 "$base/$file" -o "$env:RUNNER_TEMP/zig.zip"
+            if ($LASTEXITCODE -ne 0) { continue }
+            if ((Get-FileHash "$env:RUNNER_TEMP/zig.zip" -Algorithm SHA256).Hash -ne $hash) { throw "Zig checksum" }
+            $verified = $true
+            break
+          }
+          if (!$verified) { throw "Zig download failed" }
           tar -xf "$env:RUNNER_TEMP/zig.zip" -C "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "ZIG=$env:RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" >> $env:GITHUB_ENV
       - name: Check inputs and package Cat
         run: |
