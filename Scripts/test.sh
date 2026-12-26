@@ -5,6 +5,7 @@ node Tests/upstream.js
 node Tests/audio-ready.js
 node Tests/parity.js
 node Tests/compare-overlay.js
+node Tests/viewport.js
 for src in Resources/*.js; do node --check "$src"; done
 sources=()
 for s in Sources/*.swift; do

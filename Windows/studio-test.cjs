@@ -41,3 +41,40 @@ for(let i=0;i<100;i++){
  route(next,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
 }
 console.log('PASS 100 studio page cycles with delayed focus and audio messages');
+// Action buttons and the volume slider are outside the play iframe.
+{
+ const events={},calls=[],timers=new Set();
+ const parent={postMessage:m=>{if('inside'in m)calls.push('inside:'+m.inside)}};
+ const on=(key,fn)=>events[key]=fn;
+ const view={parent,location:{hash:'#play'},performance:{now:()=>0},innerWidth:800,innerHeight:600,
+  CatClips:{names:['roll'],clips:{roll:{}}},document:{body:{style:{},addEventListener:on}},addEventListener:on,
+  muciPlay:{place(){},configure(){},cancel(){},trigger(){calls.push('roll')},meow(){calls.push('meow')},audioFocus:v=>calls.push('audio:'+v)},
+  setTimeout(f){timers.add(f);return f},clearTimeout(f){timers.delete(f)}};
+ view.window=view;
+ vm.runInNewContext(fs.readFileSync('Windows/scene.js','utf8'),view);
+ const cmd=data=>events.message({source:parent,data});
+ cmd({state:{coat:'orange',scale:.64}});
+ cmd({trigger:0});
+ assert.deepEqual(calls,['inside:true','audio:true','roll']);
+ cmd({simulate:1});assert.equal(calls.at(-1),'meow');assert.equal(timers.size,1);
+ for(const f of timers){timers.delete(f);f()}
+ assert.deepEqual(calls.slice(-2),['audio:false','inside:false']);
+ for(const stop of [()=>events.blur(),()=>cmd({cancel:true}),()=>cmd({reset:true}),()=>cmd({state:{coat:'black'}}),()=>cmd({blocked:true})]){
+  calls.length=0;cmd({simulate:0});assert.deepEqual(calls,['inside:true','audio:true','meow']);
+  stop();assert.equal(timers.size,0);assert.deepEqual(calls.slice(-2),['audio:false','inside:false']);
+ }
+ cmd({blocked:false});calls.length=0;
+ parent.document={hasFocus:()=>false};
+ events.pointerenter({});assert.equal(calls.length,0);
+ cmd({cancel:true});calls.length=0;
+ cmd({trigger:0});cmd({simulate:1});cmd({voice:1});
+ assert.deepEqual(calls,[],'late demos cannot restore sound after deactivation');
+ assert.equal(timers.size,0);
+ cmd({state:{...state,test:true}});cmd({simulate:1});
+ assert.deepEqual(calls,['inside:true','audio:true','meow']);
+ cmd({cancel:true});cmd({state});
+ parent.document.hasFocus=()=>true;
+ cmd({simulate:0});events.pointerenter({});assert.equal(timers.size,0);
+ events.pointerleave({});assert.deepEqual(calls.slice(-2),['audio:false','inside:false']);
+ console.log('PASS play preview routing, timeout, blur, cancellation, reset, pet change and blocking');
+}

@@ -8,15 +8,73 @@ let ratio = devicePixelRatio;
 canvas.width = canvas.height = 300 * ratio;
 ctx.scale(ratio, ratio);
 let cat, last, lastMove, frame, reported, freshMotion=false;
-let canvasX, canvasY;
+let canvasX, canvasY, canvasCorrection, ballCorrection;
+let viewportWidth, viewportHeight;
 let frameCount = 0, started = 0, worst = 0;
-function tick(now) {
+let recoveryTimer = null, recoverUntil = 0;
+
+// During WKWebView startup the display callback can miss several refreshes
+// while ordinary tasks continue to run. Race only the first half second of
+// visible desktop frames. The winner always cancels the other callback.
+function nextFrame(now, recovered) {
+    if (now >= recoverUntil || document.hidden !== false) {
+        frame = requestAnimationFrame(tick);
+        return;
+    }
+    frame = requestAnimationFrame(t => {
+        clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+        // A late display callback can land just after a recovery draw.
+        if (recovered && t-now < 6) nextFrame(now,true);
+        else tick(t);
+    });
+    recoveryTimer = setTimeout(() => {
+        recoveryTimer = null;
+        if (document.hidden || !cat) return;
+        cancelAnimationFrame(frame);
+        tick(performance.now(),true);
+    },Math.max(6,now + 21 - performance.now()));
+}
+
+// WebKit and Chromium can round fractional CSS layout sizes before compositing.
+// Use an integer layout box and restore the exact backing size about its top left.
+function layoutBitmap(layer,width,height) {
+    if (layer.width !== width) layer.width = width;
+    if (layer.height !== height) layer.height = height;
+    const w = Math.max(1,Math.round(width/ratio)), h = Math.max(1,Math.round(height/ratio));
+    layer.style.width = w+'px';
+    layer.style.height = h+'px';
+    layer.style.transformOrigin = '0 0';
+    return ' scale('+(width/(w*ratio))+','+(height/(h*ratio))+')';
+}
+
+// A pointer sample can precede the new WebView layout. Keep the original
+// coordinates so a larger screen can recover a pointer clamped by the old one.
+function syncViewport(replay = true) {
+    const width = innerWidth, height = innerHeight;
+    if (!cat || width <= 0 || height <= 0) return false;
+    if (width !== viewportWidth || height !== viewportHeight) {
+        const clipped = lastMove && ((width > viewportWidth && lastMove.x > viewportWidth) ||
+                                    (height > viewportHeight && lastMove.y > viewportHeight));
+        viewportWidth = width;
+        viewportHeight = height;
+        cat.setBounds(width,height);
+        if (replay && clipped) cat.pointerMove(lastMove.x,lastMove.y,performance.now());
+    }
+    return true;
+}
+window.addEventListener?.('resize',()=>syncViewport());
+
+function tick(now,recovered = false) {
+    if (!syncViewport()) {
+        if (cat) frame = requestAnimationFrame(tick);
+        return;
+    }
     // A WebView can move between displays without reloading the page.
     if (ratio !== devicePixelRatio) {
         ratio = devicePixelRatio;
-        ballCanvas.width = ballCanvas.height = Math.round(300 * ratio);
-        brush.setTransform(ratio,0,0,ratio,0,0);
-        canvasX = canvasY = undefined;
+        sizeBallCanvas();
+        canvasCorrection = undefined;
     }
     if (!started) started = now;
     if (now > started + 500) {
@@ -49,28 +107,28 @@ function tick(now) {
     p.x += ox*back; p.y += oy*back;
     // Project to whole device pixels using the DMG overlay camera.
     const width=Math.ceil(250*p.scale*ratio), height=Math.ceil(235*p.scale*ratio);
-    if(canvas.width!==width || canvas.height!==height) {
-        canvas.width=width; canvas.height=height;
-        canvas.style.width=width/ratio+'px'; canvas.style.height=height/ratio+'px';
+    if(!canvasCorrection || canvas.width!==width || canvas.height!==height) {
+        canvasCorrection = layoutBitmap(canvas,width,height);
+        canvasX = canvasY = undefined;
     }
     const x=Math.round((p.x-125*p.scale)*ratio)/ratio, y=Math.round((p.y-175*p.scale)*ratio)/ratio;
     p.originX=x; p.originY=y;
     ctx.setTransform(ratio,0,0,ratio,0,0);
     if (canvasX!==x || canvasY!==y) {
-        canvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)';
+        canvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + canvasCorrection;
         canvasX=x; canvasY=y;
     }
-    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.clearRect(0,0,width/ratio,height/ratio);
     ctx.save();
     ctx.translate(-x,-y);
-    CatRig.draw(ctx,p.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,innerWidth,innerHeight]});
+    CatRig.draw(ctx,p.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,viewportWidth,viewportHeight]});
     ctx.restore();
     drawYarn(p,dt,now);
     if (!reported) {
         reported = true;
         webkit.messageHandlers.status.postMessage('drawn');
     }
-    frame = requestAnimationFrame(tick);
+    nextFrame(now,recovered);
 }
 function input(x,y,coat,scale,action,dx,dy) {
     const now = performance.now();
@@ -79,7 +137,8 @@ function input(x,y,coat,scale,action,dx,dy) {
     CatClips.animal=CatRig.animal;
     if (!cat) {
         cat = CatController.create({x,y,scale});
-        cat.setBounds(innerWidth,innerHeight);
+        recoverUntil = window.desktopOptions && !window.chrome?.webview ? now+500 : 0;
+        viewportWidth = viewportHeight = undefined;
         cat.on('hit',h=>sound.paw(h.side));
         cat.on('state',s=>sound.change(s.state,s.prev));
         cat.on('meow',m=>sound.meow(m.loud));
@@ -87,8 +146,10 @@ function input(x,y,coat,scale,action,dx,dy) {
         last = null;
         frame = requestAnimationFrame(tick);
     }
+    const moved = !lastMove || x!==lastMove.x || y!==lastMove.y;
+    if (moved) syncViewport(false);
     cat.setScale(scale);
-    if (!lastMove || x!==lastMove.x || y!==lastMove.y) {
+    if (moved) {
         freshMotion=true;
         cat.pointerMove(x,y,now);
         lastMove = {x,y};
@@ -103,6 +164,8 @@ function input(x,y,coat,scale,action,dx,dy) {
 }
 function stopCat() {
     sound.reset();
+    if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+    recoveryTimer = null;
     cancelAnimationFrame(frame);
     held = false;
     yarn = cat = lastMove = null;
@@ -116,7 +179,12 @@ webkit.messageHandlers.status.postMessage('ready');
 const ballCanvas = canvas.cloneNode();
 document.body.append(ballCanvas);
 const brush = ballCanvas.getContext('2d');
-brush.scale(ratio,ratio);
+function sizeBallCanvas() {
+    const pixels = Math.round(300*ratio);
+    ballCorrection = layoutBitmap(ballCanvas,pixels,pixels);
+    brush.setTransform(ratio,0,0,ratio,0,0);
+}
+sizeBallCanvas();
 const sin = Math.sin(CatRig.ELEVATION), cos = Math.cos(CatRig.ELEVATION);
 let yarn, held = false, released, gripTime, grabbed;
 function beginYarn(x,y,scale) {
@@ -161,11 +229,12 @@ function drawYarn(p,dt,now) {
         return;
     }
     yarn.step(dt,held);
-    const x = Math.round(b.x)-150, y = Math.round(b.z*sin)-150;
+    const x = Math.round(b.x*ratio-ballCanvas.width/2)/ratio;
+    const y = Math.round(b.z*sin*ratio-ballCanvas.height/2)/ratio;
     ballCanvas.hidden = false;
     ballCanvas.style.opacity = held ? 1 : Math.min(1,(900-now+released)/500);
-    ballCanvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)';
-    brush.clearRect(0,0,300,300);
+    ballCanvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + ballCorrection;
+    brush.clearRect(0,0,ballCanvas.width/ratio,ballCanvas.height/ratio);
     brush.save();
     brush.translate(-x,-y);
     yarn.draw(brush);

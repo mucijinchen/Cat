@@ -131,6 +131,8 @@ node Windows/test.cjs
 node Windows/studio-test.cjs
 node Windows/audio-test.cjs
 python Windows/volume-test.py
+python Windows/native-test.py
+node Tests/viewport.js
 node Windows/build.mjs
 node Windows/engine-test.cjs
 ```

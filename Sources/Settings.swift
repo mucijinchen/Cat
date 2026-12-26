@@ -138,9 +138,7 @@ private struct PreferencesPage: View {
                         Toggle("显示点击点与落爪十字",isOn:$model.config.debug)
                     }
                     Button("恢复互动默认值") {
-                        var defaults = CatConfig()
-                        defaults.excluded = c.excluded
-                        model.config = defaults
+                        model.config.resetInteraction()
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }
                 VStack(spacing:14) {

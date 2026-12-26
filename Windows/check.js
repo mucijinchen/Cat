@@ -16,6 +16,8 @@
    if(window.CatModels){
     await until(()=>!!cat);
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
+    const rect=canvas.getBoundingClientRect();
+    log('Painted '+canvas.width+'x'+canvas.height+' DPR='+devicePixelRatio+' layout='+rect.width+'x'+rect.height);
     await until(()=>sound.diagnostics().decoded===43);
     log('Audio '+JSON.stringify(sound.diagnostics()));
     let loops=0,hits=0;
@@ -36,7 +38,10 @@
       const delta=rows[i][1]-rows[i-1][1],angle=Math.atan2(Math.sin(delta),Math.cos(delta));
       if(Math.abs(angle)>.0001){if(sign*angle<0)flips++;sign=Math.sign(angle)}
      }
-     log(label+' frames='+rows.length+' maxMs='+worst.toFixed(1)+' over25='+long+' flips='+flips+' roll='+roll);
+     const elapsed=rows.length>1?rows.at(-1)[0]-rows[0][0]:0;
+     if(!(elapsed>0))throw Error(label+' insufficient draw timestamps');
+     const hz=1000*(rows.length-1)/elapsed;
+     log(label+' frames='+rows.length+' maxMs='+worst.toFixed(1)+' over25='+long+' flips='+flips+' roll='+roll+' drawHz='+hz.toFixed(2));
      if(rows.length<10||label==='roll'&&(flips!==7||roll<rows.length-5))throw Error(label+' discontinuity');
      rows.length=0;
     }

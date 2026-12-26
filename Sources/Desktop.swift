@@ -23,13 +23,44 @@ func overlay(_ rect: NSRect, level: Int) -> NSPanel {
 }
 
 enum ScreenMap {
+    static func contains(_ point: CGPoint, in rect: CGRect) -> Bool {
+        valid(rect) && point.x >= rect.minX && point.x < rect.maxX &&
+            point.y > rect.minY && point.y <= rect.maxY
+    }
+    private static func valid(_ rect: CGRect) -> Bool {
+        rect.size.width > 0 && rect.size.height > 0 &&
+            rect.minX.isFinite && rect.maxX.isFinite && rect.minY.isFinite && rect.maxY.isFinite
+    }
     static func frame(for p: CGPoint, in screens: [CGRect]) -> CGRect? {
-        if let actual = screens.first(where: { p.x >= $0.minX && p.x < $0.maxX && p.y > $0.minY && p.y <= $0.maxY }) { return actual }
-        return screens.min { p.kept(in:$0,margin:0).distanceTo(p) < p.kept(in:$1,margin:0).distanceTo(p) }
+        guard p.x.isFinite, p.y.isFinite else { return nil }
+        if let actual = screens.first(where: { contains(p, in:$0) }) { return actual }
+        return screens.lazy.filter(valid).min {
+            p.kept(in:$0,margin:0).distanceTo(p) < p.kept(in:$1,margin:0).distanceTo(p)
+        }
     }
     static func cocoaPoint(_ global: CGPoint, primary: CGRect) -> CGPoint {
         CGPoint(x:global.x,y:primary.maxY-global.y)
     }
+}
+
+// Keep the first wheel event immediate. Send bursts at a fixed pointer
+// position together, preserving per-event clamping, axis and reversals.
+struct ScrollBatch {
+  private var sentFirst = false
+  private var waiting: [String] = []
+
+  mutating func append(_ script: String) -> String? {
+    guard sentFirst else { sentFirst = true; return script }
+    waiting.append(script)
+    return waiting.count == 32 ? drain() : nil
+  }
+
+  mutating func drain() -> String? {
+    sentFirst = false
+    guard !waiting.isEmpty else { return nil }
+    defer { waiting.removeAll(keepingCapacity:true) }
+    return waiting.joined(separator:";")
+  }
 }
 
 private final class ToyHandle: NSView {
@@ -51,6 +82,7 @@ final class DesktopController: NSObject {
   private(set) var fps: String?
   private var screen: NSRect?
   private var previous: NSPoint?
+  private var wheel = ScrollBatch()
   private var pressOrigin: NSPoint?
   private var pressedAt = 0.0
   private var longPress = false
@@ -152,6 +184,7 @@ final class DesktopController: NSObject {
   }
 
   private func syncOptions() {
+    flushWheel()
     web.send("window.muciScale=\(scale); desktopOptions(\(model.config.cursorOptions))")
   }
 
@@ -183,6 +216,7 @@ final class DesktopController: NSObject {
 
   func restore() {
     timer?.isPaused = true
+    wheel = ScrollBatch()
     panel.orderOut(nil)
     handles.forEach { $0.orderOut(nil) }
     previous = nil
@@ -209,7 +243,11 @@ final class DesktopController: NSObject {
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
+    flushWheel()
     if testing { displayUpdates += 1 } else { move() }
+  }
+  private func flushWheel() {
+    if let script = wheel.drain() { web.send(script) }
   }
   func previewSound(_ happy:Bool) {
     web.send("CatRig.coat='\(coat)'; " + (happy ? "sound.preview()" : "sound.meow(1)"))
@@ -267,13 +305,16 @@ final class DesktopController: NSObject {
       pressOrigin = nil
     }
     guard p != previous || !action.isEmpty || dragging != wasDragging || longPress != wasHeld || (toyVisible && !left && handles[0].ignoresMouseEvents) else { return }
-    previous = p
     if toyVisible {
       for handle in handles where handle.ignoresMouseEvents != left { handle.ignoresMouseEvents = left }
     }
-    guard let frame = screen.flatMap({ $0.contains(p) ? $0 : nil }) ??
+    guard let frame = screen.flatMap({ ScreenMap.contains(p,in:$0) ? $0 : nil }) ??
       ScreenMap.frame(for:p,in:NSScreen.screens.map(\.frame)) else { return }
     let switched = screen != frame
+    let batchScroll = !switched && p == previous && action == "scroll" &&
+        !dragging && !wasDragging && longPress == wasHeld
+    if !batchScroll { flushWheel() }
+    previous = p
     if switched {
       let movingAcrossDisplays = screen != nil
       screen = frame
@@ -288,7 +329,12 @@ final class DesktopController: NSObject {
     else if wasDragging { command = "drop" }
     else if longPress != wasHeld { command = longPress ? "hold" : "release" }
     else { command = action }
-    web.send("input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy))")
+    let packet = "input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy))"
+    if batchScroll {
+      if let script = wheel.append(packet) { web.send(script) }
+    } else {
+      web.send(packet)
+    }
     if switched && toyVisible { web.send("pinBall(true)") }
   }
 

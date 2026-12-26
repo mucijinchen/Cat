@@ -13,12 +13,31 @@
  let cfg=clean({},animals),initialized=false,active=false,inside=false,locked=false,toy=false,hardware={},last,holdTimer;
  let audibleVolume=cfg.volume;
  const motion=tracker(({x,y},action,dx,dy)=>receive({input:[x,y,action,dx,dy]}));
+ // After a studio handoff the desktop gets its cat and audio back on
+ // the first pointer sample. Keep only the most recent sound until then.
+ let waiting;
+ function discardSound(){
+   if(waiting)clearTimeout(waiting.timer);
+   waiting=null;
+ }
+ function desktopSound(m){
+   if(!active||!cfg.audio||!cfg.volume)return;
+   if(last){
+     if(m.command==='purr')sound.preview();else receive(m);
+     return;
+   }
+   discardSound();
+   waiting={message:m,coat:cfg.coat,expires:Date.now()+500,timer:setTimeout(discardSound,500)};
+ }
+ window.addEventListener?.('pagehide',discardSound);
+ window.document?.addEventListener?.('visibilitychange',()=>{if(document.hidden)discardSound()});
  function publish(){
    if(cfg.volume>0)audibleVolume=cfg.volume;
    const pet=animals.find(a=>a.variants.some(p=>p.id===cfg.coat));
    const state={...cfg,scale:cfg.size*.64/48*pet.scale,reduced:!cfg.fullRoll&&matchMedia('(prefers-reduced-motion: reduce)').matches,test:hardware.test};
    const was=active;
    active=!cfg.paused&&!locked&&!inside;
+   if(waiting&&(!active||!cfg.audio||!cfg.volume||waiting.coat!==cfg.coat))discardSound();
    if(!active){
      clearTimeout(holdTimer);motion.clear();last=null;
      if(was)receive({stop:true});
@@ -60,8 +79,8 @@
      publish();
    }
    if(m.settings)save(m.settings);
-   if(m.command==='defaults')save({...window.CatConfig.defaults,updates:cfg.updates,paused:cfg.paused});
-   if(m.command==='purr'&&active&&cfg.audio&&cfg.volume>0)sound.preview();
+   if(m.command==='defaults')save({...window.CatConfig.defaults,coat:cfg.coat,audio:cfg.audio,volume:cfg.volume,updates:cfg.updates,paused:cfg.paused});
+   if(m.command==='purr')desktopSound(m);
    if(m.command==='pause')save({paused:!cfg.paused});
    if(m.command==='sound')save({audio:!(cfg.audio&&cfg.volume>0),volume:audibleVolume});
    if(m.command==='toy'){toy=!toy;receive({toy});publish()}
@@ -69,7 +88,7 @@
    if('inside'in m){inside=!locked&&m.inside;publish()}
    if('locked'in m){locked=m.locked;if(locked)inside=false;publish()}
    if('voice'in m&&cfg.audio&&cfg.volume>0&&!locked&&!cfg.paused){
-     if(inside)post('sync:'+JSON.stringify({voice:m.voice}));else receive(m);
+     if(inside)post('sync:'+JSON.stringify({voice:m.voice}));else desktopSound(m);
    }
    if(m.point&&active){
      const [x,y,a,dx,dy]=m.point;
@@ -77,6 +96,11 @@
      const fresh=!last||m.screen;
      last={x,y};
      if(fresh)publish();
+     if(waiting){
+       const {message,expires}=waiting;
+       discardSound();
+       if(Date.now()<expires)desktopSound(message);
+     }
      motion.step(last,a,dx,dy);
      if(a==='left'){
        clearTimeout(holdTimer);

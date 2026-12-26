@@ -203,17 +203,22 @@ void sample(PCWSTR action,int dx,int dy){
  if(!active||locked)return;
  POINT p;if(!GetCursorPos(&p))return;
  if(!*action&&p.x==previous.x&&p.y==previous.y)return;
- previous=p;
+ // Commit the sample only after a usable screen and DPI are available.
+ // The timer must retry failed moves even if the pointer stays still.
  HMONITOR next=MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
- MONITORINFO info{sizeof(info)};if(!GetMonitorInfoW(next,&info))return;
- RECT r=info.rcMonitor;bool change=next!=monitor;
+ MONITORINFO info{sizeof(info)};
+ if(!next||!GetMonitorInfoW(next,&info))return;
+ RECT r=info.rcMonitor;
+ if(r.right<=r.left||r.bottom<=r.top)return;
+ bool change=next!=monitor||previous.x==LONG_MIN;
  if(change){
-  leftButton={};
-  monitor=next;
-  SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE);
+  if(!SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE))return;
   desk.bounds();desk.controller->NotifyParentWindowPositionChanged();
  }
  UINT dpi=GetDpiForWindow(desk.h);
+ if(!dpi){monitor=nullptr;previous.x=LONG_MIN;return;}
+ if(change)leftButton={};
+ monitor=next;previous=p;
  if(!lstrcmpW(action,L"left"))leftButton.set(true,GetTickCount64());
  else if(!lstrcmpW(action,L"up"))leftButton={};
  wchar_t m[200];
@@ -263,14 +268,21 @@ void setActive(bool on){
  desk.visible(on);
  if(on){previous.x=LONG_MIN;sample();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
 }
+// A WebView can finish an offline render after the other one takes over.
+// Switch here, without waiting for the desktop's asynchronous flags reply.
+bool desktopAudio=true;
+void panelFocus(bool inside){
+ const bool desktop=!inside;
+ if(desktopAudio==desktop)return;
+ desktopAudio=desktop;
+ for(int i=0;i<2;i++)if(owner[i]!=desktopAudio)channels[i].stop();
+ desk.send(inside?L"{\"inside\":true}":L"{\"inside\":false}");
+}
 void panelVisibility(){
  if(!ui.ready)return;
  bool blocked=locked||!opened||IsIconic(ui.h);
  ui.send(blocked?L"{\"blocked\":true}":L"{\"blocked\":false}");
- if(blocked){
-  for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();
-  desk.send(L"{\"inside\":false}");
- }
+ if(blocked)panelFocus(false);
 }
 void sessionChanged(){
  // Lock and suspend can overlap. Do not show the desktop on a wake that
@@ -309,8 +321,9 @@ void message(bool main,PCWSTR s){
   int index=s[4]-'0';
   if(!s[6]){if(owner[index]==main)channels[index].stop();return;}
   if(!enabled||locked||paused||(main?!active:(!opened||IsIconic(ui.h))))return;
-  owner[index]=main;
+  if(!testing&&(main!=desktopAudio||(!main&&GetForegroundWindow()!=ui.h)))return;
   bool played=channels[index].play(s+6,index==1,testing);
+  if(played)owner[index]=main;
   if(testing&&main&&played)desk.send(index?L"{\"pcmLoop\":true}":L"{\"pcmVoice\":true}");
   return;
  }
@@ -365,7 +378,7 @@ void message(bool main,PCWSTR s){
   if(!wcsncmp(s,L"settings:",9)&&wcslen(s)<400){
    wchar_t m[450];StringCchPrintfW(m,450,L"{\"settings\":%s}",s+9);desk.send(m);
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
-    desk.send(s[7]=='t'&&opened&&!locked&&!IsIconic(ui.h)?L"{\"inside\":true}":L"{\"inside\":false}");
+    panelFocus(s[7]=='t'&&opened&&!locked&&!IsIconic(ui.h)&&GetForegroundWindow()==ui.h);
   else if(!wcsncmp(s,L"login:",6)&&!testing){startup(s[6]=='t');hardware();}
   else if(!lstrcmpW(s,L"purr"))desk.send(L"{\"command\":\"purr\"}");
   else if(!lstrcmpW(s,L"voice"))desk.send(L"{\"voice\":1}");
@@ -557,7 +570,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_ACTIVATE:
   if(h==ui.h&&LOWORD(w)==WA_INACTIVE){
    ui.send(L"{\"cancel\":true}");
-   desk.send(L"{\"inside\":false}");
+   panelFocus(false);
   }
   break;
  case WM_GETMINMAXINFO:
@@ -645,7 +658,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_CLOSE:
   if(main){EndMenu();ShowWindow(h,SW_HIDE);PostQuitMessage(0);}
-  else{for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();opened=false;ShowWindow(h,SW_HIDE);ui.close();desk.send(L"{\"inside\":false}");}
+  else{opened=false;panelFocus(false);ShowWindow(h,SW_HIDE);ui.close();}
   return 0;
  }
  return DefWindowProcW(h,msg,w,l);

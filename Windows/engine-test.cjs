@@ -51,6 +51,11 @@ for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  e.pointermove({...p,buttons:0}); // no up, capture still reported
  assert(!run('held')&&!captured.size);
  e.pointerleave({...p,buttons:0});assert(!inside());
+ // A chorded mouse releases the primary button through pointermove.
+ const chord=grip();
+ e.pointermove({...chord,buttons:3});assert(run('held'));
+ e.pointermove({...chord,buttons:2});assert(!run('held')&&!captured.size);
+ e.pointerup({...chord,button:2,buttons:0});assert(!run('held'));
  const gone=grip();captured.clear();e.pointerleave(gone);
  assert(!run('held')&&!inside());
  grip();play.send({state:{...config,coat:'mainecoon'}});

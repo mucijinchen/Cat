@@ -188,6 +188,34 @@ extension CatApp {
                 check((info[2][8] as? Int ?? 0)>30,"睡眠 Z 连续更新")
             } else { check(false,"统计读取") }
             w.send("CatRig.draw=originalDraw; void 0")
+            // Exercise the Swift → WebKit path, including a full batch, a
+            // partial batch followed by motion, and a display-link flush.
+            w.send("""
+            window.wheelProbe = {send:input, events:[]};
+            input = function(...args) {
+              wheelProbe.events.push(args[4] === 'scroll' ? args[6] : args[4]);
+              return wheelProbe.send(...args);
+            }; void 0
+            """)
+            let end = NSPoint(x:next.x+24,y:next.y)
+            for i in 0..<48 {
+                desk.move("scroll",0,CGFloat(i-24),at:end,leftPressed:false)
+            }
+            desk.move(at:next,leftPressed:false)
+            for dy in [12,-12,12] {
+                desk.move("scroll",0,CGFloat(dy),at:next,leftPressed:false)
+            }
+            let flushFrame = desk.displayUpdates
+            _ = await until { desk.displayUpdates > flushFrame }
+            await test(w, """
+                (() => {
+                  const expected = Array.from({length:48},(_,i)=>i-24).concat(['',12,-12,12]);
+                  const received = wheelProbe.events;
+                  input = wheelProbe.send;
+                  delete window.wheelProbe;
+                  return received.length===expected.length && received.every((v,i)=>v===expected[i]);
+                })()
+                ""","密集滚动、移动与换向逐个按序送达")
             model.paused = true
             for page in Page.allCases {
                 self.open(page)

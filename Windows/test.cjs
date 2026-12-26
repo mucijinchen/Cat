@@ -56,7 +56,44 @@ for(const [audio,volume] of [[false,w.CatConfig.defaults.volume],[true,.23]]){
  message({command:'sound'});
  assert.equal(outgoing.at(-2),'flags:1001:orange');
 }
+message({settings:{coat:'black',audio:false,volume:.23,speed:1.8,updates:false,paused:true}});
+message({command:'defaults'});
+const resetState=JSON.parse(outgoing.at(-1).slice(5)).state;
+assert.deepEqual([resetState.coat,resetState.audio,resetState.volume,resetState.speed,resetState.updates,resetState.paused],
+ ['black',false,.23,1,false,true]);
 console.log('Native bridge replay, settings, micro-movement, scrolling, lock, toy, pause, voice routing and drag passed.');
+// The settings page can send a preview before the desktop gets a new
+// pointer position. Use both shipping receivers and a silent audio sink.
+{
+ let dispatch,time=0;
+ const played=[],events={};
+ const desktop={CatConfig:w.CatConfig,CatModels:w.CatModels,matchMedia:w.matchMedia,
+  chrome:{webview:{addEventListener:(_,fn)=>dispatch=data=>fn({data}),postMessage(){}}},
+  Date:{now:()=>time},setTimeout(){},clearTimeout(){},addEventListener:(k,f)=>events[k]=f,
+  document:{addEventListener:(k,f)=>events[k]=f},
+  sound:{set:on=>desktop.on=on,preview:()=>played.push(['purr',desktop.on,desktop.level])},
+  desktopOptions:s=>{desktop.on=s.audio;desktop.level=s.volume},
+  muciStop(){desktop.cat=null},input(){desktop.cat={meow:v=>played.push([v,desktop.on,desktop.level])}}};
+ desktop.window=desktop.top=desktop;vm.createContext(desktop);
+ for(const file of ['host','desktop-client'])vm.runInContext(fs.readFileSync('Windows/'+file+'.js','utf8'),desktop);
+ const first=()=>dispatch({point:[12,34,'',0,0],screen:1});
+ const restore=()=>{dispatch({inside:true});dispatch({inside:false})};
+ dispatch({hardware:{test:true}});dispatch({settings:{volume:.23}});first();
+ for(const [request,key] of [[{command:'purr'},'purr'],[{voice:1},1]]){
+  restore();dispatch(request);assert.equal(played.length,0);
+  first();first();assert.deepEqual(played.splice(0),[[key,true,.23]]);
+ }
+ restore();dispatch({voice:0});dispatch({command:'purr'});first();
+ assert.deepEqual(played.splice(0),[['purr',true,.23]]);
+ for(const interrupt of [restore,()=>{time+=1000},()=>{dispatch({locked:true});dispatch({locked:false})},
+   ()=>{dispatch({command:'pause'});dispatch({command:'pause'})},
+   ()=>{dispatch({settings:{audio:false}});dispatch({settings:{audio:true}})},
+   ()=>{desktop.document.hidden=true;events.visibilitychange();desktop.document.hidden=false},
+   ()=>events.pagehide()]){
+  restore();dispatch({voice:1});interrupt();first();assert.deepEqual(played,[]);
+ }
+ console.log('PASS desktop previews after first position, expiry, lock, hide, pause and mute');
+}
 const samples=[],pending=[];
 const pcm=vm.createContext({chrome:{webview:{postMessage:x=>samples.push(x)}},btoa,
  OfflineAudioContext:class{
