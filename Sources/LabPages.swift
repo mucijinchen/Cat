@@ -1,0 +1,290 @@
+import AppKit
+import SwiftUI
+
+// Resolve the property wrapper explicitly on toolchains that also export the @State macro.
+typealias LabState<Value> = SwiftUI.State<Value>
+
+/// Each visible lab page owns one clock. Window occlusion, hiding a containing
+/// SwiftUI view and removing the representable all release the display link.
+class LabDisplayView: NSView {
+    private var frameClock: FrameClock?
+    private var requestedFPS = 60
+    private weak var observedWindow: NSWindow?
+
+    func setDisplayRate(_ fps: Int) {
+        guard fps != requestedFPS else { return }
+        requestedFPS = fps
+        updateVisibility()
+    }
+
+    func displayTick() {}
+    func lostFocus() {}
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        invalidate()
+        guard let window else { return }
+        observedWindow = window
+        let center = NotificationCenter.default
+        for name in Self.windowEvents {
+            center.addObserver(self, selector: #selector(windowEvent(_:)), name: name, object: window)
+        }
+        updateVisibility()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        suspend()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateVisibility()
+    }
+
+    private static let windowEvents = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didChangeScreenNotification,
+                                       NSWindow.didResignKeyNotification, NSWindow.willCloseNotification]
+    @objc private func windowEvent(_ notification: Notification) {
+        switch notification.name {
+        case NSWindow.didResignKeyNotification: lostFocus()
+        case NSWindow.willCloseNotification: invalidate()
+        default: updateVisibility()
+        }
+    }
+
+    private func updateVisibility() {
+        guard let observedWindow else { return }
+        guard observedWindow.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else {
+            suspend()
+            return
+        }
+        if frameClock == nil && requestedFPS > 0 {
+            frameClock = FrameClock(view: self) { [weak self] _ in self?.displayTick() }
+        }
+        frameClock?.setRate(requestedFPS)
+    }
+
+    private func suspend() {
+        frameClock?.stop()
+        frameClock = nil
+        lostFocus()
+    }
+
+    func invalidate() {
+        if let observedWindow {
+            for name in Self.windowEvents {
+                NotificationCenter.default.removeObserver(self, name: name, object: observedWindow)
+            }
+        }
+        observedWindow = nil
+        suspend()
+    }
+}
+
+enum LabDemo: Int, CaseIterable {
+    case move, left, right, both, stretch, loading
+    case roll, meow, purr, spin, rest, change
+
+    var title: String {
+        ["移动", "左键", "右键", "中键", "拖毛线球", "加载",
+         "滚动", "音量", "轻摇", "猛摇", "休息", "切换猫咪"][rawValue]
+    }
+    var symbol: String {
+        ["cursorarrow.motionlines", "arrow.up.left", "arrow.up.right", "arrow.up",
+         "circle.dotted", "doc.text", "arrow.up.arrow.down", "speaker.wave.2",
+         "heart", "tornado", "moon.stars", "arrow.triangle.2.circlepath"][rawValue]
+    }
+    var tip: String {
+        ["缓缓移动，再快速划过画布", "点按鼠标左键", "点按鼠标右键或触控板辅助点按", "点按鼠标中键",
+         "拖动毛线球，快速松手抛出", "双击 meow.txt，打开虚拟文件", "滚动鼠标滚轮或用双指滑动",
+         "拖动画布内的模拟音量滑块", "小幅来回移动指针", "连续大幅快速甩动指针",
+         "预览坐下、趴下、入睡和苏醒", "在橘色虎斑和黑猫之间切换"][rawValue]
+    }
+}
+
+struct LabStatus: Equatable {
+    var action = CatAction.idle
+    var speed = 0
+    var reason = "等待移动"
+}
+
+final class LabSession: ObservableObject {
+    weak var scene: LabCanvas?
+    @Published var status = LabStatus()
+    @Published var active: LabDemo?
+}
+
+struct LabGuides: Equatable {
+    var joints = true
+    var targets = true
+    var path = true
+    var conditions = true
+}
+
+private struct LabSurface: NSViewRepresentable {
+    @ObservedObject var model: AppModel
+    let session: LabSession
+    let guides: LabGuides?
+    let immersive: Bool
+    func makeNSView(context: Context) -> LabCanvas {
+        let scene = LabCanvas(model: model, session: session, mechanism: guides != nil)
+        session.scene = scene
+        return scene
+    }
+    func updateNSView(_ scene: LabCanvas, context: Context) {
+        scene.configure(guides: guides, immersive: immersive && !model.paused)
+    }
+    static func dismantleNSView(_ scene: LabCanvas, coordinator: ()) {
+        scene.invalidate()
+    }
+}
+
+private struct DemoButton: View {
+    let item: LabDemo
+    let active: Bool
+    let run: () -> Void
+    @LabState private var hover = false
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 7) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color(nsColor: LabInk.orange))
+                    .frame(width: 18)
+                Text(item.title).font(.system(size: 13, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.82)
+            }
+            .frame(maxWidth: .infinity).frame(height: 38)
+            .background {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(active ? Color(nsColor: LabInk.orange).opacity(0.15)
+                          : Color(nsColor: .controlBackgroundColor).opacity(hover ? 1 : 0.72))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(active ? Color(nsColor: LabInk.orange) : Color.primary.opacity(hover ? 0.18 : 0.07))
+                    }
+            }
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(item.tip)
+            .onHover { hover = $0 }
+    }
+}
+
+private struct ActionLabel: View {
+    let action: CatAction
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle().fill(Color(nsColor: LabInk.orange)).frame(width: 7, height: 7)
+            Text(action.title).font(.system(size: 13, weight: .semibold))
+        }.frame(minWidth: 70, alignment: .leading)
+    }
+}
+
+struct PlaygroundPage: View {
+    @ObservedObject var model: AppModel
+    @StateObject private var session = LabSession()
+    @LabState private var immersive = false
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                ActionLabel(action: session.status.action)
+                Text(session.active?.tip ?? "双击 meow.txt，或拖动毛线球抛给猫咪")
+                    .lineLimit(1).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Toggle("只看猫咪", isOn: $immersive).disabled(model.paused)
+                    .help("在试玩场里隐藏箭头，移出画布或暂停桌面即恢复")
+                Button { session.scene?.reset() } label: { Label("复位", systemImage: "arrow.counterclockwise") }
+                Button(action: LabOverview.save) { Image(systemName: "square.and.arrow.up") }
+                    .help("导出双毛色动作总览")
+            }.frame(height: 28)
+            LabSurface(model: model, session: session, guides: nil, immersive: immersive)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).stroke(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+            VStack(spacing: 8) {
+                ForEach(0..<2) { row in
+                    HStack(spacing: 8) {
+                        ForEach(0..<6) { column in
+                            let item = LabDemo.allCases[row * 6 + column]
+                            DemoButton(item: item, active: session.active == item) {
+                                session.scene?.run(item)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: model.paused) { _, paused in if paused { immersive = false } }
+    }
+}
+
+struct MechanismPage: View {
+    @ObservedObject var model: AppModel
+    @StateObject private var session = LabSession()
+    @LabState private var guides = LabGuides()
+    private var slowWalk: Bool { session.active == .move }
+    private var condition: String {
+        let c = model.config
+        let action = session.status.action
+        func rest(_ delay: Double) -> String { String(format: "静止约 %.1f 秒", delay) }
+        if slowWalk { return "先每 120 毫秒移动 0.5 pt，再逐渐走快。将指针移入画布即可接管。" }
+        switch action {
+        case .idle:
+            return "缓慢移动指针，观察四爪如何交替承重。也可以点按、拖动、滚动或轻摇。"
+        case .walk: return "步频跟随移动速度。试着再慢一点，观察哪只爪子先抬起。"
+        case .run: return "快速移动，身体前伸追赶"
+        case .sit: return rest(c.sitDelay) + "，收起后腿"
+        case .lie: return rest(c.lieDelay) + "，伸出前爪趴下"
+        case .sleep: return rest(c.sleepDelay) + "，轻移可唤醒，点击可立即打断"
+        case .wake: return "睡眠中轻移，先睁眼再起身"
+        case .left: return "左键按下，前爪对准按下瞬间的位置"
+        case .right: return "右键或触控板辅助点按，右爪对准按下位置"
+        case .both: return "中键按下，两只前爪一起拍击"
+        case .stretch: return "按住并拖动，双爪随抓取点移动"
+        case .loading: return "正在等待虚拟文件打开"
+        case .purr: return "轻微来回摆动，引出呼噜和转身"
+        case .spin: return "短时间连续大幅反向甩动，点击可以打断"
+        case .meow: return "音量发生变化，喵叫时仍可以拖动"
+        case .roll: return "滚轮或触控板滚动，方向决定翻滚方向"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 16) {
+                Toggle("骨骼与关节", isOn: $guides.joints)
+                    .help("显示骨架、承重脚与四爪离地高度")
+                Toggle("落爪目标", isOn: $guides.targets)
+                Toggle("跟随路径", isOn: $guides.path)
+                Toggle("触发条件", isOn: $guides.conditions)
+                Spacer()
+                Button {
+                    if !slowWalk { guides.joints = true }
+                    session.scene?.toggleSlowWalk()
+                } label: {
+                    Label(slowWalk ? "停止" : "慢走", systemImage: slowWalk ? "stop.fill" : "play.fill")
+                }.help("用连续的小幅移动演示步态，系统指针停在原处")
+                Button { session.scene?.reset() } label: { Label("复位", systemImage: "arrow.counterclockwise") }
+            }.frame(height: 28)
+            LabSurface(model: model, session: session, guides: guides, immersive: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).stroke(Color.primary.opacity(0.08)).allowsHitTesting(false) }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    ActionLabel(action: session.status.action)
+                    Text("\(session.status.speed) pt/s").monospacedDigit().frame(width: 84, alignment: .trailing)
+                    Divider().frame(height: 16)
+                    Text("切换原因").foregroundStyle(.secondary)
+                    Text(session.status.reason).lineLimit(1)
+                    Spacer()
+                }
+                if guides.conditions {
+                    Text(condition).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10).frame(height: 54, alignment: .top)
+        }
+    }
+}

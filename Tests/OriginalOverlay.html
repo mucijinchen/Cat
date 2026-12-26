@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cat Cursor</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: none; }
+#cat, #print { position: fixed; left: 0; top: 0; opacity: 0; will-change: transform, opacity; }
+</style>
+<canvas id="cat"></canvas><canvas id="print"></canvas>
+<!-- lib/ is a copy of source/src, made by the build -->
+<script src="lib/pose.js"></script>
+<script src="lib/rig.js"></script>
+<script src="lib/clips.js"></script>
+<script src="lib/dog.js"></script>
+<script src="lib/hamster.js"></script>
+<script src="lib/rabbit.js"></script>
+<script src="animals/cats.js"></script>
+<script src="animals/spiders.js"></script>
+<script src="animals/mouse.js"></script>
+<script src="lib/controller.js"></script>
+<script src="lib/sounds.js"></script>
+<script>CatSounds.voices.spider = { loud: ['thump1', 'thump2', 'thump3'], soft: ['thumplow1', 'thumplow2'], happy: 'purr', sleep: 'hamsleep', again: 0.36 };   // spiders drum with their feet, and some do purr
+</script>
+<script src="coats.js"></script>
+<script src="paws.js"></script>
+<script src="settings.js"></script>
+<script src="actions.js"></script>
+<script>
+{
+'use strict';
+const { core: { invoke }, event: { listen } } = window.__TAURI__;
+const cv = document.getElementById('cat'), pr = document.getElementById('print'), g = cv.getContext('2d'), pg = pr.getContext('2d');
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const animal = () => CatRig.ANIMALS[CatRig.animal];
+
+// ---- settings: this window alone turns the pointer's replacement on and off in Rust
+Settings.set({ on: true });                          // a pause does not outlast the app
+let paused = false;
+function apply(s) {
+  CatRig.coat = s.coat; CatClips.animal = CatRig.animal; sound.set(s.sound); Actions.tune();
+  if (paused === s.on) { paused = !s.on; invoke('set_enabled', { on: s.on }); }
+}
+
+// ---- sound: the site's, shortened
+const sound = (() => {
+  const buf = {}, loops = {}, last = {}; let on = false, ctx = null, fall = null, turn = 0, sleepAt = 0;
+  function set(v) {
+    on = v && !!window.AudioContext;
+    if (!on) { frame(''); if (ctx) ctx.suspend(); return; }
+    if (!ctx) {
+      ctx = new AudioContext();
+      for (const n in CatSounds) if (typeof CatSounds[n] === 'string') ctx.decodeAudioData(Uint8Array.from(atob(CatSounds[n]), (c) => c.charCodeAt(0)).buffer, (a) => { buf[n] = a; }, () => {});
+    }
+    ctx.resume();
+  }
+  const ready = (n) => on && ctx.state === 'running' && buf[n];
+  const voice = () => ({ orange: 0.88, black: 1.06 }[CatRig.coat] || 1);          // the orange cat is the bigger one
+  const mine = () => CatSounds.voices[CatRig.animal] || CatSounds.voices[animal().kind] || CatSounds.voices.cat;
+  function node(n, rate, gain) { const s = ctx.createBufferSource(), v = ctx.createGain(); s.buffer = buf[n]; s.playbackRate.value = rate; v.gain.value = gain; s.connect(v).connect(ctx.destination); return { s, g: v }; }
+  function play(n, { rate = 1, gain = 1, vary = 0.1, gap = 0.04, group = n } = {}) { // once; gap: not again within so many seconds
+    if (!ready(n) || ctx.currentTime - last[group] < gap) return null;
+    last[group] = ctx.currentTime; const v = node(n, rate * (1 + (Math.random() - 0.5) * vary), gain); v.s.start(); return v;
+  }
+  function loop(n, want, rate, fade, out) { // fades in while wanted, fades out when not
+    const L = loops[n], t = ctx.currentTime;
+    if (want && !L && ready(n)) {
+      const v = loops[n] = node(n, rate, 0), [a, len] = CatSounds.loops[n]; v.s.loop = true; v.s.loopStart = a; v.s.loopEnd = a + len;
+      v.g.gain.setValueAtTime(0, t); v.g.gain.linearRampToValueAtTime(1, t + fade); v.s.start(t, a);
+    } else if (!want && L) { L.g.gain.cancelScheduledValues(t); L.g.gain.setTargetAtTime(0, t, out / 3); L.s.stop(t + out * 2); delete loops[n]; }
+  }
+  function meow(loud) { const w = mine().wait; if (w) setTimeout(call, w * 1000, loud); else call(loud); }      // the rabbit lifts its foot first
+  function call(loud) {
+    const v = mine(), L = v.loud, pick = loud ? L[turn = (turn + 1 + Math.floor(Math.random() * 2)) % L.length] : v.soft[Math.floor(Math.random() * v.soft.length)];
+    if (play(pick, { rate: voice(), gap: loud ? 0.7 : 0.35, group: 'meow' }) && loud && v.again) setTimeout(play, v.again * 1000, L[(turn + 1) % L.length], { gain: 0.8 });   // barks are short: two in one breath, as the mouth does
+  }
+  const paw = (side) => play(side === 'both' ? 'pats' : 'pat', { vary: 0.16 });
+  function change(s, prev) {
+    if (s === 'stretch') play('rub'); else if (prev === 'stretch' && s !== 'spinFall') play('drop');
+    if (s === 'spinFall') fall = play('fall', { vary: 0 }); if (s === 'sleep') sleepAt = performance.now();
+  }
+  function frame(s) { // the long ones follow what the cat is doing; '' when it is out of sight
+    if (!ctx) return;
+    const v = mine(), want = { purr360: v.happy, roll: 'roll', sleep: performance.now() - sleepAt < 14000 && v.sleep }[s];   // a sleeper goes quiet after a while
+    for (const n in loops) if (n !== want) loop(n, false, 1, 0, n === 'roll' ? 0.12 : s ? 0.6 : 0.05);
+    if (want) loop(want, true, want === 'roll' ? 1 : voice(), { purr360: 0.35, roll: 0.08, sleep: 1.2 }[s]);
+    if (!s && fall) { fall.s.stop(); fall = null; }
+  }
+  return { set, meow, paw, change, frame };
+})();
+
+// ---- input
+Object.assign(CatController.TUNE, { wakePx: 2, runWakePx: 0 });   // a pointer always wakes at once: the slow stretch stands still for 2.8 s
+let px = 0, py = 0, pressed = -1e9;                  // px, py: the pointer, in physical px of this window
+let cat = null, state = 'idle', show = false, dpi = 1, lastIn = 0;
+const seen = () => show && !paused;
+const wanted = () => Settings.now.size * (animal().scale || 1) * dpi / devicePixelRatio;    // CSS px per cat unit: monitors differ in scaling, the page has one ratio
+const bounds = () => { if (cat) { cat.setBounds(innerWidth, innerHeight); cat.pointerMove(px / devicePixelRatio, py / devicePixelRatio, performance.now()); } kick(); };   // the ratio may be another now
+// Dragging, as on the site: once it moves, or is held for a moment, the front paws take hold and the animal is towed along. Until then it is a click
+let held = null;                                     // { x, y, since, on }, physical px
+function hold(now) { if (held && !held.on && (now - held.since >= 220 || Math.hypot(px - held.x, py - held.y) > 4 * dpi)) held.on = cat.grab({ height: 2, dy: 0 }); }
+function button(down, now) {
+  if (!down) { if (held && held.on) cat.drop(); held = null; return; }
+  if (held) { hold(now); return; }
+  held = { x: px, y: py, since: now, on: !seen() || !Actions.on('drag') };      // begun over text or switched off: nothing to take hold of
+  if (!held.on) setTimeout(() => { hold(performance.now()); kick(); }, 225);
+}
+function input({ payload: e }) {
+  const now = lastIn = performance.now(), x = e.x / devicePixelRatio, y = e.y / devicePixelRatio;
+  dpi = e.dpi || 1; show = e.show; px = e.x; py = e.y;
+  if (!cat) {
+    cat = CatController.create({ x, y, scale: scale = wanted(), reducedMotion: calm.matches }); bounds();
+    cat.on('state', (s) => { state = s.state; if (seen()) sound.change(state, s.prev); });
+    cat.on('hit', (h) => { if (seen()) sound.paw(h.side); });
+    cat.on('meow', (m) => sound.meow(m.loud));
+  }
+  cat.pointerMove(x, y, now);
+  cat.setLoading(e.busy && Actions.on('busy'));
+  if (seen()) for (const [what, a, b] of e.ev || []) {
+    if (what === 'wheel') { if (Actions.on('scroll')) cat.scroll(a, b, now); }
+    else if (what === 'vol') { if (Actions.on('meow')) cat.meow(a); }
+    else { pressed = now; if (Actions.on('click')) cat.press(what, x, y, now); }
+  }
+  button(e.down, now);
+  kick();
+}
+addEventListener('resize', bounds);
+calm.addEventListener('change', () => { if (cat) cat.setReducedMotion(calm.matches); });
+
+// ---- frames
+const BOX = [125, 175, 60];                          // room round the floor point in cat units: sideways, up, down. The bubble and the falls reach 96, 140, 40
+let raf = 0, nap = 0, last = 0, beat = 0, alpha = 0, scale = 0, ratio = 0;
+function kick() { clearTimeout(nap); nap = 0; if (!raf) raf = requestAnimationFrame(frame); }
+function frame() {
+  raf = 0;
+  const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+  try { if (cat) step(now, dt); } catch (err) { raf = -1; cv.style.opacity = pr.style.opacity = 0; invoke('quit'); throw err; }   // no frame and no 'alive' ever again, and the ordinary pointer comes back
+  if (paused) { if (alpha) kick(); return; }
+  if (now - beat >= 200) { beat = now; invoke('alive'); }
+  const still = now - lastIn;                        // it runs all day: about 15 frames a second asleep or out of sight, 30 while it only sits there
+  if (still > 1000 && (!alpha || state === 'sleep')) nap = setTimeout(kick, 50);
+  else if (still > 400 && ['idle', 'sit', 'loading', 'lieDown'].includes(state)) nap = setTimeout(kick, 25);
+  else kick();
+}
+// The paw print or dot is the real pointer: always there when the animal is, where the last input was, never eased or faded.
+let drawn = '';
+function mark(on, now, d) {
+  pr.style.opacity = +on; if (!on) return;
+  const size = Math.max(16, 25 * Math.sqrt(Settings.now.size)) * dpi;      // 20 px at normal size, 30 at the largest
+  const press = Math.max(0, 1 - (now - pressed) / 120), m = Math.ceil(size), s = Settings.now, key = [s.coat, s.mark, s.ink[s.mark], size, d, press].join();
+  if (key !== drawn) {
+    drawn = key; pr.width = pr.height = 2 * m + 1; pr.style.width = pr.style.height = pr.width / d + 'px';
+    Mark.draw(pg, { x: m + 0.5, y: m + 0.5, size, press });     // the middle of the middle pixel
+  }
+  pr.style.transform = `translate3d(${(px - m) / d}px,${(py - m) / d}px,0)`;
+}
+function step(now, dt) {
+  const on = seen(), want = wanted(), d = devicePixelRatio;
+  mark(on, now, d);
+  if (on && !alpha) for (let i = 0; i < 80 && cat.update(0.05, now + i * 50).away > 8; i++);   // back after a while out of sight: it does its running before it shows
+  alpha = Math.min(1, Math.max(0, alpha + (on ? dt : -dt) / 0.12));
+  scale = alpha && Math.abs(want - scale) > 0.002 ? scale + (want - scale) * (1 - Math.exp(-dt / 0.07)) : want; cat.setScale(scale);
+  if (dt > 0.05) { dt /= 2; cat.update(dt, now); }     // the controller takes 50 ms at most
+  const c = cat.update(dt, now); sound.frame(on ? state : '');
+  // drawn a little further from the pointer than the controller has it, so that face and mark both read. Shrinks to nothing on the spot, so it never jumps, and while its paws are on something
+  const ox = c.x - c.hotspot.x, oy = c.y - c.hotspot.y, back = Math.min(0.4, 12 * scale / (Math.hypot(ox, oy) || 1)) * (1 - (c.grip ? c.grip.g : 0)), x = c.x + ox * back, y = c.y + oy * back;
+  cv.style.opacity = alpha;
+  if (!alpha) return;
+  const k = Math.max(scale, want) * d, w = Math.ceil(BOX[0] * 2 * k), h = Math.ceil((BOX[1] + BOX[2]) * k);
+  if (cv.width !== w || cv.height !== h || ratio !== d) { ratio = d; cv.width = w; cv.height = h; cv.style.width = w / d + 'px'; cv.style.height = h / d + 'px'; }
+  const X = Math.round(x * d - BOX[0] * k) / d, Y = Math.round(y * d - BOX[1] * k) / d;    // whole physical px, or it blurs
+  cv.style.transform = `translate3d(${X}px,${Y}px,0)`;
+  g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
+  CatRig.draw(g, c.pose, { x: x - X, y: y - Y, scale: c.scale, view: [-X, -Y, innerWidth - X, innerHeight - Y] });
+}
+
+// ---- tray
+async function tray() {
+  const { tray: { TrayIcon }, menu: { Menu, CheckMenuItem }, app } = window.__TAURI__;
+  const pause = await CheckMenuItem.new({ id: 'pause', text: 'Pause (normal pointer)', checked: !Settings.now.on, action: () => Settings.set({ on: !Settings.now.on }) });
+  Settings.on((s) => pause.setChecked(!s.on));       // after a click too: Windows has flipped the tick by itself
+  const menu = await Menu.new({ items: [{ id: 'open', text: 'Open Cat Cursor' }, pause, { item: 'Separator' }, { id: 'quit', text: 'Quit', action: () => invoke('quit') }] });     // Rust listens for 'open'
+  await TrayIcon.removeById('cat').catch(() => {});    // left over from before a reload
+  await TrayIcon.new({ id: 'cat', tooltip: 'Cat Cursor', icon: await app.defaultWindowIcon(), menu, showMenuOnLeftClick: true });
+}
+apply(Settings.now); Settings.on((s) => { apply(s); kick(); });
+tray().catch(console.error);
+listen('input', (e) => { try { input(e); } catch (err) { raf = -1; invoke('quit'); throw err; } }).then(kick);                     // no input, no 'alive'
+}
+</script>
+</html>

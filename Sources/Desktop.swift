@@ -1,0 +1,324 @@
+// CatCursor main.swift (MIT, 2026 CatCursor contributors). See Vendor/CatCursor.
+// MuciCat hosts the upstream desktop controller, leaving its status menu to App.swift.
+// System pointer remains in place. No cursor-hide calls or private frame-rate switches.
+import Cocoa
+import WebKit
+
+func overlay(_ rect: NSRect, level: Int) -> NSPanel {
+  let panel = NSPanel(
+    contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    defer: false)
+  panel.backgroundColor = .clear
+  panel.isOpaque = false
+  panel.hasShadow = false
+  panel.hidesOnDeactivate = false
+  panel.ignoresMouseEvents = true
+  panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+  panel.level = .init(rawValue: Int(CGWindowLevelForKey(.cursorWindow)) + level)
+  panel.animationBehavior = .none
+  panel.isReleasedWhenClosed = false
+  panel.canHide = false
+  panel.isExcludedFromWindowsMenu = true
+  return panel
+}
+
+enum ScreenMap {
+    static func frame(for p: CGPoint, in screens: [CGRect]) -> CGRect? {
+        if let actual = screens.first(where: { p.x >= $0.minX && p.x < $0.maxX && p.y > $0.minY && p.y <= $0.maxY }) { return actual }
+        return screens.min { p.kept(in:$0,margin:0).distanceTo(p) < p.kept(in:$1,margin:0).distanceTo(p) }
+    }
+    static func cocoaPoint(_ global: CGPoint, primary: CGRect) -> CGPoint {
+        CGPoint(x:global.x,y:primary.maxY-global.y)
+    }
+}
+
+private final class ToyHandle: NSView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor(white: 0, alpha: 0.012).setFill()
+    NSBezierPath(ovalIn: bounds).fill()
+  }
+}
+
+final class DesktopController: NSObject {
+  private unowned let model: AppModel
+  private let onReading: (String) -> Void
+  let panel = overlay(.zero, level: -1)
+  let web = CursorWeb(frame:.zero,extra:"desktopUI")
+  private let handles = [overlay(.zero,level:0),overlay(.zero,level:0)]
+  private(set) var toyVisible = false
+  private(set) var drawn = false
+  private(set) var fps: String?
+  private var screen: NSRect?
+  private var previous: NSPoint?
+  private var pressOrigin: NSPoint?
+  private var pressedAt = 0.0
+  private var longPress = false
+  private(set) var dragging = false
+  private var timer: CADisplayLink?
+  private var monitors = [Any]()
+  private var observers: [(NotificationCenter,NSObjectProtocol)] = []
+  private var sleeping = false, locked = false, excluded = false, running = false
+  private var confirmed = false
+  private var paused: Bool { !running || model.paused || sleeping || locked || excluded || model.insideLab }
+  private var coat: String { model.config.choice }
+  private var scale: Double { model.config.cursorScale }
+  private let testing = CommandLine.arguments.contains("--self-check")
+  var status: String { fps ?? "" }
+  private(set) var displayUpdates = 0
+  private(set) var installedMonitors = 0
+
+  init(model:AppModel, onReading:@escaping (String)->Void) {
+    self.model = model
+    self.onReading = onReading
+    super.init()
+    for handle in handles { handle.contentView = ToyHandle() }
+    web.onReady = { [weak self] in
+      self?.syncOptions()
+      self?.refresh()
+    }
+    web.onMessage = { [weak self] message in self?.received(message) }
+    web.onFailure = { [weak self] error in
+      self?.restore()
+      self?.model.inputStatus = error
+      self?.onReading(error)
+    }
+    panel.contentView = web
+  }
+
+  func start() {
+    guard !running else { return }
+    running = true
+    let mask: NSEvent.EventTypeMask = [
+      .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown,
+      .scrollWheel,
+    ]
+    if let global = NSEvent.addGlobalMonitorForEvents(
+      matching: mask, handler: { [weak self] e in self?.event(e, global:true) })
+    {
+      monitors.append(global)
+    }
+    if let local = NSEvent.addLocalMonitorForEvents(
+      matching: mask,
+      handler: { [weak self] e in
+        self?.event(e)
+        return e
+      })
+    {
+      monitors.append(local)
+    }
+    installedMonitors = monitors.count
+    if monitors.count < 2 { model.inputStatus = "鼠标事件观察不可用，仍会跟随系统指针。" }
+    let clock = panel.displayLink(target: self, selector: #selector(refresh(_:)))
+    clock.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    timer = clock
+    clock.isPaused = true
+    clock.add(to: .main, forMode: .common)
+    let ws = NSWorkspace.shared.notificationCenter
+    func watch(_ name: Notification.Name, _ center: NotificationCenter = .default,
+               _ apply: @escaping (DesktopController, Notification) -> Void) {
+        let token = center.addObserver(forName:name,object:nil,queue:.main) { [weak self] note in
+            if let self { apply(self,note) }
+        }
+        observers.append((center,token))
+    }
+    watch(NSApplication.didChangeScreenParametersNotification) { d,_ in d.reconnect() }
+    watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in d.reconnect() }
+    watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in d.evaluateFocus() }
+    watch(NSWorkspace.didLaunchApplicationNotification,ws) { d,note in
+        guard d.model.config.launchReaction && !d.paused,
+              let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.activationPolicy == .regular, app != .current else { return }
+        d.web.send("if(cat) cat.trigger('loading')")
+    }
+    watch(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,ws) { d,_ in d.applySettings() }
+    for name in [NSWorkspace.screensDidSleepNotification,NSWorkspace.willSleepNotification] {
+        watch(name,ws) { d,_ in d.sleeping = true; d.refresh() }
+    }
+    for name in [NSWorkspace.screensDidWakeNotification,NSWorkspace.didWakeNotification] {
+        watch(name,ws) { d,_ in d.sleeping = false; d.reconnect() }
+    }
+    watch(NSWorkspace.sessionDidResignActiveNotification,ws) { d,_ in d.locked = true; d.refresh() }
+    watch(NSWorkspace.sessionDidBecomeActiveNotification,ws) { d,_ in d.locked = false; d.reconnect() }
+    evaluateFocus()
+    refresh()
+  }
+
+  func applySettings() {
+    evaluateFocus()
+    syncOptions()
+    previous = nil
+    if !paused && !testing { move() }
+  }
+
+  private func syncOptions() {
+    web.send("window.muciScale=\(scale); desktopOptions(\(model.config.cursorOptions))")
+  }
+
+  private func evaluateFocus() {
+      let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+      let shouldPause = model.config.excluded[app] != nil ||
+          ["com.apple.loginwindow","com.apple.SecurityAgent","com.apple.LocalAuthentication.UIAgent",
+           "com.apple.authorizationhost","com.apple.ScreenSaver.Engine"].contains(app)
+      if excluded != shouldPause {
+          excluded = shouldPause
+          model.autoPaused = shouldPause
+          refresh()
+      }
+  }
+  private func reconnect() {
+    evaluateFocus()
+    refresh()
+  }
+
+  func refresh() {
+    restore()
+    guard !paused, web.isReady else { return }
+    timer?.isPaused = false
+    if testing {
+      let bounds = NSScreen.main?.frame ?? .zero
+      move(at:NSPoint(x:bounds.midX,y:bounds.midY),leftPressed:false)
+    } else { move() }
+  }
+
+  func restore() {
+    timer?.isPaused = true
+    panel.orderOut(nil)
+    handles.forEach { $0.orderOut(nil) }
+    previous = nil
+    pressOrigin = nil
+    longPress = false
+    dragging = false
+    screen = nil
+    drawn = false
+    fps = nil
+
+    onReading(paused ? "MuciCat · 桌面互动已暂停" : "MuciCat")
+    if web.isReady { web.send("muciStop()") }
+  }
+
+  func stop() {
+    running = false
+    timer?.invalidate()
+    timer = nil
+    monitors.forEach(NSEvent.removeMonitor)
+    monitors.removeAll()
+    for (center,token) in observers { center.removeObserver(token) }
+    observers.removeAll()
+    restore()
+  }
+
+  @objc private func refresh(_ clock: CADisplayLink) {
+    if testing { displayUpdates += 1 } else { move() }
+  }
+  func previewSound(_ happy:Bool) {
+    web.send("CatRig.coat='\(coat)'; " + (happy ? "sound.preview()" : "sound.meow(1)"))
+  }
+  func meow(_ loud: Bool = true) {
+    guard running, !model.paused, !sleeping, !locked, !excluded else { return }
+    if model.insideLab { model.lab?.volumeChanged(loud) }
+    else { web.send("if(cat) cat.meow(\(loud ? 1 : 0))") }
+  }
+  private func event(_ e:NSEvent, global:Bool = false) {
+    guard !testing, !paused else { return }
+    if global && !confirmed {
+      confirmed = true
+      model.inputStatus = "已收到来自其他应用的鼠标事件。"
+    }
+    if toyVisible && e.type == .leftMouseDown && handles.contains(where: { $0 === e.window }) {
+      web.send("tapBall()")
+    }
+    // The mouse can already be elsewhere by the time a global monitor runs.
+    // Use the actual event hotspot for a strike, then resume upstream polling.
+    let point: NSPoint
+    if let window = e.window {
+      point = window.convertPoint(toScreen:e.locationInWindow)
+    } else if let q = e.cgEvent?.location, let main = NSScreen.screens.first {
+      point = ScreenMap.cocoaPoint(q,primary:main.frame)
+    } else { point = NSEvent.mouseLocation }
+    switch e.type {
+    case .scrollWheel: move("scroll", e.scrollingDeltaX, -e.scrollingDeltaY, at:point)
+    case .leftMouseUp: move(at:point, leftPressed:false)
+    case .leftMouseDragged: move(at:point, leftPressed:true)
+    case .leftMouseDown: move(e.modifierFlags.contains(.control) ? "right" : "left", at:point, leftPressed:true)
+    case .rightMouseDown: move("right", at:point)
+    default: move("both", at:point)
+    }
+  }
+  func move(
+    _ action: String = "", _ dx: CGFloat = 0, _ dy: CGFloat = 0, at eventPoint: NSPoint? = nil,
+    leftPressed: Bool? = nil
+  ) {
+    guard web.isReady, !paused else { return }
+    let p = eventPoint ?? NSEvent.mouseLocation
+    let left = leftPressed ?? (NSEvent.pressedMouseButtons & 1 != 0)
+    let wasDragging = dragging, wasHeld = longPress
+    if left {
+      if let start = pressOrigin {
+        if hypot(p.x - start.x, p.y - start.y) > 4 { dragging = true }
+        else if !dragging && CACurrentMediaTime()-pressedAt >= 0.22 { longPress = true }
+      } else {
+        pressOrigin = p
+        pressedAt = CACurrentMediaTime()
+      }
+    } else {
+      dragging = false
+      longPress = false
+      pressOrigin = nil
+    }
+    guard p != previous || !action.isEmpty || dragging != wasDragging || longPress != wasHeld || (toyVisible && !left && handles[0].ignoresMouseEvents) else { return }
+    previous = p
+    if toyVisible {
+      for handle in handles where handle.ignoresMouseEvents != left { handle.ignoresMouseEvents = left }
+    }
+    guard let frame = screen.flatMap({ $0.contains(p) ? $0 : nil }) ??
+      ScreenMap.frame(for:p,in:NSScreen.screens.map(\.frame)) else { return }
+    let switched = screen != frame
+    if switched {
+      let movingAcrossDisplays = screen != nil
+      screen = frame
+      panel.setFrame(frame, display:true)
+      panel.orderFrontRegardless()
+      handles.forEach { $0.orderOut(nil) }
+      if movingAcrossDisplays { web.send("muciStop()") }
+    }
+    // Preserve the exact event coordinate in the local WebKit viewport.
+    let command: String
+    if dragging { command = "drag" }
+    else if wasDragging { command = "drop" }
+    else if longPress != wasHeld { command = longPress ? "hold" : "release" }
+    else { command = action }
+    web.send("input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy))")
+    if switched && toyVisible { web.send("pinBall(true)") }
+  }
+
+  func showToy() {
+    guard !paused else { return }
+    toyVisible = true
+    web.send("pinBall(true)")
+  }
+  func hideToy() {
+    toyVisible = false
+    handles.forEach { $0.orderOut(nil) }
+    web.send("pinBall(false)")
+  }
+  private func received(_ info:String) {
+    guard !paused else { return }
+    if info.hasPrefix("fps ") {
+      fps = info
+      onReading("MuciCat · " + info.replacingOccurrences(of:"worstMs",with:"最长帧间隔 (ms)"))
+    } else if info == "drawn" {
+      drawn = true
+    } else if info.hasPrefix("ball "), let screen, toyVisible, !dragging {
+      let data = info.split(separator:" ").dropFirst().compactMap { Double($0).map { CGFloat($0) } }
+      guard data.count == 5 && data.allSatisfy(\.isFinite) else { return }
+      for (i, r) in [min(31, max(6,data[2]*0.83)),5].enumerated() {
+        let x = screen.minX + data[i*3], y = screen.maxY - data[i*3+1]
+        let handle = handles[i]
+        handle.setFrame(NSRect(x:x-r,y:y-r,width:2*r,height:2*r),display:true)
+        handle.ignoresMouseEvents = NSEvent.pressedMouseButtons != 0
+        if !handle.isVisible { handle.orderFrontRegardless() }
+      }
+    }
+  }
+}

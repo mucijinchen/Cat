@@ -1,0 +1,8 @@
+moves 1086
+micro 290
+wheel 308
+turns 2
+frames 3475
+micro 173 60.03 19 0
+roll 287 59.82 39 1
+turn 14 61.95 18 0

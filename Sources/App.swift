@@ -1,0 +1,139 @@
+import AppKit
+import SwiftUI
+
+final class MuciApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    let model = AppModel(defaults: CommandLine.arguments.contains("--self-check") ? nil : .standard)
+    private var item: NSStatusItem!
+    private(set) var studio: NSWindow?
+    private(set) var desktop: DesktopController!
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        item.button?.image = menuIcon()
+        item.button?.toolTip = "MuciCat"
+        item.button?.setAccessibilityLabel("MuciCat")
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self; item.menu = menu
+        installMainMenu()
+        desktop = DesktopController(model:model) { [weak self] text in
+            self?.item.button?.toolTip = text
+        }
+        model.desktop = desktop
+        model.sound.start()
+        desktop.start()
+        if CommandLine.arguments.contains("--self-check") {
+            checkIntegration()
+            return
+        }
+        let defaults = UserDefaults.standard
+        if CommandLine.arguments.contains("--studio") || !defaults.bool(forKey:"OpenedStudio.v1") {
+            if !CommandLine.arguments.contains("--studio") { defaults.set(true,forKey:"OpenedStudio.v1") }
+            open(.playground)
+        }
+    }
+    private func installMainMenu() {
+        let top = NSMenu()
+        let app = NSMenu(title:"MuciCat")
+        let sub = top.addItem(withTitle:"MuciCat",action:nil,keyEquivalent:"")
+        sub.submenu = app
+        app.addItem(withTitle:"设置…",action:#selector(settings),keyEquivalent:",").target = self
+        app.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        app.addItem(.separator())
+        app.addItem(withTitle:"退出 MuciCat",action:#selector(quit),keyEquivalent:"q").target = self
+        NSApp.mainMenu = top
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func add(_ text:String,_ symbol:String,_ selector:Selector,_ enabled:Bool = true) {
+            let row = NSMenuItem(title:text,action:selector,keyEquivalent:"")
+            row.target = self; row.isEnabled = enabled
+            row.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+            menu.addItem(row)
+        }
+        let active = !model.paused && !model.autoPaused
+        if model.autoPaused { menu.addItem(.sectionHeader(title:"当前应用已自动暂停")) }
+        add(model.paused ? "继续桌面互动" : "暂停并恢复系统指针",model.paused ? "play" : "pause",#selector(pauseCat))
+        add(model.config.black ? "切换为橘猫" : "切换为黑猫","arrow.left.arrow.right",#selector(swapColor))
+        menu.addItem(.separator())
+        let pets = NSMenu(title:"选择宠物")
+        for pet in PetModel.all {
+            let variants = NSMenu(title:pet.title)
+            for option in pet.variants {
+                let button = variants.addItem(withTitle:option.title, action:#selector(choosePet(_:)), keyEquivalent:"")
+                button.target = self
+                button.representedObject = option.id
+                button.state = model.config.choice == option.id ? .on : .off
+            }
+            pets.addItem(withTitle:pet.title,action:nil,keyEquivalent:"").submenu = variants
+        }
+        let row = menu.addItem(withTitle:"选择宠物",action:nil,keyEquivalent:"")
+        row.submenu = pets
+        row.image = NSImage(systemSymbolName:"pawprint.fill",accessibilityDescription:nil)
+        row.isEnabled = true
+        add(desktop.toyVisible ? "找回毛线球" : "放出毛线球","circle.dotted",#selector(toy),active)
+        if desktop.toyVisible { add("收起毛线球","tray.and.arrow.down",#selector(hideToy)) }
+        menu.addItem(.separator())
+        add("叫一声","speaker.wave.2",#selector(callCat),active)
+        add(model.config.soundEnabled ? "静音" : "打开音效",model.config.soundEnabled ? "speaker.slash" : "speaker.wave.1",#selector(mute))
+        menu.addItem(.separator())
+        add("试玩场","play.rectangle",#selector(play))
+        add("动作图鉴","square.grid.2x2",#selector(sheet))
+        add("动作原理","point.3.connected.trianglepath.dotted",#selector(mechanism))
+        add("设置…","gearshape",#selector(settings))
+        menu.addItem(.separator())
+        add("退出 MuciCat","power",#selector(quit))
+    }
+    @objc private func pauseCat() { model.paused.toggle() }
+    @objc private func swapColor() { model.config.swapCat() }
+    @objc private func choosePet(_ sender:NSMenuItem) {
+        if let id = sender.representedObject as? String { model.config.select(id) }
+    }
+    @objc private func mute() { model.config.soundEnabled.toggle() }
+    @objc private func callCat() { desktop.meow() }
+    @objc private func toy() { desktop.showToy() }
+    @objc private func hideToy() { desktop.hideToy() }
+    @objc private func play() { open(.playground) }
+    @objc private func sheet() { open(.sheet) }
+    @objc private func mechanism() { open(.mechanism) }
+    @objc private func settings() { open(.settings) }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    func open(_ page: Page) {
+        model.page = page
+        if studio == nil {
+            let window = NSWindow(contentRect:NSRect(x:0,y:0,width:930,height:684),
+                                  styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+            window.title = "MuciCat"; window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isReleasedWhenClosed = false; window.acceptsMouseMovedEvents = true; window.delegate = self
+            window.contentMinSize = NSSize(width:830,height:619)
+            window.contentView = NSHostingView(rootView:StudioView(model:model))
+            window.center()
+            if !window.setFrameUsingName("MuciCat.Workbench") { window.center() }
+            window.setFrameAutosaveName("MuciCat.Workbench")
+            studio = window; model.labWindow = window
+        }
+        if CommandLine.arguments.contains("--self-check") {
+            studio?.orderFrontRegardless()
+            return
+        }
+        studio?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+    }
+    func windowWillClose(_ notification: Notification) {
+        model.insideLab = false; NSCursor.arrow.set()
+        studio?.contentView = nil
+        studio = nil
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        open(model.page); return true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.sound.stop(); desktop.stop()
+        studio?.orderOut(nil); studio?.contentView = nil
+        NSCursor.arrow.set(); NSStatusBar.system.removeStatusItem(item)
+    }
+}
+

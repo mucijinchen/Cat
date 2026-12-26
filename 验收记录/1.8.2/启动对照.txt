@@ -1,0 +1,12 @@
+.build/182/old
+cold {"roll":181,"turns":11,"max":65,"over25":1,"avg":59.308072487644154,"decoded":43}
+dist
+cold {"roll":181,"turns":11,"max":30,"over25":2,"avg":60.02000666888963,"decoded":43}
+.build/182/old
+cold {"roll":181,"turns":11,"max":32,"over25":1,"avg":60.02000666888963,"decoded":43}
+dist
+cold {"roll":181,"turns":11,"max":29,"over25":2,"avg":59.980006664445185,"decoded":43}
+.build/182/old
+cold {"roll":181,"turns":11,"max":33,"over25":1,"avg":60.04002668445631,"decoded":43}
+dist
+cold {"roll":181,"turns":11,"max":30,"over25":1,"avg":60.02000666888963,"decoded":43}
