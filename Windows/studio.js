@@ -11,6 +11,7 @@ function drawGrid(){
 }
 function changePage(next){
  if(!state||page===next)return;
+ if(window.chrome?.webview){chrome.webview.postMessage('pcm:0:');chrome.webview.postMessage('pcm:1:')}
  send('inside',false);ready=false;page=next;document.body.dataset.page=page;
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===page));
  index=-1;active=true;$('toggle').textContent='暂停';
@@ -51,6 +52,7 @@ catHost.receive(m=>{if(m.state)update(m);if(m.page)changePage(m.page);if('voice'
 window.addEventListener('message',e=>{
  if(e.source!==scene.contentWindow)return;
  const m=e.data;
+ if(typeof m.pcm==='string'&&m.pcm.startsWith('pcm:'))chrome.webview.postMessage(m.pcm);
  if(m.loaded && m.loaded===page){
   ready=true;message({state,index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked});
  }

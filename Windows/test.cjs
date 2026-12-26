@@ -27,3 +27,19 @@ message({locked:true});const count=frames.length;message({point:[0,0,'left',0,0]
 message({locked:false});message({command:'pause'});assert(outgoing.includes('flags:0111:orange'));
 message({command:'sound'});assert(outgoing.includes('flags:0011:orange'));
 console.log('Native bridge replay, settings, micro-movement, scrolling, lock, toy, pause, voice routing and drag passed.');
+const samples=[],pending=[];
+const pcm=vm.createContext({chrome:{webview:{postMessage:x=>samples.push(x)}},btoa,
+ OfflineAudioContext:class{
+  createBufferSource(){return {connect:v=>v,playbackRate:{},start(){}}}
+  createGain(){return {gain:{},connect(){}}}
+  startRendering(){return {then(f){pending.push(()=>f({getChannelData:()=>[0,.5,-1,1]}));return {catch(){}}}}}
+ }});
+pcm.window=pcm.top=pcm;
+vm.runInContext(fs.readFileSync('Windows/pcm.js','utf8'),pcm);
+const voice=pcm.catPCM.start({duration:1},1,.5);
+voice.stop();pending.shift()();assert.deepEqual(samples,['pcm:0:']);
+const loop=pcm.catPCM.start({duration:1},1,.5,[.1,.45]);pending.shift()();
+assert.equal(samples[1].slice(0,6),'pcm:1:');
+assert.equal(Buffer.from(samples[1].slice(6),'base64').readInt16LE(2),16384);
+loop.stop();assert.equal(samples[2],'pcm:1:');
+console.log('Native PCM channel selection, conversion and stale audio cancellation passed.');

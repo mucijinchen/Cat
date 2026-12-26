@@ -18,7 +18,8 @@
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
     await until(()=>sound.diagnostics().decoded===43);
     log('Audio '+JSON.stringify(sound.diagnostics()));
-    if(!sound.diagnostics().running)await until(()=>sound.diagnostics().running);
+    let loops=0,hits=0;
+    chrome.webview.addEventListener('message',({data})=>{if(data.pcmVoice)hits++;if(data.pcmLoop)loops++});
     const probe=s=>chrome.webview.postMessage('probe:'+s);
     const render=CatRig.draw,rows=[];
     CatRig.draw=(c,p,o)=>{
@@ -45,13 +46,16 @@
     for(let i=0;i<144;i++){probe(Math.floor(i/18)%2?'up':'down');await wait(27)}
     stats('roll');CatRig.draw=render;
     if(!sound.diagnostics().loops.includes('roll'))throw Error('missing roll loop');
+    if(!sound.diagnostics().running&&!loops)throw Error('missing native roll samples');
     await wait(1400);
+    hits=0;
     const voices=[];cat.on('meow',m=>voices.push(m.loud));
     probe('louder');await until(()=>cat.state==='meow'&&voices.length===1);
-    await until(()=>sound.diagnostics().peak>0);
+    await until(()=>sound.diagnostics().peak>0||hits>=1);
     await wait(850);probe('softer');await until(()=>voices.length===2);
-    await until(()=>sound.diagnostics().peak>0);
+    await until(()=>sound.diagnostics().peak>0||hits>=2);
     if(voices.join(',')!=='1,0')throw Error('voice direction');
+    log('WinMM nonzero PCM packets: roll='+loops+' voice='+hits);
     log('43 decoded, volume up/down OK, muted='+sound.diagnostics().muted);
    }else{
     await wait(16000);

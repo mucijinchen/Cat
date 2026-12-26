@@ -27,7 +27,7 @@ copy(path.join(cache,'build/native/x64/WebView2Loader.dll'),path.join(root,'WebV
 copy(path.join(cache,'LICENSE.txt'),path.join(root,'WebView2-LICENSE.txt'));
 import {resources} from './resources.mjs';
 save(path.join(cache,'cat.res'),resources(fs.readFileSync('Windows/icon.png')));
-for(const n of ['icon.png','studio.html','studio.js','studio.css','scene.js','desktop-client.js','runtime.js','host.js','check.js'])
+for(const n of ['icon.png','studio.html','studio.js','studio.css','scene.js','desktop-client.js','runtime.js','pcm.js','host.js','check.js'])
  copy('Windows/'+n,path.join(target,n));
 const animals=[...read('Sources/PetModel.swift').matchAll(/PetModel\(title:"([^"]+)",scale:([.\d]+),variants:\[([^\]]+)\]/g)].map(([,name,k,list])=>({
  name,scale:Number(k),variants:[...list.matchAll(/\("([^"]+)","([^"]+)"\)/g)].map(([,id,title])=>({id,title}))
@@ -44,13 +44,13 @@ copy('Vendor/CatCursor/Resources/yarn.js',path.join(target,'yarn.js'));
 copy('Vendor/CatCursor/LICENSE',path.join(root,'CatCursor-LICENSE.txt'));
 copy('素材与许可.md',path.join(root,'NOTICE.md'));
 for(const n of ['desktop','mixer','bridge','desktopUI','play','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
-const html=read('Resources/index.html').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script>');
+const html=read('Resources/index.html').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
 for(const [name,js] of Object.entries({desktop:['model','host','bridge','desktopUI','check','desktop-client'],scene:['bridge','sheet','play','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 copy('Windows/README.md',path.join(root,'README.md'));
 const env={...process.env,ZIG_GLOBAL_CACHE_DIR:path.join(cache,'cache'),ZIG_LOCAL_CACHE_DIR:path.join(cache,'local')};
 const cmd=(...args)=>run(zig,args,{cwd:cache,env,stdio:'inherit'});
-cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/cat.cpp','cat.res','-o',path.join(root,'Cat.exe'),'-luser32','-lshell32','-lole32','-ladvapi32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
+cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/cat.cpp','cat.res','-o',path.join(root,'Cat.exe'),'-luser32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
 fs.mkdirSync('dist',{recursive:true});
 const out=path.resolve('dist/Cat-Windows-x64.zip');
 run(py,['-c','import sys,shutil;shutil.make_archive(sys.argv[1][:-4],"zip",sys.argv[2],"Cat")',out,path.dirname(root)]);

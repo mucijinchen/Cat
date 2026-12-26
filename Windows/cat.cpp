@@ -13,6 +13,9 @@
 #include <strsafe.h>
 #include "pets.h"
 #include "input.h"
+#include "pcm.h"
+WaveChannel channels[2];
+bool owner[2];
 
 constexpr UINT TRAY=WM_APP+1,OPEN=TRAY+1,INFO=OPEN+1;
 constexpr wchar_t site[]=L"https://cat.internal/";
@@ -246,6 +249,15 @@ void message(bool main,PCWSTR s){
   if(main){if(!quiet)PostMessageW(desk.h,OPEN,0,0);}
   return;
  }
+ if(!wcsncmp(s,L"pcm:",4)&&(s[4]=='0'||s[4]=='1')&&s[5]==':'){
+  int index=s[4]-'0';
+  if(!s[6]){if(owner[index]==main)channels[index].stop();return;}
+  if(!enabled||locked||paused||(main&&!active))return;
+  owner[index]=main;
+  bool played=channels[index].play(s+6,index==1,testing);
+  if(testing&&main&&played)desk.send(index?L"{\"pcmLoop\":true}":L"{\"pcmVoice\":true}");
+  return;
+ }
  if(testing&&main&&!wcsncmp(s,L"probe:",6)){
   // Test only our WebView bridge. Never move the cursor or change system sound.
   const auto cmd=s+6;
@@ -282,6 +294,7 @@ void message(bool main,PCWSTR s){
   }else if(!wcsncmp(s,L"flags:",6)&&wcslen(s)>11){
    bool on=s[6]=='1';enabled=s[7]=='1';paused=s[8]=='1';toy=s[9]=='1';
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
+   if(!enabled||paused)for(auto& channel:channels)channel.stop();
    if(active!=on){
     active=on;
     desk.visible(on);
@@ -500,7 +513,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_CLOSE:
   if(main)PostQuitMessage(0);
-  else{opened=false;ShowWindow(h,SW_HIDE);ui.close();desk.send(L"{\"inside\":false}");}
+  else{for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();opened=false;ShowWindow(h,SW_HIDE);ui.close();desk.send(L"{\"inside\":false}");}
   return 0;
  }
  return DefWindowProcW(h,msg,w,l);
@@ -561,6 +574,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ for(auto& channel:channels)channel.stop();
  if(wheelHook)UnhookWindowsHookEx(wheelHook);
  WTSUnRegisterSessionNotification(desk.h);
  if(!testing)Shell_NotifyIconW(NIM_DELETE,&tray);

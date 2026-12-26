@@ -8,6 +8,7 @@ const sound = (() => {
   const playing = new Set();
   function reset() {
     generation++;
+    window.catPCM?.stop(0);window.catPCM?.stop(1);
     for (const src of playing) { try { src.stop(); } catch {} }
     playing.clear(); fall = null;
     for (const key in loops) delete loops[key];
@@ -55,17 +56,31 @@ const sound = (() => {
     }
     ctx.resume();
   }
-  const ready = (n) => on && ctx.state === 'running' && buf[n];
+  const fallback = () => window.catPCM && ctx.state !== 'running';
+  const ready = (n) => on && (ctx.state === 'running' || fallback()) && buf[n];
   const voice = () => ({ orange: 0.88, black: 1.06 }[CatRig.coat] || 1);          // the orange cat is the bigger one
   const mine = () => CatSounds.voices[CatRig.animal] || CatSounds.voices[animal().kind] || CatSounds.voices.cat;
   function node(n, rate, gain) { const s = ctx.createBufferSource(), v = ctx.createGain(); s.buffer = buf[n]; s.playbackRate.value = rate; v.gain.value = gain; s.connect(v).connect(meter); playing.add(s); s.onended = () => playing.delete(s); return { s, g: v }; }
   function play(n, { rate = 1, gain = 1, vary = 0.1, gap = 0.04, group = n } = {}) { // once; gap: not again within so many seconds
-    if (!ready(n) || ctx.currentTime - last[group] < gap) return null;
-    last[group] = ctx.currentTime; const v = node(n, rate * (1 + (Math.random() - 0.5) * vary), gain); v.s.start(); return v;
+    if (!ready(n)) return null;
+    const now=performance.now()/1000;
+    if (now-last[group]<gap) return null;
+    last[group]=now;
+    rate*=1+(Math.random()-.5)*vary;
+    if (fallback()) return window.catPCM.start(buf[n],rate,volume*gain);
+    const v = node(n,rate,gain); v.s.start(); return v;
   }
   function loop(n, want, rate, fade, out) { // fades in while wanted, fades out when not
     const L = loops[n], t = ctx.currentTime;
+    if (L?.native) {
+      if (!want || !fallback() || L.level!==volume) { L.native.stop(); delete loops[n]; }
+      return;
+    }
     if (want && !L && ready(n)) {
+      if (fallback()) {
+        loops[n]={native:window.catPCM.start(buf[n],rate,volume,CatSounds.loops[n]),level:volume};
+        return;
+      }
       const v = loops[n] = node(n, rate, 0), [a, len] = CatSounds.loops[n]; v.s.loop = true; v.s.loopStart = a; v.s.loopEnd = a + len;
       v.g.gain.setValueAtTime(0, t); v.g.gain.linearRampToValueAtTime(1, t + fade); v.s.start(t, a);
     } else if (!want && L) { L.g.gain.cancelScheduledValues(t); L.g.gain.setTargetAtTime(0, t, out / 3); L.s.stop(t + out * 2); delete loops[n]; }
