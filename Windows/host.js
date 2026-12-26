@@ -6,13 +6,15 @@
  let receive;
  window.catHost={receive:f=>{receive=f},send:(type,v)=>post(type+(v===undefined?'':':'+JSON.stringify(v)))};
  if(!window.CatModels){
-   port.addEventListener('message',e=>receive(e.data));
+   port.addEventListener('message',e=>e.data.ping?post('pong'):receive(e.data));
    return;
  }
  const animals=window.CatModels,{clean,tracker}=window.CatConfig;
  let cfg=clean({},animals),initialized=false,active=false,inside=false,locked=false,toy=false,hardware={},last,holdTimer;
+ let audibleVolume=cfg.volume;
  const motion=tracker(({x,y},action,dx,dy)=>receive({input:[x,y,action,dx,dy]}));
  function publish(){
+   if(cfg.volume>0)audibleVolume=cfg.volume;
    const pet=animals.find(a=>a.variants.some(p=>p.id===cfg.coat));
    const state={...cfg,scale:cfg.size*.64/48*pet.scale,reduced:!cfg.fullRoll&&matchMedia('(prefers-reduced-motion: reduce)').matches,test:hardware.test};
    const was=active;
@@ -25,7 +27,7 @@
      if(last)receive({input:[last.x,last.y,'',0,0]});
    }
    post('flags:'+Number(active)+Number(cfg.audio&&cfg.volume>0)+Number(cfg.paused)+Number(toy)+':'+cfg.coat);
-   post('sync:'+JSON.stringify({...hardware,state,animals}));
+   post('sync:'+JSON.stringify({...hardware,locked,state,animals}));
  }
  function save(v){
    cfg=clean({...cfg,...v},animals);
@@ -36,13 +38,15 @@
    try{
      const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=20',{credentials:'omit',signal:AbortSignal.timeout(9000)});
      if(!r.ok)throw Error();
-     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.3','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
+     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.4','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
      if(newer||manual)post(newer?'newer':'current');
    }catch{if(manual)post('offline')}
  }
  port.addEventListener('message',({data:m})=>{
+   if(m.ping){post('pong');return}
    if(m.hardware){
      hardware=m.hardware;
+     if('locked' in hardware)locked=hardware.locked;
      if(!initialized){
        if(hardware.test)cfg=clean({...cfg,coat:'black',fullRoll:true},animals);
        initialized=true;
@@ -58,11 +62,11 @@
    if(m.command==='defaults')save({...window.CatConfig.defaults,updates:cfg.updates,paused:cfg.paused});
    if(m.command==='purr'&&active&&cfg.audio&&cfg.volume>0)sound.preview();
    if(m.command==='pause')save({paused:!cfg.paused});
-   if(m.command==='sound')save({audio:!cfg.audio});
+   if(m.command==='sound')save({audio:!(cfg.audio&&cfg.volume>0),volume:audibleVolume});
    if(m.command==='toy'){toy=!toy;receive({toy});publish()}
    if(m.command==='updates')update(true);
    if('inside'in m){inside=m.inside;publish()}
-   if('locked'in m){locked=m.locked;publish()}
+   if('locked'in m){locked=m.locked;if(locked)inside=false;publish()}
    if('voice'in m&&cfg.audio&&cfg.volume>0&&!locked&&!cfg.paused){
      if(inside)post('sync:'+JSON.stringify({voice:m.voice}));else receive(m);
    }

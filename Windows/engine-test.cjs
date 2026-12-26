@@ -30,6 +30,25 @@ for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  sheet.send({index:i,direction,active:false,bone:true});sheet.send({step:1});sheet.send({step:-1});
 }
 desktop.send({state:config});desktop.send({input:[450,270,'',0,0]});desktop.step();
+desktop.send({toy:true});desktop.step();
+desktop.run('const originalBall=yarn');
+for(const coat of ['black','mainecoon','orange']){
+ desktop.send({state:{...config,coat}});
+ desktop.send({input:[450,270,'',0,0]});desktop.step();
+ assert(desktop.run('!!yarn && !ballCanvas.hidden'),coat+' lost the pinned ball');
+ if(coat==='black')assert(desktop.run('yarn===originalBall'));
+}
+desktop.send({toy:false});
+assert(desktop.run('!yarn && ballCanvas.hidden'));
+const motion=desktop.run('CatConfig.tracker')(({x,y},action,dx,dy)=>desktop.send({input:[x,y,action,dx,dy]}));
+const start={x:450,y:270},end={x:465,y:270};
+motion.step(start,'left');motion.step(end);desktop.step();
+assert(desktop.run('held'));
+motion.step(end,'left');motion.step(end,'up');
+assert(desktop.run('!held'));
+for(let i=0;i<90;i++)desktop.step();
+assert(desktop.run("!yarn && cat.state!=='stretch'"));
+console.log('Pinned ball across species and recovery after a missed release passed.');
 desktop.run("const baseDraw=drawYarn;drawYarn=(p,d,t)=>{window.pitch=p.pose.root.pitch;baseDraw(p,d,t)}");
 let flips=0,prev,dir=0;
 for(let i=0;i<360;i++){

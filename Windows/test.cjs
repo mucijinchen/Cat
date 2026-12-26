@@ -2,6 +2,16 @@ const assert=require('node:assert/strict'),{tracker,clean}=require('./state.cjs'
 const a=[],p=tracker((_,action)=>a.push(action));
 p.step({x:0,y:0},'left',0,0,0);p.step({x:.1,y:.1},'',0,0,220);p.step({x:9,y:0},'',0,0,300);p.step({x:0,y:0},'up');
 assert.deepEqual(a,['left','hold','release','drag','drop']);
+// Drop one button-up and verify the next click releases each kind of grip.
+for(const [x,expected] of [[0,['hold','release']],[10,['drag','drop']]]){
+ const events=[],motion=tracker((_,action)=>events.push(action));
+ motion.step({x:0,y:0},'left',0,0,0);
+ motion.step({x,y:0},'',0,0,250);
+ motion.step({x,y:0},'left',0,0,300);
+ motion.step({x,y:0},'up',0,0,350);
+ assert.deepEqual(events,['left',...expected,'left','']);
+ assert.equal(motion.pressed(),false);
+}
 const s=clean({size:400,coat:'bad',audio:0,volume:-5},[]);
 assert.equal(s.size,92);assert.equal(s.volume,0);assert.equal(s.coat,'orange');assert.equal(s.audio,true);
 const fs=require('node:fs'),vm=require('node:vm');
@@ -13,8 +23,14 @@ const w=vm.createContext({CatConfig:require('./state.cjs'),CatModels:[{scale:1,v
 w.window=w.top=w;
 vm.runInContext(fs.readFileSync('Windows/host.js','utf8'),w);
 w.catHost.receive(v=>frames.push(v));
-message({hardware:{test:true,mouse:true}});
-assert(outgoing.includes('flags:1100:black'));
+message({ping:true});
+assert.equal(outgoing.at(-1),'pong');
+message({hardware:{test:true,mouse:true,locked:true}});
+assert.equal(outgoing.at(-2),'flags:0100:black');
+message({point:[30,40,'left',0,0]});message({voice:1});
+assert.equal(frames.length,0);
+message({hardware:{test:true,mouse:true,locked:false}});
+assert.equal(outgoing.at(-2),'flags:1100:black');
 message({point:[10,20,'',0,0],screen:1});
 message({point:[10.1,20,'',0,0]});assert.equal(frames.at(-1).input[0],10.1);
 message({settings:{coat:'orange'}});assert(outgoing.includes('flags:1100:orange'));
@@ -24,8 +40,22 @@ message({voice:1});assert.equal(outgoing.at(-1),'sync:{"voice":1}');
 message({inside:false});message({point:[15,15,'',0,0]});assert(frames.at(-1).toy);
 for(const v of [1,-1,1,-1]){message({point:[12,10,'scroll',0,v]});assert.equal(frames.at(-1).input[4],v)}
 message({locked:true});const count=frames.length;message({point:[0,0,'left',0,0]});assert.equal(frames.length,count);
-message({locked:false});message({command:'pause'});assert(outgoing.includes('flags:0111:orange'));
+message({locked:false});
+message({inside:true});message({locked:true});message({locked:false});
+assert.equal(outgoing.at(-2),'flags:1101:orange');
+message({command:'pause'});assert(outgoing.includes('flags:0111:orange'));
 message({command:'sound'});assert(outgoing.includes('flags:0011:orange'));
+message({command:'pause'});
+for(const [audio,volume] of [[false,w.CatConfig.defaults.volume],[true,.23]]){
+ message({settings:{audio,volume}});
+ message({settings:{volume:0}});
+ assert.equal(outgoing.at(-2),'flags:1001:orange');
+ message({command:'sound'});
+ assert.equal(outgoing.at(-2),'flags:1101:orange');
+ assert.equal(frames.at(-1).state.volume,volume);
+ message({command:'sound'});
+ assert.equal(outgoing.at(-2),'flags:1001:orange');
+}
 console.log('Native bridge replay, settings, micro-movement, scrolling, lock, toy, pause, voice routing and drag passed.');
 const samples=[],pending=[];
 const pcm=vm.createContext({chrome:{webview:{postMessage:x=>samples.push(x)}},btoa,

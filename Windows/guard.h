@@ -31,9 +31,37 @@ bool startGuard(HWND h){
  CloseHandle(worker);
  return true;
 }
+constexpr WCHAR desktopClass[]=L"Cat.Win32.Desktop";
+constexpr WCHAR desktopTitle[]=L"Cat Overlay";
+HANDLE runningCat(HWND window,WCHAR (&path)[MAX_PATH]){
+ DWORD pid=0,n=MAX_PATH;
+ if(!window||!GetWindowThreadProcessId(window,&pid)||!pid)return nullptr;
+ HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid);
+ if(!process)return nullptr;
+ if(QueryFullProcessImageNameW(process,0,path,&n))return process;
+ CloseHandle(process);return nullptr;
+}
 int stopCat(){
+ HWND window=FindWindowW(desktopClass,desktopTitle);
+ WCHAR path[MAX_PATH]{};
+ HANDLE process=runningCat(window,path);
  HANDLE event=OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName);
- if(!event)return GetLastError()==ERROR_FILE_NOT_FOUND?0:1;
- bool sent=SetEvent(event);CloseHandle(event);
- return sent?0:1;
+ bool ok=false;
+ if(event){
+  ok=SetEvent(event)!=FALSE;
+  CloseHandle(event);
+ }else if(GetLastError()==ERROR_FILE_NOT_FOUND){
+  // Older Cat builds have no stop event. Ask only the verified Cat overlay
+  // to close. A hung legacy process must never be reported as stopped.
+  int n=lstrlenW(path);
+  if(!window)ok=true;
+  else if(process&&n>=8&&!lstrcmpiW(path+n-8,L"\\Cat.exe")&&
+          WaitForSingleObject(process,0)==WAIT_TIMEOUT&&window==FindWindowW(desktopClass,desktopTitle))
+   ok=PostMessageW(window,WM_CLOSE,0,0)!=FALSE;
+ }
+ if(process){
+  if(ok)ok=WaitForSingleObject(process,5500)==WAIT_OBJECT_0;
+  CloseHandle(process);
+ }
+ return ok?0:1;
 }

@@ -19,6 +19,7 @@
  addEventListener('message',e=>{
   if(e.source!==parent)return;
   const m=e.data,first=!state;
+  if(m.cancel){if(!sheet&&state)listen(false);return}
   if(m.state)state=m.state;
   if(!state)return;
   if(sheet){

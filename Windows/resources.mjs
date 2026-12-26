@@ -14,8 +14,8 @@ function block(key,value,...kids){
 }
 export function resources(png){
  const icon=join(words(0,1,1,0,0,1,32),dwords(png.length),words(1));
- const fields={ProductName:'Cat',FileDescription:'Cat Desktop',FileVersion:'1.9.3',ProductVersion:'1.9.3',OriginalFilename:'Cat.exe'};
- const fixed=dwords(0xfeef04bd,0x10000,0x10009,0x30000,0x10009,0x30000,63,0,0x40004,1,0,0,0);
+ const fields={ProductName:'Cat',FileDescription:'Cat Desktop',FileVersion:'1.9.4',ProductVersion:'1.9.4',OriginalFilename:'Cat.exe'};
+ const fixed=dwords(0xfeef04bd,0x10000,0x10009,0x40000,0x10009,0x40000,63,0,0x40004,1,0,0,0);
  const version=block('VS_VERSION_INFO',fixed,
   block('StringFileInfo',null,block('040904B0',null,...Object.entries(fields).map(([k,v])=>block(k,v)))),
   block('VarFileInfo',null,block('Translation',words(1033,1200))));

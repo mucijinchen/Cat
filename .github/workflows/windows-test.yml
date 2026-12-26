@@ -70,7 +70,7 @@ jobs:
           $exe = "$PWD/unpacked/Cat/Cat.exe"
           $p = Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
           try {
-            .\guard-test.exe
+            .\guard-test.exe $p.Id
             if ($LASTEXITCODE) { throw "Click test failed at $LASTEXITCODE" }
             $quit = Start-Process -FilePath $exe -ArgumentList '--quit' -PassThru -Wait
             if ($quit.ExitCode -ne 0 -or !$p.WaitForExit(6000) -or $p.ExitCode -ne 0) { throw 'Independent quit failed' }

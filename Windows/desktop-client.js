@@ -9,7 +9,10 @@
    }
    if(m.input){
      const [x,y,a,dx,dy]=m.input;
+     const hadBall=ball&&!!yarn;
      input(x,y,state.coat,state.scale,a,dx,dy);
+     // Switching species rebuilds the controller and clears its toy layer.
+     if(hadBall&&!yarn)pinBall(true);
    }
    if('toy' in m){ball=m.toy;pinBall(ball)}
    if('voice' in m)cat?.meow(m.voice);

@@ -24,7 +24,10 @@ struct View{
  HWND h{};
  ICoreWebView2Controller* controller{};
  ICoreWebView2* web{};
- bool ready=false,loading=false;
+ bool ready=false,loading=false,probing=false;
+ void responsive(){
+  if(probing){KillTimer(h,8);probing=false;}
+ }
  void send(PCWSTR json){if(ready&&web)web->PostWebMessageAsJson(json);}
  void visible(bool on){
   if(!controller)return;
@@ -37,7 +40,7 @@ struct View{
  }
  void bounds(){if(controller){RECT r;GetClientRect(h,&r);controller->put_Bounds(r);}}
  void close(){
-  ready=false;
+  responsive();ready=false;
   if(controller){controller->Close();controller->Release();controller=nullptr;}
   if(web){web->Release();web=nullptr;}
  }
@@ -52,10 +55,13 @@ NOTIFYICONDATAW tray{};
 UINT taskbar;
 WCHAR path[MAX_PATH],exe[MAX_PATH],data[MAX_PATH],page[32]=L"play";
 bool pendingTab,testing,quiet,mouseOK,active,paused,toy,locked,opened,enabled=true;
+bool sessionLocked,suspended,trayPresent;
+LeftButton leftButton;
 int coat;
 HMONITOR monitor;
 POINT previous={LONG_MIN,LONG_MIN};
 void show(PCWSTR tab);
+void updateIcon(bool add);
 void sample(PCWSTR action=L"",int dx=0,int dy=0);
 void report(PCWSTR text){
  if(!testing)return;
@@ -112,18 +118,25 @@ template<class I,class A,class B> struct Handler final:I {
  ULONG STDMETHODCALLTYPE Release()override{return 1;}
  HRESULT STDMETHODCALLTYPE Invoke(A a,B b)override{return fn(a,b);}
 };
-bool startup(int set=-1){
+enum Login { Off, Current, OtherFolder };
+Login startup(int set=-1){
  const auto key=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
  wchar_t cmd[MAX_PATH+32],v[MAX_PATH+32];DWORD n=sizeof(v);
  StringCchPrintfW(cmd,ARRAYSIZE(cmd),L"\"%s\" --tray",exe);
  if(set==1)RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Cat",REG_SZ,cmd,(lstrlenW(cmd)+1)*2);
  if(set==0)RegDeleteKeyValueW(HKEY_CURRENT_USER,key,L"Cat");
- return RegGetValueW(HKEY_CURRENT_USER,key,L"Cat",RRF_RT_REG_SZ,nullptr,v,&n)==ERROR_SUCCESS&&!lstrcmpiW(v,cmd);
+ if(RegGetValueW(HKEY_CURRENT_USER,key,L"Cat",RRF_RT_REG_SZ,nullptr,v,&n)!=ERROR_SUCCESS)return Off;
+ if(!lstrcmpiW(v,cmd))return Current;
+ constexpr wchar_t suffix[]=L"\\Cat.exe\" --tray";
+ size_t len=lstrlenW(v),tail=ARRAYSIZE(suffix)-1;
+ return v[0]==L'"'&&len>tail&&!lstrcmpiW(v+len-tail,suffix)?OtherFolder:Off;
 }
 void hardware(){
- wchar_t m[180];
- StringCchPrintfW(m,180,L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s}}",
- testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",startup()?L"true":L"false");
+ wchar_t m[200];
+ auto login=startup();
+ StringCchPrintfW(m,200,L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s,\"oldLogin\":%s,\"locked\":%s}}",
+ testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",login==Current?L"true":L"false",
+ login==OtherFolder?L"true":L"false",locked?L"true":L"false");
  desk.send(m);
 }
 constexpr UINT VOL_CHANGED=WM_APP+10;
@@ -192,11 +205,14 @@ void sample(PCWSTR action,int dx,int dy){
  MONITORINFO info{sizeof(info)};if(!GetMonitorInfoW(next,&info))return;
  RECT r=info.rcMonitor;bool change=next!=monitor;
  if(change){
+  leftButton={};
   monitor=next;
   SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE);
   desk.bounds();desk.controller->NotifyParentWindowPositionChanged();
  }
  UINT dpi=GetDpiForWindow(desk.h);
+ if(!lstrcmpW(action,L"left"))leftButton.set(true,GetTickCount64());
+ else if(!lstrcmpW(action,L"up"))leftButton={};
  wchar_t m[200];
  StringCchPrintfW(m,200,L"{\"point\":[%.3f,%.3f,\"%s\",%d,%d],\"screen\":%d}",
   (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change);
@@ -235,7 +251,32 @@ bool passive(){
  const auto styles=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  return (styles&required)==required&&!IsWindowEnabled(desk.h);
 }
+void setActive(bool on){
+ if(active==on)return;
+ active=on;
+ leftButton={};
+ if(on&&!passive()){PostQuitMessage(1);return;}
+ if(!on)ShowWindow(desk.h,SW_HIDE);
+ desk.visible(on);
+ if(on){previous.x=LONG_MIN;sample();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
+}
+void sessionChanged(){
+ // Lock and suspend can overlap. Do not show the desktop on a wake that
+ // still leaves the workstation locked, even if a stale flags message arrives.
+ bool blocked=sessionLocked||suspended;
+ if(locked==blocked)return;
+ locked=blocked;
+ previous.x=LONG_MIN;monitor=nullptr;gate.valid=false;
+ if(locked){
+  setActive(false);
+  for(auto& channel:channels)channel.stop();
+  desk.responsive();ui.responsive();
+  desk.send(L"{\"locked\":true}");
+  ui.send(L"{\"cancel\":true}");
+ }else desk.send(L"{\"locked\":false}");
+}
 void message(bool main,PCWSTR s){
+ (main?desk:ui).responsive();
  if(main&&!lstrcmpW(s,L"renderFailed")){
   ShowWindow(desk.h,SW_HIDE);PostQuitMessage(1);return;
  }
@@ -289,18 +330,13 @@ void message(bool main,PCWSTR s){
    ui.send(s+5);
    if(ui.ready&&pendingTab){tab();pendingTab=false;}
   }else if(!wcsncmp(s,L"flags:",6)&&wcslen(s)>11){
-   bool on=s[6]=='1';enabled=s[7]=='1';paused=s[8]=='1';toy=s[9]=='1';
+   bool on=s[6]=='1'&&!locked;enabled=s[7]=='1';paused=s[8]=='1';toy=s[9]=='1';
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(!enabled||paused)for(auto& channel:channels)channel.stop();
-   if(active!=on){
-    active=on;
-    desk.visible(on);
-    if(on&&!passive()){PostQuitMessage(1);return;}
-    ShowWindow(desk.h,on?SW_SHOWNOACTIVATE:SW_HIDE);
-    if(on){previous.x=LONG_MIN;sample();}
-   }
+   setActive(on);
   }else if(!wcsncmp(s,L"fps:",4)){
-   StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);tray.uFlags=NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);
+   StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);
+   if(trayPresent)updateIcon(false);
   }else if(!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
    PostMessageW(desk.h,INFO,*s,0);
  }else{
@@ -344,6 +380,26 @@ Handler<ICoreWebView2NavigationStartingEventHandler,Web,ICoreWebView2NavigationS
  });
 Handler<ICoreWebView2NewWindowRequestedEventHandler,Web,ICoreWebView2NewWindowRequestedEventArgs*> blockPopup(
  [](Web,ICoreWebView2NewWindowRequestedEventArgs* args)->HRESULT{return args->put_Handled(TRUE);});
+Handler<ICoreWebView2ProcessFailedEventHandler,Web,ICoreWebView2ProcessFailedEventArgs*> processFailed(
+ [](Web src,ICoreWebView2ProcessFailedEventArgs* args)->HRESULT{
+  if(src!=desk.web&&src!=ui.web)return S_OK;
+  COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+  if(FAILED(args->get_ProcessFailedKind(&kind)))return S_OK;
+  View& v=src==desk.web?desk:ui;
+  // A working native message pump doesn't imply a working renderer.
+  // Defer controller teardown until after this WebView callback returns.
+  if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
+   PostMessageW(desk.h,WM_CLOSE,0,0);
+  else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED||
+          kind==COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED)
+   PostMessageW(v.h,WM_CLOSE,0,0);
+  else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE&&!locked&&!v.probing){
+   v.probing=SetTimer(v.h,8,8000,nullptr)!=0;
+   if(v.probing)v.send(L"{\"ping\":true}");
+   else PostMessageW(v.h,WM_CLOSE,0,0);
+  }
+  return S_OK;
+ });
 HRESULT attach(View& v,ICoreWebView2Controller* c){
  v.controller=c;c->AddRef();v.loading=false;
  CHECK(c->get_CoreWebView2(&v.web));
@@ -360,6 +416,7 @@ HRESULT attach(View& v,ICoreWebView2Controller* c){
  settings->put_IsStatusBarEnabled(FALSE);
  settings->Release();
  EventRegistrationToken token{};
+ CHECK(v.web->add_ProcessFailed(&processFailed,&token));
  CHECK(v.web->add_PermissionRequested(&permissions,&token));
  CHECK(v.web->add_WebMessageReceived(&receiver,&token));
  CHECK(v.web->add_NavigationStarting(&navigation,&token));
@@ -445,13 +502,19 @@ void menu(){
   }
  }
 }
-void addIcon(){
+void updateIcon(bool add){
+ if(testing)return;
  tray.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
- Shell_NotifyIconW(NIM_ADD,&tray);
+ // Explorer can be starting up or rebuilding its taskbar. Retry even while
+ // the pet is paused and no FPS messages are being sent.
+ trayPresent=Shell_NotifyIconW(add?NIM_ADD:NIM_MODIFY,&tray)!=FALSE;
+ if(add&&!trayPresent)trayPresent=Shell_NotifyIconW(NIM_MODIFY,&tray)!=FALSE;
+ if(trayPresent)KillTimer(desk.h,7);
+ else SetTimer(desk.h,7,5000,nullptr);
 }
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  const bool main=h==desk.h;
- if(main&&msg==taskbar&&taskbar){addIcon();return 0;}
+ if(main&&msg==taskbar&&taskbar){updateIcon(true);return 0;}
  switch(msg){
  case WM_NCHITTEST:if(main)return HTTRANSPARENT;break;
  case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
@@ -482,13 +545,27 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   return 0;
  case WM_INPUT:if(main&&!testing&&active)raw(l);break;
  case WM_WTSSESSION_CHANGE:
-  if(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK){
-   locked=w==WTS_SESSION_LOCK;
-   desk.send(locked?L"{\"locked\":true}":L"{\"locked\":false}");
+  if(main&&(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK)){
+   sessionLocked=w==WTS_SESSION_LOCK;sessionChanged();
   }
   return 0;
+ case WM_POWERBROADCAST:
+  if(main&&(w==PBT_APMSUSPEND||w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND)){
+   suspended=w==PBT_APMSUSPEND;sessionChanged();
+  }
+  return TRUE;
  case WM_TIMER:
-  if(w==1&&!testing)sample();
+  if(w==8){
+   View& v=main?desk:ui;
+   if(v.probing){v.responsive();PostMessageW(h,WM_CLOSE,0,0);}
+   return 0;
+  }
+  if(!main)break;
+  if(w==7&&!trayPresent)updateIcon(true);
+  if(w==1&&!testing){
+   if(leftButton.down&&leftButton.missingUp(GetAsyncKeyState(VK_LBUTTON)<0,GetTickCount64()))sample(L"up");
+   else sample();
+  }
   if(w==2&&!pendingVolume)volume();
   if(w==6){KillTimer(h,6);pendingVolume=false;volume(true);}
   if(w==4&&testing){
@@ -513,7 +590,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(l==WM_RBUTTONUP)menu();
   return 0;
  case WM_CLOSE:
-  if(main){ShowWindow(h,SW_HIDE);PostQuitMessage(0);}
+  if(main){EndMenu();ShowWindow(h,SW_HIDE);PostQuitMessage(0);}
   else{for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();opened=false;ShowWindow(h,SW_HIDE);ui.close();desk.send(L"{\"inside\":false}");}
   return 0;
  }
@@ -527,10 +604,23 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  if(testing){FILE* f=_wfopen(L"selfcheck.txt",L"w");if(f)fclose(f);report(L"Cat Win32 + WebView2");}
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))return 1;
- const wchar_t* cls=testing?L"Cat.Win32.Check":L"Cat.Win32.Desktop";
- HANDLE mutex=CreateMutexW(nullptr,FALSE,cls);
- if(mutex&&GetLastError()==ERROR_ALREADY_EXISTS){HWND other=FindWindowW(cls,L"Cat Overlay");if(other)PostMessageW(other,OPEN,0,0);return 0;}
  if(GetModuleFileNameW(nullptr,exe,MAX_PATH)>=MAX_PATH-24){fail(L"请将 Cat 解压至较短的目录",E_INVALIDARG);return 1;}
+ const wchar_t* cls=testing?L"Cat.Win32.Check":desktopClass;
+ HANDLE mutex=CreateMutexW(nullptr,FALSE,cls);
+ if(!mutex)return 1;
+ if(GetLastError()==ERROR_ALREADY_EXISTS){
+  if(testing)return 1;
+  if(quiet)return 0;
+  HWND other=FindWindowW(cls,desktopTitle);
+  WCHAR current[MAX_PATH]{};
+  HANDLE process=runningCat(other,current);
+  if(process)CloseHandle(process);
+  if(!*current||lstrcmpiW(current,exe)){
+   MessageBoxW(nullptr,L"已有其他位置的 Cat 正在运行或启动。请先用 Exit Cat.cmd 退出，再打开此版本。",L"Cat",MB_ICONINFORMATION);
+   return 1;
+  }
+  return PostMessageW(other,OPEN,0,0)?0:1;
+ }
  StringCchCopyW(path,MAX_PATH,exe);PathRemoveFileSpecW(path);
  wchar_t loader[MAX_PATH];PathCombineW(loader,path,L"WebView2Loader.dll");PathAppendW(path,L"web");
  if(testing){
@@ -547,7 +637,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
  RegisterClassW(&wc);
  desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
-  cls,L"Cat Overlay",WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
+  cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
  MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
  if(!SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA))return 1;
  int dpi=GetDpiForSystem();
@@ -560,7 +650,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  StringCchCopyW(tray.szTip,128,L"Cat");taskbar=RegisterWindowMessageW(L"TaskbarCreated");
  if(!testing){
   if(!startGuard(desk.h))return 1;
-  addIcon();
+  updateIcon(true);
  }
  RAWINPUTDEVICE mouse{1,2,RIDEV_INPUTSINK,desk.h};
  mouseOK=RegisterRawInputDevices(&mouse,1,sizeof(mouse));

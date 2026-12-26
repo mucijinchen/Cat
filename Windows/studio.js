@@ -44,11 +44,13 @@ function update(m){
  for(const render of controls)render();
  $('pause').textContent=state.paused?'▶':'Ⅱ';$('pause').title=state.paused?'继续桌面互动':'暂停桌面互动';
  $('purrPreview').disabled=$('voicePreview').disabled=!state.audio||!state.volume||state.paused;
- $('login').checked=m.login;$('volumeState').textContent=m.volumeOK?'系统音量变化时触发叫声':'未连接音量通知。可在试玩场点击「喵叫」。';
+ $('login').checked=m.login||m.oldLogin;
+ $('login').previousElementSibling.textContent=m.oldLogin?'登录时启动的是其他目录的 Cat，关闭后重新勾选可切换到本版':'登录时启动';
+ $('volumeState').textContent=m.volumeOK?'系统音量变化时触发叫声':'未连接音量通知。可在试玩场点击「喵叫」。';
  $('mouseState').textContent=m.mouse?'桌面层穿透点击，保留系统指针。':'全局鼠标事件不可用，桌面仍可跟随指针。';
  message({state});
 }
-catHost.receive(m=>{if(m.state)update(m);if(m.page)changePage(m.page);if('voice'in m)message(m)});
+catHost.receive(m=>{if(m.state)update(m);if(m.page)changePage(m.page);if('voice'in m||m.cancel)message(m)});
 window.addEventListener('message',e=>{
  if(e.source!==scene.contentWindow)return;
  const m=e.data;

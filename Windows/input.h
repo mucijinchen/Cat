@@ -1,6 +1,19 @@
 #pragma once
 #include <stdint.h>
 
+// A raw button-up can be lost across input desktops. Reconcile Cat's own
+// gesture only after the physical button has remained up for several ticks.
+struct LeftButton {
+ bool down=false;
+ uint64_t lastDown=0;
+ void set(bool pressed,uint64_t now){down=pressed;lastDown=now;}
+ bool missingUp(bool physical,uint64_t now){
+  if(!down)return false;
+  if(physical)lastDown=now;
+  return now-lastDown>=64;
+ }
+};
+
 // Mirror Sources/Sound.swift VolumeGate. Always advance the baseline, including
 // suppressed readings and device startup. -1 means no change to announce.
 struct VolumeGate {

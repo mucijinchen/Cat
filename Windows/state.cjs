@@ -13,11 +13,20 @@ function clean(source,animals){
 function tracker(send) {
  let down,drag=false,hold=false;
  function clear(){down=null;drag=hold=false}
+ function finish(){
+   const action=drag?'drop':hold?'release':'';
+   clear();
+   return action;
+ }
  function step(p,action='',dx=0,dy=0,now=Date.now()){
-   if(action==='left'){clear();down={...p,now}}
+   if(action==='left'){
+     // A missed button-up must not leave the previous grip in the renderer.
+     const previous=finish();
+     if(previous)send(p,previous,0,0);
+     down={...p,now};
+   }
    if(action==='up'){
-     action=drag?'drop':hold?'release':'';
-     clear();
+     action=finish();
    }else if(down && !action){
      if(!drag && Math.hypot(p.x-down.x,p.y-down.y)>4){
        if(hold) send(p,'release',0,0);
