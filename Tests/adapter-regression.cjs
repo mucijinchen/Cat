@@ -223,6 +223,59 @@ test('过期热区标记不复用，静止球也重新通知',()=>{
 })
 const mac=require('./mac-gesture.cjs')
 mac.boundaries()
+// Hold the animation queue still after mouse-up. A temporary toy
+// needs to retire on the same deadline even if no RAF callback arrives.
+function releasedToy() {
+ const p=page()
+ p.point()
+ let now=3000, id=0
+ const timers=new Map()
+ p.w.performance.now=()=>now
+ p.w.setTimeout=(f,ms)=>{
+   const key=++id
+   timers.set(key,{f:()=>{timers.delete(key);f()},ms})
+   return key
+ }
+ p.w.clearTimeout=i=>timers.delete(i)
+ const act=a=>p.w.input(320,250,'black',.64,a,0,0)
+ act('drag')
+ p.step(3)
+ act('drop')
+ assert(p.run('!held && yarn && !ballCanvas.hidden'))
+ const timer=(ms=900)=>[...timers.values()].find(t=>t.ms===ms)?.f
+ return {...p,act,timer,at:ms=>now=3000+ms}
+}
+test('桌面没有新画面时按 900 毫秒回收临时球，不提前清掉',()=>{
+ const p=releasedToy(),f=p.timer()
+ assert.equal(typeof f,'function')
+ p.at(899);f()
+ assert(p.run('!!yarn && !ballCanvas.hidden'))
+ p.at(900);p.timer(1)()
+ assert(p.run('!held && !yarn && ballCanvas.hidden'))
+})
+test('旧到期回调不删除重新抓取或再次放开的球',()=>{
+ const p=releasedToy(),first=p.timer()
+ p.at(720);p.act('drag')
+ p.at(900);first()
+ assert(p.run('held && !!yarn'))
+ p.act('drop')
+ const second=p.timer()
+ assert.notEqual(first,second)
+ p.at(1500);first()
+ assert(p.run('!held && !!yarn'))
+ p.at(1800);second()
+ assert(p.run('!held && !yarn && ballCanvas.hidden'))
+})
+test('临时球到期不删除菜单常驻球或下一轮的球',()=>{
+ for(const restart of [false,true]){
+   const p=releasedToy(),old=p.timer()
+   if(restart){p.w.muciStop();p.point()}
+   p.w.pinBall(true);p.step(3)
+   const fixed=p.run('yarn')
+   p.at(2000);old()
+   assert(fixed && p.run('yarn')===fixed && p.run('!ballCanvas.hidden'))
+ }
+})
 function macToy(){
  const p=page()
  p.point();p.w.pinBall(true);p.step(3)

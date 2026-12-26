@@ -398,10 +398,18 @@ function beginYarn(x,y,scale,tail) {
     gripTime = 0;
     grabbed = cat.grab(tail ? {height:2,dy:0} : {height:b.r*1.45/scale,dy:b.r*cos});
 }
+const temporaryYarnMS = 900;
+function expireYarn(now) {
+    if (held || !yarn || !(now - released >= temporaryYarnMS)) return false;
+    ballCanvas.hidden = true;
+    yarn = null;
+    return true;
+}
 function releaseYarn(now,cancel=false) {
     cat.drop();
     held = tailHeld = false;
     released = now;
+    window.muciYarnReleased?.(now);
     const b = yarn.b;
     const speed = Math.hypot(b.vx,b.vz);
     if (cancel || speed < 60) { b.vx = b.vz = 0; return; }
@@ -441,17 +449,13 @@ function drawYarn(p,dt,now) {
         const ty = y+g*((p.grip?.y || 0)+Math.cos(angle)*b.r*.85*sin-y);
         const blend = Math.max(1-Math.exp(-dt/.035),Math.min(1,gripTime/.3));
         yarn.carry(b.x+(tx-b.x)*blend,b.z+(ty/sin-b.z)*blend,dt);
-    } else if (now-released>=900) {
-        ballCanvas.hidden = true;
-        yarn = null;
-        return;
-    }
+    } else if (expireYarn(now)) return;
     if (!held || !tailHeld) yarn.step(dt,held);
     // Round the final layer origin. 150 CSS px is half a pixel off at 125%.
     const x = Math.round(b.x*ratio-ballCanvas.width/2)/ratio;
     const y = Math.round(b.z*sin*ratio-ballCanvas.height/2)/ratio;
     ballCanvas.hidden = false;
-    ballCanvas.style.opacity = held ? 1 : Math.min(1,(900-now+released)/500);
+    ballCanvas.style.opacity = held ? 1 : Math.min(1,(temporaryYarnMS-now+released)/500);
     ballX=x; ballY=y;
     if (!window.desktopMotion) ballCanvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + ballCorrection;
     brush.clearRect(0,0,ballCanvas.width/ratio,ballCanvas.height/ratio);

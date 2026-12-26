@@ -338,8 +338,11 @@ extension CatApp {
             await test(w,"held && grabbed && !!yarn && !ballCanvas.hidden && cat.state==='stretch'","兼容拖动触发双爪抓球")
             await checkSameDisplay(dragging:true)
             desk.move(at:next,leftPressed:false)
+            // The fade clock starts in WebKit when it receives the drop.
+            // Check receipt independently of the delayed visual cleanup.
+            await test(w,"!held && Number.isFinite(released)","网页收到临时球松手事件")
             await wait(1.05)
-            await test(w,"!held && !yarn","放开后清理临时毛线球")
+            await test(w,"!held && !yarn && ballCanvas.hidden","放开后清理临时毛线球")
             model.config.dragBall = false
             desk.showToy()
             await wait(1.06)

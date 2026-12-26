@@ -5,7 +5,7 @@ const fs = require('node:fs'), vm = require('node:vm'), path = require('node:pat
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const noop = () => {};
 function desktop(windows=false) {
-    let now = 1000, serial = 0, next, ball, pose, timer;
+    let now = 1000, serial = 0, next, ball, pose, timer, retirement;
     const messages = [], listeners = [], visibility = [];
     const paint = new Proxy({}, {get: () => noop});
     const surface = () => ({style:{}, getContext:()=>paint, cloneNode:surface});
@@ -19,8 +19,17 @@ function desktop(windows=false) {
         webkit:{messageHandlers:{status:{postMessage:text=>messages.push(text)}}},
         requestAnimationFrame:f=>{assert.ok(!next);next=f;return 1},
         cancelAnimationFrame:()=>{next=null},
-        setTimeout:(f,delay)=>{assert.ok(!timer);timer={f,delay};return ++serial},
-        clearTimeout:()=>{timer=null},
+        setTimeout:(f,delay)=>{
+            const job={f,delay,id:++serial};
+            // A release deadline and one render watchdog may coexist.
+            if(delay===900){assert.ok(!retirement);retirement=job}
+            else {assert.ok(!timer);timer=job}
+            return job.id;
+        },
+        clearTimeout:id=>{
+            if(timer?.id===id)timer=null;
+            if(retirement?.id===id)retirement=null;
+        },
         addEventListener:(type,f)=>{if(type==='resize')listeners.push(f)}
     });
     w.window = w;
@@ -71,7 +80,7 @@ function desktop(windows=false) {
         return pose;
     }
     return {w,canvas,ball,messages,input,tick,resize,run,timeout,showAfter,spaceAfter,
-            deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
+            retiring:()=>!!retirement,deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
 
 // The browser may round fractional layout lengths before applying transforms.
@@ -314,7 +323,11 @@ function motion(d) {
         }
     }
     d.input(31,43,.64,'drop');d.tick();
+    assert.equal(d.retiring(),true);
+    assert.deepEqual(d.pending(),[true,true]);
     d.w.pinBall(true);d.tick();
+    assert.equal(d.retiring(),false);
+    assert.deepEqual(d.pending(),[true,true]);
     assert.deepEqual(motion(d).slice(2),[0,0,0]);
     d.w.muciStop();
 }

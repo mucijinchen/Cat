@@ -7,6 +7,30 @@
     const upstreamDraw = drawYarn;
     let pinned = false, marker = false, lastBox;
     let savedToy, toyScale, toyWidth, toyHeight;
+    // Retire an unpinned ball even if a Space change delays the next
+    // animation frame. Never let an old timer remove a newer drop.
+    let retirement = null;
+    function cancelRetirement() {
+        if (retirement) clearTimeout(retirement.timer);
+        retirement = null;
+    }
+    window.muciYarnReleased = time => {
+        cancelRetirement();
+        if (pinned || !yarn || typeof setTimeout !== 'function') return;
+        const job = retirement = {ball:yarn};
+        function finish() {
+            if (retirement !== job) return;
+            if (!pinned && !held && yarn === job.ball && released === time) {
+                const now = performance.now();
+                if (!expireYarn(now)) {
+                    job.timer = setTimeout(finish, Math.max(1, Math.ceil(time + temporaryYarnMS - now)));
+                    return;
+                }
+            }
+            retirement = null;
+        }
+        job.timer = setTimeout(finish, temporaryYarnMS);
+    };
     // Keep Cat near the center of its transparent surface. AppKit moves
     // the surface to the intended coordinates independently of WebKit's
     // paint commits. Clamp the shift to keep the whole yarn canvas in view.
@@ -165,6 +189,7 @@
         reduced = options.reduced;
     };
     window.muciStop = (transient = false) => {
+        cancelRetirement();
         forgetSpin();
         if (transient && cat?.state === 'spinFall' && !pinned && !held && !yarn && !reduced) {
             parked = {controller:cat, scale:window.muciScale, width:innerWidth, height:innerHeight,
@@ -207,6 +232,7 @@
         else protectFrames(200);
     });
     window.pinBall = show => {
+        cancelRetirement();
         stopSpin();
         wakeFrame();
         previous = null;

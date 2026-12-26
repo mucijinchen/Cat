@@ -34,6 +34,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/Cat-continuity.XXXXXXXX")
 echo "Continuity test files: $work"
 "$SWIFTC" "${flags[@]}" -O "$here/Stimulus.swift" -o "$work/Stimulus"
 "$SWIFTC" "${flags[@]}" -O "$here/Sampler.swift" -o "$work/SamplerA"
+"$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
 
 wait_for() {

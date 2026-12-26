@@ -29,9 +29,8 @@ jobs:
           export OUTPUT_DIR="$RUNNER_TEMP/current-cat"
           SKIP_OVERVIEW=1 bash Scripts/build.sh
           bash Scripts/check-app.sh
-      - name: Exercise focus and Spaces without requesting capture permissions
-        run: bash Tests/Continuity/run-continuity.sh --activation
       - name: Check AppKit compatibility mode
+        if: ${{ !cancelled() }}
         run: .build/Cat.app/Contents/MacOS/Cat --self-check -CatUseAppKitSpaces YES
   continuity:
     runs-on: macos-latest
@@ -40,7 +39,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Exercise focus and Spaces without requesting capture permissions
+        run: bash Tests/Continuity/run-continuity.sh --activation
       - name: Verify both full-screen image streams on a dedicated desktop
+        if: ${{ !cancelled() }}
         run: |
           if swift -e 'import CoreGraphics; import Darwin; exit(CGPreflightScreenCaptureAccess() ? 0 : 1)'; then
             export CONTINUITY_REPORT="$RUNNER_TEMP/continuity"
