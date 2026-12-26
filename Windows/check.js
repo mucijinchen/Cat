@@ -41,6 +41,6 @@
     changePage('settings');await until(()=>$('settings').offsetWidth>0);
    }
    chrome.webview.postMessage('passed');
-  }catch(e){console.error(e);chrome.webview.postMessage('failed')}
+  }catch(e){chrome.webview.postMessage("diagnostic:"+String(e).slice(0,180));chrome.webview.postMessage('failed')}
  });
 })();

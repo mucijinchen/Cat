@@ -50,7 +50,7 @@ for(const [name,js] of Object.entries({desktop:['model','host','bridge','desktop
 copy('Windows/README.md',path.join(root,'README.md'));
 const env={...process.env,ZIG_GLOBAL_CACHE_DIR:path.join(cache,'cache'),ZIG_LOCAL_CACHE_DIR:path.join(cache,'local')};
 const cmd=(...args)=>run(zig,args,{cwd:cache,env,stdio:'inherit'});
-cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/cat.cpp','cat.res','-o',path.join(root,'Cat.exe'),'-luser32','-lshell32','-lole32','-ladvapi32','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
+cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/cat.cpp','cat.res','-o',path.join(root,'Cat.exe'),'-luser32','-lshell32','-lole32','-ladvapi32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
 fs.mkdirSync('dist',{recursive:true});
 const out=path.resolve('dist/Cat-Windows-x64.zip');
 run(py,['-c','import sys,shutil;shutil.make_archive(sys.argv[1][:-4],"zip",sys.argv[2],"Cat")',out,path.dirname(root)]);

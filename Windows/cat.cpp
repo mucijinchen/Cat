@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <psapi.h>
 #include <dcomp.h>
 #include <dwmapi.h>
 #include <endpointvolume.h>
@@ -20,6 +21,15 @@ struct View{
  ICoreWebView2* web{};
  bool ready=false,loading=false;
  void send(PCWSTR json){if(ready&&web)web->PostWebMessageAsJson(json);}
+ void visible(bool on){
+  if(!controller)return;
+  controller->put_IsVisible(on);
+  ICoreWebView2_19* ext=nullptr;
+  if(web&&SUCCEEDED(web->QueryInterface(IID_PPV_ARGS(&ext)))){
+   ext->put_MemoryUsageTargetLevel(on?COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL:COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+   ext->Release();
+  }
+ }
  void bounds(){if(controller){RECT r;GetClientRect(h,&r);controller->put_Bounds(r);}}
  void close(){
   ready=false;
@@ -46,6 +56,34 @@ void report(PCWSTR text){
  if(!testing)return;
  FILE* f=_wfopen(L"selfcheck.txt",L"a");
  if(f){fprintf(f,"%ls\n",text);fclose(f);}
+}
+// Count private committed bytes, not shared DLL pages or unrelated Edge processes.
+SIZE_T privateBytes(DWORD pid){
+ HANDLE proc=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,pid);
+ if(!proc)return 0;
+ PROCESS_MEMORY_COUNTERS_EX pm{};
+ GetProcessMemoryInfo(proc,(PROCESS_MEMORY_COUNTERS*)&pm,sizeof(pm));
+ CloseHandle(proc);return pm.PrivateUsage;
+}
+void recordMemory(PCWSTR stage){
+ ICoreWebView2Environment8* ext=nullptr;
+ if(FAILED(env->QueryInterface(IID_PPV_ARGS(&ext))))return;
+ ICoreWebView2ProcessInfoCollection* list=nullptr;
+ if(SUCCEEDED(ext->GetProcessInfos(&list))){
+  UINT32 n=0,measured=0;list->get_Count(&n);
+  auto host=privateBytes(GetCurrentProcessId()),total=host;
+  for(UINT32 i=0;i<n;i++){
+   ICoreWebView2ProcessInfo* process=nullptr;
+   if(FAILED(list->GetValueAtIndex(i,&process)))continue;
+   INT32 id=0;process->get_ProcessId(&id);process->Release();
+   auto bytes=privateBytes(id);
+   if(bytes){total+=bytes;measured++;}
+  }
+  wchar_t buf[200];
+  StringCchPrintfW(buf,200,L"%s private commit KiB: native %llu total %llu (%u/%u WebView2 processes)",stage,host/1024,total/1024,measured,n);
+  report(buf);list->Release();
+ }
+ ext->Release();
 }
 void fail(PCWSTR text,HRESULT hr){
  wchar_t buf[512];StringCchPrintfW(buf,512,L"%s (0x%08X)",text,(unsigned)hr);
@@ -146,18 +184,20 @@ void tab(){
 }
 void message(bool main,PCWSTR s){
  if(!lstrcmpW(s,L"ready")){
+  report(main?L"Desktop ready":L"Studio ready");
   (main?desk:ui).ready=true;
   if(!main)pendingTab=true;
   hardware();
   if(main){if(!quiet)PostMessageW(desk.h,OPEN,0,0);}
   return;
  }
+ if(testing&&!wcsncmp(s,L"diagnostic:",11)){report(s);return;}
  if(testing&&(!lstrcmpW(s,L"passed")||!lstrcmpW(s,L"failed"))){
   static int mask;
   if(*s&&s[0]==L'f'){report(L"FAIL renderer");PostQuitMessage(1);return;}
   mask|=main?1:2;
   report(main?L"Desktop passed":L"Studio passed");
-  if(mask==3){report(mouseOK?L"PASS":L"FAIL raw input");PostQuitMessage(mouseOK?0:1);}
+  if(mask==3)SetTimer(desk.h,4,500,nullptr);
   return;
  }
  if(main){
@@ -169,7 +209,7 @@ void message(bool main,PCWSTR s){
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(active!=on){
     active=on;
-    desk.controller->put_IsVisible(on);
+    desk.visible(on);
     if(on){previous.x=LONG_MIN;sample();}
     ShowWindow(desk.h,on?SW_SHOWNOACTIVATE:SW_HIDE);
    }
@@ -317,7 +357,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
  case WM_SIZE:
   if(main)desk.bounds();
-  else if(ui.controller){ui.controller->put_IsVisible(w!=SIZE_MINIMIZED);ui.bounds();}
+  else if(ui.controller){ui.visible(w!=SIZE_MINIMIZED);ui.bounds();}
   if(w==SIZE_MINIMIZED&&!main)desk.send(L"{\"inside\":false}");
   break;
  case WM_ACTIVATE:
@@ -343,6 +383,15 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_TIMER:
   if(w==1&&!testing)sample();
   if(w==2)volume();
+  if(w==4&&testing){
+   KillTimer(h,4);recordMemory(L"Panel open");
+   PostMessageW(ui.h,WM_CLOSE,0,0);SetTimer(h,5,4000,nullptr);
+  }
+  if(w==5&&testing){
+   KillTimer(h,5);recordMemory(L"Desktop only");
+   const bool ok=mouseOK&&!ui.controller&&active;
+   report(ok?L"PASS":L"FAIL raw input or panel close");PostQuitMessage(ok?0:1);
+  }
   if(w==3){report(L"FAIL timeout");PostQuitMessage(1);}
   return 0;
  case OPEN:if(env)show(L"play");return 0;
