@@ -1,6 +1,6 @@
 # Cat
 
-**[下载 Windows 1.9.7 · x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)** · **[下载 macOS 1.9.7 · 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip)** · [1.9.7 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.7) · [English](#english)
+**[下载 Windows 1.9.7 · x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64.zip)** · **[下载 macOS 1.9.7 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg)** · [1.9.7 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.7) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
@@ -42,11 +42,22 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
-2. 升级前先从菜单栏猫脸退出旧版。双击压缩包，把 **Cat.app** 拖到「应用程序」，打开它。旧版偏好设置会保留。
+1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip)。
+2. 升级前先从菜单栏猫脸退出旧版。双击 **Cat.dmg**，将左侧的 **Cat** 拖到右侧的「应用程序」文件夹。推出磁盘映像，再从「应用程序」打开 Cat。旧版偏好设置会保留。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
 > macOS 版使用本地临时签名，未经 Apple 公证。如 macOS 阻止打开，请先确认下载来源并核对下方校验值。仅在信任此版本时，前往「系统设置 → 隐私与安全性」查看 Cat 对应的「仍要打开」选项。
+
+<details>
+<summary>校验 Cat.dmg · SHA-256</summary>
+
+```sh
+shasum -a 256 ~/Downloads/Cat.dmg
+```
+
+`e31eb63ae6c1828e673f61af399ac4a83855cd33255243693b419360d12c3212`
+
+</details>
 
 <details>
 <summary>校验 Cat.zip · SHA-256</summary>
@@ -113,7 +124,7 @@ If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or 
 
 ### macOS
 
-1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
+1. [Download Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat.zip) is also available.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
