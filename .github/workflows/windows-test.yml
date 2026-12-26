@@ -1,0 +1,47 @@
+name: Cat Windows integration
+on:
+  push:
+    branches: [windows-port]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install verified Zig compiler
+        shell: pwsh
+        run: |
+          curl.exe -fLsS --retry 3 https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip -o "$env:RUNNER_TEMP/zig.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP/zig.zip").Hash -ne '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c') { throw "Zig checksum" }
+          tar -xf "$env:RUNNER_TEMP/zig.zip" -C "$env:RUNNER_TEMP"
+          "ZIG=$env:RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" >> $env:GITHUB_ENV
+      - name: Check inputs and package Cat
+        run: |
+          node Windows/test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node Windows/build.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node Windows/engine-test.cjs
+      - name: Test the unpacked Windows application
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath dist/Cat-Windows-x64.zip -DestinationPath unpacked
+          $p = Start-Process -FilePath "$PWD/unpacked/Cat/Cat.exe" -WorkingDirectory "$PWD" -ArgumentList '--self-check' -PassThru
+          if (!$p.WaitForExit(75000)) { $p.Kill(); throw "Cat self-check timeout" }
+          if (Test-Path selfcheck.txt) { Get-Content selfcheck.txt }
+          if ($p.ExitCode -ne 0 -or !(Test-Path selfcheck.txt) -or !(Select-String -Path selfcheck.txt -Pattern '^PASS$')) { throw "Cat self-check failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cat-windows-selfcheck
+          retention-days: 5
+          path: |
+            selfcheck.txt

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:"><title>Cat</title><link rel="stylesheet" href="studio.css"></head>
+<body>
+<header><div class="brand"><img src="icon.png" alt="">Cat</div>
+<nav><button data-tab="play">试玩场</button><button data-tab="sheet">动作图鉴</button><button data-tab="joints">动作原理</button><button data-tab="settings">设置</button></nav>
+<div class="choose"><select id="pets" aria-label="宠物"></select><select id="coat" aria-label="外观"></select><button id="pause" title="暂停桌面互动">Ⅱ</button></div></header>
+<main>
+<section id="top"><b id="status">站立</b><span id="hint">移动指针、双指滚动，或按住左键拖动毛线球</span><div class="spacer"></div>
+<label class="sheet">朝向 <select id="direction"><option>向右</option><option>右上</option><option>向上</option><option>左上</option><option>向左</option><option selected>左下</option><option>向下</option><option>右下</option></select></label>
+<label class="sheet"><input type="checkbox" id="bone">显示关节</label>
+<button class="sheet" id="export">导出双色总览</button>
+<button class="play" id="reset">复位</button></section>
+<div id="stage"><div id="grid"></div><iframe id="scene" title="互动区域"></iframe>
+<div id="legend"><span>● 骨骼</span>　<span>● 接地</span>　<span>● 抬爪</span></div></div>
+<div id="tricks" class="play"></div>
+<div id="player" class="sheet">
+<button id="all">全部动作</button><button id="back" title="上一帧">◀</button><button id="toggle">暂停</button><button id="forward" title="下一帧">▶</button>
+<input id="time" type="range" min="0" max="1" step=".001" value="0" aria-label="进度">
+<select id="rate" aria-label="速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option></select>
+</div>
+<div id="settings">
+<div>
+<article><h2>跟随方式</h2><div id="follow"></div></article>
+<article><h2>休息与互动</h2><div id="rest"></div></article>
+</div><div>
+<article><h2>声音</h2><div id="audio"></div><small id="volumeState"></small></article>
+<article><h2>桌面与启动</h2><div id="desk"></div><label><span>登录时启动</span><input type="checkbox" id="login"></label>
+<small id="mouseState"></small></article>
+<article><h2>Cat · Windows x64</h2><button id="check">检查更新</button> <button id="exit">退出 Cat</button></article>
+</div></div>
+</main><script src="host.js"></script><script src="studio.js"></script><script src="check.js"></script></body></html>

@@ -1,0 +1,425 @@
+#include <windows.h>
+#include <dcomp.h>
+#include <dwmapi.h>
+#include <endpointvolume.h>
+#include <mmdeviceapi.h>
+#include <WebView2.h>
+#include <ids.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <wtsapi32.h>
+#include <strsafe.h>
+#include "pets.h"
+
+constexpr UINT TRAY=WM_APP+1,OPEN=TRAY+1,INFO=OPEN+1;
+constexpr wchar_t site[]=L"https://cat.internal/";
+struct View{
+ HWND h{};
+ ICoreWebView2Controller* controller{};
+ ICoreWebView2* web{};
+ bool ready=false,loading=false;
+ void send(PCWSTR json){if(ready&&web)web->PostWebMessageAsJson(json);}
+ void bounds(){if(controller){RECT r;GetClientRect(h,&r);controller->put_Bounds(r);}}
+ void close(){
+  ready=false;
+  if(controller){controller->Close();controller->Release();controller=nullptr;}
+  if(web){web->Release();web=nullptr;}
+ }
+} desk,ui;
+ICoreWebView2Environment* env;
+IDCompositionDevice* comp;
+IDCompositionTarget* target;
+IDCompositionVisual* root;
+IMMDeviceEnumerator* devices;
+IAudioEndpointVolume* output;
+NOTIFYICONDATAW tray{};
+UINT taskbar;
+WCHAR path[MAX_PATH],exe[MAX_PATH],data[MAX_PATH],page[32]=L"play";
+bool pendingTab,testing,quiet,mouseOK,active,paused,toy,locked,opened,enabled=true;
+int coat;
+HMONITOR monitor;
+POINT previous={LONG_MIN,LONG_MIN};
+void show(PCWSTR tab);
+void sample(PCWSTR action=L"",int dx=0,int dy=0);
+void report(PCWSTR text){
+ if(!testing)return;
+ FILE* f=_wfopen(L"selfcheck.txt",L"a");
+ if(f){fprintf(f,"%ls\n",text);fclose(f);}
+}
+void fail(PCWSTR text,HRESULT hr){
+ wchar_t buf[512];StringCchPrintfW(buf,512,L"%s (0x%08X)",text,(unsigned)hr);
+ if(testing)report(L"FAIL WebView2 or Windows initialization");
+ else MessageBoxW(nullptr,buf,L"Cat",MB_ICONERROR);
+ PostQuitMessage(1);
+}
+#define CHECK(expr) do{HRESULT result_=(expr);if(FAILED(result_)){fail(L"Cat 无法初始化 WebView2 或桌面合成",result_);return result_;}}while(0)
+// All callbacks have process lifetime and execute on the STA window thread.
+template<class I,class A,class B> struct Handler final:I {
+ using Fn=HRESULT(*)(A,B);
+ Fn fn;
+ Handler(Fn f):fn(f){}
+ HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override{
+  if(!out)return E_POINTER;
+  *out=nullptr;
+  if(id!=IID_IUnknown&&id!=__uuidof(I))return E_NOINTERFACE;
+  *out=static_cast<I*>(this);AddRef();return S_OK;
+ }
+ ULONG STDMETHODCALLTYPE AddRef()override{return 2;}
+ ULONG STDMETHODCALLTYPE Release()override{return 1;}
+ HRESULT STDMETHODCALLTYPE Invoke(A a,B b)override{return fn(a,b);}
+};
+bool startup(int set=-1){
+ const auto key=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+ wchar_t cmd[MAX_PATH+32],v[MAX_PATH+32];DWORD n=sizeof(v);
+ StringCchPrintfW(cmd,ARRAYSIZE(cmd),L"\"%s\" --tray",exe);
+ if(set==1)RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Cat",REG_SZ,cmd,(lstrlenW(cmd)+1)*2);
+ if(set==0)RegDeleteKeyValueW(HKEY_CURRENT_USER,key,L"Cat");
+ return RegGetValueW(HKEY_CURRENT_USER,key,L"Cat",RRF_RT_REG_SZ,nullptr,v,&n)==ERROR_SUCCESS&&!lstrcmpiW(v,cmd);
+}
+void hardware(){
+ wchar_t m[180];
+ StringCchPrintfW(m,180,L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s}}",
+ testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",startup()?L"true":L"false");
+ desk.send(m);
+}
+void volume(){
+ static ULONGLONG retry,last;
+ static float prev=-1;
+ const auto now=GetTickCount64();
+ if(!devices||testing||locked||paused||!enabled){prev=-1;return;}
+ if(now>=retry){
+  retry=now+4000;
+  IMMDevice* dev=nullptr;
+  bool had=output;
+  if(output){output->Release();output=nullptr;}
+  if(SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&dev))){
+   dev->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,(void**)&output);
+   dev->Release();
+  }
+  if(had!=bool(output)){prev=-1;hardware();}
+ }
+ if(!output)return;
+ float v;BOOL mute;
+ if(FAILED(output->GetMasterVolumeLevelScalar(&v))||FAILED(output->GetMute(&mute))){
+  output->Release();output=nullptr;prev=-1;hardware();return;
+ }
+ if(mute)v=0;
+ if(prev>=0&&(v-prev>.0001f||prev-v>.0001f)&&now-last>=180){
+  desk.send(v>prev?L"{\"voice\":1}":L"{\"voice\":0}");last=now;
+ }
+ prev=v;
+}
+void sample(PCWSTR action,int dx,int dy){
+ if(!active||locked)return;
+ POINT p;if(!GetCursorPos(&p))return;
+ if(!*action&&p.x==previous.x&&p.y==previous.y)return;
+ previous=p;
+ HMONITOR next=MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
+ MONITORINFO info{sizeof(info)};if(!GetMonitorInfoW(next,&info))return;
+ RECT r=info.rcMonitor;bool change=next!=monitor;
+ if(change){
+  monitor=next;
+  SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE);
+  desk.bounds();desk.controller->NotifyParentWindowPositionChanged();
+ }
+ UINT dpi=GetDpiForWindow(desk.h);
+ wchar_t m[200];
+ StringCchPrintfW(m,200,L"{\"point\":[%.3f,%.3f,\"%s\",%d,%d],\"screen\":%d}",
+  (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change);
+ desk.send(m);
+}
+void raw(LPARAM l){
+ RAWINPUT r{};UINT size=sizeof(r);
+ if(GetRawInputData((HRAWINPUT)l,RID_INPUT,&r,&size,sizeof(RAWINPUTHEADER))==(UINT)-1||r.header.dwType!=RIM_TYPEMOUSE)return;
+ const auto f=r.data.mouse.usButtonFlags;
+ const auto d=(SHORT)r.data.mouse.usButtonData;
+ if(f&RI_MOUSE_LEFT_BUTTON_DOWN)sample(L"left");
+ if(f&RI_MOUSE_LEFT_BUTTON_UP)sample(L"up");
+ if(f&RI_MOUSE_RIGHT_BUTTON_DOWN)sample(L"right");
+ if(f&RI_MOUSE_MIDDLE_BUTTON_DOWN)sample(L"both");
+ if(f&RI_MOUSE_WHEEL)sample(L"scroll",0,d);
+ if(f&RI_MOUSE_HWHEEL)sample(L"scroll",d,0);
+}
+void tab(){
+ wchar_t m[64];StringCchPrintfW(m,64,L"{\"page\":\"%s\"}",page);ui.send(m);
+}
+void message(bool main,PCWSTR s){
+ if(!lstrcmpW(s,L"ready")){
+  (main?desk:ui).ready=true;
+  if(!main)pendingTab=true;
+  hardware();
+  if(main){if(!quiet)PostMessageW(desk.h,OPEN,0,0);}
+  return;
+ }
+ if(testing&&(!lstrcmpW(s,L"passed")||!lstrcmpW(s,L"failed"))){
+  static int mask;
+  if(*s&&s[0]==L'f'){report(L"FAIL renderer");PostQuitMessage(1);return;}
+  mask|=main?1:2;
+  report(main?L"Desktop passed":L"Studio passed");
+  if(mask==3){report(mouseOK?L"PASS":L"FAIL raw input");PostQuitMessage(mouseOK?0:1);}
+  return;
+ }
+ if(main){
+  if(!wcsncmp(s,L"sync:",5)){
+   ui.send(s+5);
+   if(ui.ready&&pendingTab){tab();pendingTab=false;}
+  }else if(!wcsncmp(s,L"flags:",6)&&wcslen(s)>11){
+   bool on=s[6]=='1';enabled=s[7]=='1';paused=s[8]=='1';toy=s[9]=='1';
+   for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
+   if(active!=on){
+    active=on;
+    desk.controller->put_IsVisible(on);
+    if(on){previous.x=LONG_MIN;sample();}
+    ShowWindow(desk.h,on?SW_SHOWNOACTIVATE:SW_HIDE);
+   }
+  }else if(!wcsncmp(s,L"fps:",4)){
+   StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);tray.uFlags=NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);
+  }else if(!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
+   PostMessageW(desk.h,INFO,*s,0);
+ }else{
+  if(!wcsncmp(s,L"settings:",9)&&wcslen(s)<400){
+   wchar_t m[450];StringCchPrintfW(m,450,L"{\"settings\":%s}",s+9);desk.send(m);
+  }else if(!wcsncmp(s,L"inside:",7)&&!testing)
+    desk.send(s[7]=='t'?L"{\"inside\":true}":L"{\"inside\":false}");
+  else if(!wcsncmp(s,L"login:",6)&&!testing){startup(s[6]=='t');hardware();}
+  else if(!lstrcmpW(s,L"updates"))desk.send(L"{\"command\":\"updates\"}");
+  else if(!lstrcmpW(s,L"quit"))PostQuitMessage(0);
+ }
+}
+using Web=ICoreWebView2*;
+Handler<ICoreWebView2WebMessageReceivedEventHandler,Web,ICoreWebView2WebMessageReceivedEventArgs*> receiver(
+ [](Web src,ICoreWebView2WebMessageReceivedEventArgs* args)->HRESULT{
+  LPWSTR origin=nullptr,s=nullptr;
+  bool main=src==desk.web;
+  if(SUCCEEDED(args->get_Source(&origin))&&origin&&
+    !lstrcmpW(origin,main?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html")&&
+    SUCCEEDED(args->TryGetWebMessageAsString(&s))&&s)message(main,s);
+  CoTaskMemFree(origin);CoTaskMemFree(s);return S_OK;
+ });
+Handler<ICoreWebView2NavigationStartingEventHandler,Web,ICoreWebView2NavigationStartingEventArgs*> navigation(
+ [](Web src,ICoreWebView2NavigationStartingEventArgs* args)->HRESULT{
+  LPWSTR url=nullptr;
+  if(FAILED(args->get_Uri(&url))||!url||lstrcmpW(url,src==desk.web?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html"))args->put_Cancel(TRUE);
+  CoTaskMemFree(url);return S_OK;
+ });
+Handler<ICoreWebView2NewWindowRequestedEventHandler,Web,ICoreWebView2NewWindowRequestedEventArgs*> blockPopup(
+ [](Web,ICoreWebView2NewWindowRequestedEventArgs* args)->HRESULT{return args->put_Handled(TRUE);});
+HRESULT attach(View& v,ICoreWebView2Controller* c){
+ v.controller=c;c->AddRef();v.loading=false;
+ CHECK(c->get_CoreWebView2(&v.web));
+ ICoreWebView2_3* folders=nullptr;
+ CHECK(v.web->QueryInterface(IID_PPV_ARGS(&folders)));
+ CHECK(folders->SetVirtualHostNameToFolderMapping(L"cat.internal",path,COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY));
+ folders->Release();
+ ICoreWebView2Settings* settings=nullptr;
+ CHECK(v.web->get_Settings(&settings));
+ settings->put_AreDefaultContextMenusEnabled(FALSE);
+ settings->put_AreDevToolsEnabled(FALSE);
+ settings->put_AreHostObjectsAllowed(FALSE);
+ settings->put_IsZoomControlEnabled(FALSE);
+ settings->put_IsStatusBarEnabled(FALSE);
+ settings->Release();
+ EventRegistrationToken token{};
+ CHECK(v.web->add_WebMessageReceived(&receiver,&token));
+ CHECK(v.web->add_NavigationStarting(&navigation,&token));
+ CHECK(v.web->add_NewWindowRequested(&blockPopup,&token));
+ v.bounds();
+ c->put_IsVisible(&v==&ui);
+ CHECK(v.web->Navigate(&v==&desk?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html"));
+ return S_OK;
+}
+Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,HRESULT,ICoreWebView2Controller*> studioReady(
+ [](HRESULT hr,ICoreWebView2Controller* c)->HRESULT{
+  CHECK(hr);
+  if(!opened){ui.loading=false;c->Close();return S_OK;}
+  return attach(ui,c);
+ });
+void show(PCWSTR name){
+ StringCchCopyW(page,32,name);
+ opened=true;
+ ShowWindow(ui.h,IsIconic(ui.h)?SW_RESTORE:SW_SHOW);
+ SetForegroundWindow(ui.h);
+ if(ui.ready)tab();
+ if(!ui.controller&&!ui.loading&&env){
+  ui.loading=true;
+  HRESULT h=env->CreateCoreWebView2Controller(ui.h,&studioReady);
+  if(FAILED(h))fail(L"无法打开 Cat 面板",h);
+ }
+}
+Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*> desktopReady(
+ [](HRESULT hr,ICoreWebView2CompositionController* cc)->HRESULT{
+  CHECK(hr);
+  ICoreWebView2Controller* c=nullptr;
+  CHECK(cc->QueryInterface(IID_PPV_ARGS(&c)));
+  ICoreWebView2Controller2* colors=nullptr;
+  CHECK(cc->QueryInterface(IID_PPV_ARGS(&colors)));
+  CHECK(colors->put_DefaultBackgroundColor({0,0,0,0}));
+  colors->Release();
+  CHECK(cc->put_RootVisualTarget(root));CHECK(comp->Commit());
+  auto result=attach(desk,c);c->Release();return result;
+ });
+Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*> environmentReady(
+ [](HRESULT hr,ICoreWebView2Environment* e)->HRESULT{
+  CHECK(hr);
+  env=e;env->AddRef();
+  ICoreWebView2Environment3* e3=nullptr;
+  CHECK(e->QueryInterface(IID_PPV_ARGS(&e3)));
+  CHECK(DCompositionCreateDevice(nullptr,IID_PPV_ARGS(&comp)));
+  CHECK(comp->CreateTargetForHwnd(desk.h,TRUE,&target));
+  CHECK(comp->CreateVisual(&root));CHECK(target->SetRoot(root));
+  CHECK(e3->CreateCoreWebView2CompositionController(desk.h,&desktopReady));
+  e3->Release();return S_OK;
+ });
+void menu(){
+ HMENU m=CreatePopupMenu(),pets=CreatePopupMenu();
+ AppendMenuW(m,0,1,L"打开试玩场");
+ AppendMenuW(m,0,2,L"动作图鉴");
+ AppendMenuW(m,0,3,L"动作原理");
+ appendPets(pets,coat);AppendMenuW(m,MF_POPUP,(UINT_PTR)pets,L"选择宠物");
+ AppendMenuW(m,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(m,0,4,paused?L"继续桌面互动":L"暂停桌面互动");
+ AppendMenuW(m,0,5,toy?L"收起毛线球":L"放出毛线球");
+ AppendMenuW(m,0,6,L"叫一声");
+ AppendMenuW(m,0,7,enabled?L"静音":L"打开音效");
+ AppendMenuW(m,MF_SEPARATOR,0,nullptr);
+ AppendMenuW(m,0,8,L"设置");
+ AppendMenuW(m,0,9,L"检查更新…");
+ AppendMenuW(m,0,10,L"退出 Cat");
+ POINT p;GetCursorPos(&p);SetForegroundWindow(ui.h);
+ int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,ui.h,nullptr);
+ DestroyMenu(m);PostMessageW(ui.h,WM_NULL,0,0);
+ switch(id){
+  case 1:show(L"play");break;
+  case 2:show(L"sheet");break;
+  case 3:show(L"joints");break;
+  case 4:desk.send(L"{\"command\":\"pause\"}");break;
+  case 5:desk.send(L"{\"command\":\"toy\"}");break;
+  case 6:desk.send(L"{\"voice\":1}");break;
+  case 7:desk.send(L"{\"command\":\"sound\"}");break;
+  case 8:show(L"settings");break;
+  case 9:desk.send(L"{\"command\":\"updates\"}");break;
+  case 10:PostQuitMessage(0);break;
+  default:if(id>=100&&id<100+(int)ARRAYSIZE(coats)){
+   wchar_t v[128];StringCchPrintfW(v,128,L"{\"settings\":{\"coat\":\"%s\"}}",coats[id-100]);desk.send(v);
+  }
+ }
+}
+void addIcon(){
+ tray.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
+ Shell_NotifyIconW(NIM_ADD,&tray);
+}
+LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
+ const bool main=h==desk.h;
+ if(main&&msg==taskbar&&taskbar){addIcon();return 0;}
+ switch(msg){
+ case WM_NCHITTEST:if(main)return HTTRANSPARENT;break;
+ case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
+ case WM_SIZE:
+  if(main)desk.bounds();
+  else if(ui.controller){ui.controller->put_IsVisible(w!=SIZE_MINIMIZED);ui.bounds();}
+  if(w==SIZE_MINIMIZED&&!main)desk.send(L"{\"inside\":false}");
+  break;
+ case WM_ACTIVATE:
+  if(!main&&LOWORD(w)==WA_INACTIVE)desk.send(L"{\"inside\":false}");
+  break;
+ case WM_GETMINMAXINFO:
+  if(h==ui.h){auto p=(MINMAXINFO*)l;UINT dpi=GetDpiForWindow(h);p->ptMinTrackSize={MulDiv(860,dpi,96),MulDiv(670,dpi,96)};}
+  break;
+ case WM_DPICHANGED:
+  if(!main){
+   auto r=(RECT*)l;SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
+  }else previous.x=LONG_MIN;
+  return 0;
+ case WM_DISPLAYCHANGE:monitor=nullptr;previous.x=LONG_MIN;break;
+ case WM_MOVE:if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();break;
+ case WM_INPUT:if(main&&!testing&&active)raw(l);break;
+ case WM_WTSSESSION_CHANGE:
+  if(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK){
+   locked=w==WTS_SESSION_LOCK;
+   desk.send(locked?L"{\"locked\":true}":L"{\"locked\":false}");
+  }
+  return 0;
+ case WM_TIMER:
+  if(w==1&&!testing)sample();
+  if(w==2)volume();
+  if(w==3){report(L"FAIL timeout");PostQuitMessage(1);}
+  return 0;
+ case OPEN:if(env)show(L"play");return 0;
+ case INFO:{
+  auto text=w=='n'?L"发现新版 Cat，是否打开发布页？":w=='c'?L"目前没有更新的 Windows 版。是否查看发布页？":L"暂时无法检查更新。是否打开发布页？";
+  if(MessageBoxW(ui.h,text,L"Cat",MB_YESNO)==IDYES)
+    ShellExecuteW(nullptr,L"open",L"https://github.com/mucijinchen/Cat/releases",nullptr,nullptr,SW_SHOW);
+  return 0;}
+ case TRAY:
+  if(l==WM_LBUTTONUP)show(L"play");
+  if(l==WM_RBUTTONUP)menu();
+  return 0;
+ case WM_CLOSE:
+  if(main)PostQuitMessage(0);
+  else{opened=false;ShowWindow(h,SW_HIDE);ui.close();desk.send(L"{\"inside\":false}");}
+  return 0;
+ }
+ return DefWindowProcW(h,msg,w,l);
+}
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
+ testing=!lstrcmpW(cmd,L"--self-check");quiet=!lstrcmpW(cmd,L"--tray");
+ if(testing){FILE* f=_wfopen(L"selfcheck.txt",L"w");if(f)fclose(f);report(L"Cat Win32 + WebView2");}
+ SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+ if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))return 1;
+ const wchar_t* cls=testing?L"Cat.Win32.Check":L"Cat.Win32.Desktop";
+ HANDLE mutex=CreateMutexW(nullptr,FALSE,cls);
+ if(mutex&&GetLastError()==ERROR_ALREADY_EXISTS){HWND other=FindWindowW(cls,L"Cat Overlay");if(other)PostMessageW(other,OPEN,0,0);return 0;}
+ if(GetModuleFileNameW(nullptr,exe,MAX_PATH)>=MAX_PATH-24){fail(L"请将 Cat 解压至较短的目录",E_INVALIDARG);return 1;}
+ StringCchCopyW(path,MAX_PATH,exe);PathRemoveFileSpecW(path);
+ wchar_t loader[MAX_PATH];PathCombineW(loader,path,L"WebView2Loader.dll");PathAppendW(path,L"web");
+ if(testing){
+  wchar_t tmp[MAX_PATH];GetTempPathW(MAX_PATH,tmp);StringCchPrintfW(data,MAX_PATH,L"%sCatTest-%lu",tmp,GetCurrentProcessId());
+ }else{
+  SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,data);PathAppendW(data,L"Cat");
+ }
+ CreateDirectoryW(data,nullptr);PathAppendW(data,L"WebView2");
+ SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",L"--autoplay-policy=no-user-gesture-required");
+ auto module=LoadLibraryExW(loader,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+ auto create=module?(decltype(&CreateCoreWebView2EnvironmentWithOptions))GetProcAddress(module,"CreateCoreWebView2EnvironmentWithOptions"):nullptr;
+ if(!create){fail(L"请完整解压 Cat，缺少 WebView2Loader.dll",E_FAIL);return 1;}
+ WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=cls;
+ wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
+ RegisterClassW(&wc);
+ desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
+  cls,L"Cat Overlay",WS_POPUP,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
+ MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
+ SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA);
+ int dpi=GetDpiForSystem();
+ RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
+ auto min=[](int a,int b){return a<b?a:b;};
+ int width=min(MulDiv(1030,dpi,96),area.right-area.left),height=min(MulDiv(792,dpi,96),area.bottom-area.top);
+ ui.h=CreateWindowExW(0,cls,L"Cat",WS_OVERLAPPEDWINDOW,(area.left+area.right-width)/2,(area.top+area.bottom-height)/2,width,height,nullptr,nullptr,instance,nullptr);
+ if(!desk.h||!ui.h){fail(L"无法创建 Cat 窗口",E_FAIL);return 1;}
+ tray.cbSize=sizeof(tray);tray.hWnd=desk.h;tray.uID=1;tray.uCallbackMessage=TRAY;tray.hIcon=wc.hIcon;
+ StringCchCopyW(tray.szTip,128,L"Cat");taskbar=RegisterWindowMessageW(L"TaskbarCreated");
+ if(!testing)addIcon();
+ RAWINPUTDEVICE mouse{1,2,RIDEV_INPUTSINK,desk.h};
+ mouseOK=RegisterRawInputDevices(&mouse,1,sizeof(mouse));
+ WTSRegisterSessionNotification(desk.h,NOTIFY_FOR_THIS_SESSION);
+ if(!testing){
+  CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
+  volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,120,nullptr);
+ }else SetTimer(desk.h,3,60000,nullptr);
+ HRESULT hr=create(nullptr,data,nullptr,&environmentReady);
+ if(FAILED(hr)){
+  if(testing)report(L"FAIL WebView2 Runtime");
+  else if(MessageBoxW(nullptr,L"无法启动 WebView2。是否打开微软官方下载页安装或修复运行时？",L"Cat",MB_YESNO)==IDYES)
+    ShellExecuteW(nullptr,L"open",L"https://developer.microsoft.com/microsoft-edge/webview2/",nullptr,nullptr,SW_SHOW);
+  return 1;
+ }
+ MSG msg{};
+ while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ WTSUnRegisterSessionNotification(desk.h);
+ if(!testing)Shell_NotifyIconW(NIM_DELETE,&tray);
+ ui.close();desk.close();
+ if(root)root->Release();if(target)target->Release();if(comp)comp->Release();
+ if(env)env->Release();if(output)output->Release();if(devices)devices->Release();
+ DestroyWindow(ui.h);DestroyWindow(desk.h);CoUninitialize();CloseHandle(mutex);
+ return (int)msg.wParam;
+}

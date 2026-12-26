@@ -1,0 +1,80 @@
+// Only the trusted top-level documents receive the native message channel.
+(()=>{
+ const port=window.chrome?.webview;
+ if(!port||window!==window.top)return;
+ const post=s=>port.postMessage(s);
+ let receive;
+ window.catHost={receive:f=>{receive=f},send:(type,v)=>post(type+(v===undefined?'':':'+JSON.stringify(v)))};
+ if(!window.CatModels){
+   port.addEventListener('message',e=>receive(e.data));
+   return;
+ }
+ const animals=window.CatModels,{clean,tracker}=window.CatConfig;
+ let cfg=clean({},animals),initialized=false,active=false,inside=false,locked=false,toy=false,hardware={},last,holdTimer;
+ const motion=tracker(({x,y},action,dx,dy)=>receive({input:[x,y,action,dx,dy]}));
+ function publish(){
+   const pet=animals.find(a=>a.variants.some(p=>p.id===cfg.coat));
+   const state={...cfg,scale:cfg.size*.64/48*pet.scale,reduced:!cfg.fullRoll&&matchMedia('(prefers-reduced-motion: reduce)').matches,test:hardware.test};
+   const was=active;
+   active=!cfg.paused&&!locked&&!inside;
+   if(!active){
+     clearTimeout(holdTimer);motion.clear();last=null;
+     if(was)receive({stop:true});
+   }else{
+     receive({state});
+     if(last)receive({input:[last.x,last.y,'',0,0]});
+   }
+   post('flags:'+Number(active)+Number(cfg.audio)+Number(cfg.paused)+Number(toy)+':'+cfg.coat);
+   post('sync:'+JSON.stringify({...hardware,state,animals}));
+ }
+ function save(v){
+   cfg=clean({...cfg,...v},animals);
+   if(!hardware.test)try{localStorage.setItem('preferences',JSON.stringify({...cfg,paused:false}))}catch{}
+   publish();
+ }
+ async function update(manual){
+   try{
+     const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=20',{credentials:'omit',signal:AbortSignal.timeout(9000)});
+     if(!r.ok)throw Error();
+     const newer=(await r.json()).some(v=>!v.draft&&!v.prerelease&&v.tag_name.replace(/^v/,'').localeCompare('1.9.1','en',{numeric:true})>0&&v.assets.some(a=>/^Cat.*win.*x64.*zip$/i.test(a.name)));
+     if(newer||manual)post(newer?'newer':'current');
+   }catch{if(manual)post('offline')}
+ }
+ port.addEventListener('message',({data:m})=>{
+   if(m.hardware){
+     hardware=m.hardware;
+     if(!initialized){
+       initialized=true;
+       if(!hardware.test){
+         try{cfg=clean(JSON.parse(localStorage.getItem('preferences'))||{},animals)}catch{}
+         setTimeout(()=>{if(cfg.updates)update(false)},30000);
+         setInterval(()=>{if(cfg.updates)update(false)},86400000);
+       }
+     }
+     publish();
+   }
+   if(m.settings)save(m.settings);
+   if(m.command==='pause')save({paused:!cfg.paused});
+   if(m.command==='sound')save({audio:!cfg.audio});
+   if(m.command==='toy'){toy=!toy;receive({toy});publish()}
+   if(m.command==='updates')update(true);
+   if('inside'in m){inside=m.inside;publish()}
+   if('locked'in m){locked=m.locked;publish()}
+   if('voice'in m&&cfg.audio&&!locked&&!cfg.paused){
+     if(inside)post('sync:'+JSON.stringify({voice:m.voice}));else receive(m);
+   }
+   if(m.point&&active){
+     const [x,y,a,dx,dy]=m.point;
+     if(m.screen){motion.clear();clearTimeout(holdTimer);receive({stop:true});publish()}
+     const fresh=!last||m.screen;
+     last={x,y};
+     motion.step(last,a,dx,dy);
+     if(a==='left'){
+       clearTimeout(holdTimer);
+       holdTimer=setTimeout(()=>{if(last&&motion.pressed())motion.step(last)},230);
+     }
+     if(a==='up')clearTimeout(holdTimer);
+     if(fresh&&toy)receive({toy});
+   }
+ });
+})();
