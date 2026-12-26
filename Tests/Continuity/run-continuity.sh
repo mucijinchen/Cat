@@ -25,17 +25,39 @@ cases=(spin+focus spin+full run+focus run+full spin+hold run+hold)
 if (( activation )); then cases=(spin+focus run+focus spin+full run+hold); fi
 case "${CONTINUITY_CASE:-}" in
     '') ;;
+    comparison) cases=(reference+hold spin+hold run+hold) ;;
+    reference+hold) cases=(reference+hold) ;;
     held) cases=(spin+hold run+hold) ;;
     spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold) cases=("$CONTINUITY_CASE") ;;
     *) echo "Expected one of ${cases[*]}" >&2; exit 2 ;;
 esac
 
+if [[ "$activation" == 1 && "${cases[0]}" == reference+hold ]]; then
+    echo "Reference requires screen samples" >&2; exit 2
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/Cat-continuity.XXXXXXXX")
 echo "Continuity test files: $work"
 "$SWIFTC" "${flags[@]}" -O "$here/Stimulus.swift" -o "$work/Stimulus"
 "$SWIFTC" "${flags[@]}" -O "$here/Sampler.swift" -o "$work/SamplerA"
 "$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
+if [[ "${cases[0]}" == reference+hold ]]; then
+    ref="$work/Reference.app/Contents"
+    mkdir -p "$ref/MacOS"
+    cat > "$ref/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.march.CatReference</string>
+<key>CFBundleExecutable</key><string>Reference</string>
+<key>CFBundleName</key><string>CatReference</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+    "$SWIFTC" "${flags[@]}" -O "$here/Reference.swift" -o "$ref/MacOS/Reference"
+    codesign --force --sign - --timestamp=none "$work/Reference.app"
+fi
 
 wait_for() {
     local i
@@ -81,19 +103,24 @@ run_case() (
     else echo "Testing $1 (peer=$peer, action image gap limit=${action_limit}ms)"; fi
     mkdir "$work/$1"
     cd "$work/$1"
-    ditto -x -k "$archive" .
-    codesign --verify --strict --deep Cat.app
-    {
-        printf '\n;window.continuityMode="%s";\n' "$mode"
-        if [[ "$1" == spin+focus ]]; then echo 'window.delaySurface = true;'; fi
-        cat "$here/exercise.js"
-    } >> Cat.app/Contents/Resources/measure.js
-    codesign --force --sign - --timestamp=none Cat.app
-    codesign --verify --strict --deep Cat.app
-
+    if [[ "$mode" != reference ]]; then
+        ditto -x -k "$archive" .
+        codesign --verify --strict --deep Cat.app
+        {
+            printf '\n;window.continuityMode="%s";\n' "$mode"
+            if [[ "$1" == spin+focus ]]; then echo 'window.delaySurface = true;'; fi
+            cat "$here/exercise.js"
+        } >> Cat.app/Contents/Resources/measure.js
+        codesign --force --sign - --timestamp=none Cat.app
+        codesign --verify --strict --deep Cat.app
+    fi
     "$work/Stimulus" > stationary.log 2>&1 & a=$!
-    ./Cat.app/Contents/MacOS/Cat --measure --measure-layer -OpenedStudio.v1 YES -AutoUpdateCheck NO \
-        -MuciCat.Settings.v1 test > cat.log 2>&1 & catpid=$!
+    if [[ "$mode" == reference ]]; then
+        "$work/Reference.app/Contents/MacOS/Reference" > cat.log 2>&1 & catpid=$!
+    else
+        ./Cat.app/Contents/MacOS/Cat --measure --measure-layer -OpenedStudio.v1 YES -AutoUpdateCheck NO \
+            -MuciCat.Settings.v1 test > cat.log 2>&1 & catpid=$!
+    fi
     wait_for cat.log "sample continuity active $mode" "$catpid"
     sleep 0.7
     if (( activation )); then
@@ -104,21 +131,23 @@ run_case() (
         echo "AppKit transitions verified (no screen metrics)"
         exit 0
     fi
+    "$work/Stimulus" "$stimulus" "$a" --armed > cues.log 2>&1 & b=$!
+    wait_for cues.log "armed" "$b"
     # Dispatch order does not imply attachment order. On a cold launch
     # the second executable can beat the first by hundreds of milliseconds.
     # Let the independent stream deliver foreground pixels before asking
     # WindowServer for a second stream, and keep the complete warm-up logs.
-    "$work/SamplerB" "$peer" "$catpid" "$((duration+1))" > peer.log 2>&1 & second=$!
+    "$work/SamplerB" "$peer" "$catpid" "$((duration+2))" "$mode" > peer.log 2>&1 & second=$!
     wait_for peer.log 'pixels ready' "$second"
     sleep 0.12
-    "$work/SamplerA" live "$catpid" "$duration" > main.log 2>&1 & first=$!
+    "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
     wait_for main.log 'pixels ready' "$first"
     wait_for peer.log ' started ' "$second"
     # Protect the first activation against cold WebKit, signing and
     # capture start-up. This wait is outside the stimulus. Both streams
     # still have to bracket all actions including the final window exit.
     sleep 1.25
-    "$work/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
+    kill -USR1 "$b"
     wait "$b"; b=
     local pid
     for pid in "$first" "$second" "$catpid"; do

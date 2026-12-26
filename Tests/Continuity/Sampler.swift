@@ -203,15 +203,16 @@ let listener = NSWorkspace.shared.notificationCenter.addObserver(
 // Capture must keep running when its test app loses foreground status.
 let activity = ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason:"Measure Cat window continuity")
 let args = CommandLine.arguments
-guard args.count == 4, ["live", "window"].contains(args[1]), let pid = Int32(args[2]), let duration = Double(args[3]),
+guard args.count == 5, ["spin","run","reference"].contains(args[4]), ["live", "window"].contains(args[1]), let pid = Int32(args[2]), let duration = Double(args[3]),
       (1...60).contains(duration) else {exit(2)}
+let expectedBundle = args[4] == "reference" ? "local.march.CatReference" : "local.march.MuciCat"
 var capture: SCStream?
 Task { @MainActor in
     do {
         func locate() async throws -> (SCWindow, SCDisplay)? {
             let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
             guard let window = content.windows.first(where:{
-                $0.owningApplication?.processID==pid && $0.owningApplication?.bundleIdentifier=="local.march.MuciCat"
+                $0.owningApplication?.processID==pid && $0.owningApplication?.bundleIdentifier==expectedBundle
                     && $0.frame.width>500 && $0.windowLayer>1200
             }), let display = content.displays.max(by:{
                 $0.frame.intersection(window.frame).width < $1.frame.intersection(window.frame).width
@@ -242,13 +243,14 @@ Task { @MainActor in
         link?.add(to:.main,forMode:.common)
         defer { link?.invalidate() }
         let config = SCStreamConfiguration()
-        // Downsample at the source. The transparent overlay covers a
-        // Retina display but the test only needs motion and alpha, not
-        // a full-resolution bitmap. Keep the complete field of view.
+        // Avoid an extra GPU rescale pass for small, single-density
+        // virtual screens. For larger displays reduce the pixel count
+        // at the source. Both paths include the complete field of view.
         config.captureResolution = .nominal
         config.ignoreShadowsSingleWindow = true
         config.ignoreShadowsDisplay = true
-        let divisor = independent ? 5 : 4
+        let small = display.width <= 1280 && display.height <= 900 && (screen?.backingScaleFactor ?? 2) == 1
+        let divisor = small ? 1 : (independent ? 5 : 4)
         config.width = display.width/divisor
         config.height = display.height/divisor
         config.showsCursor = false

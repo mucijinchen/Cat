@@ -33,8 +33,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: .build/Cat.app/Contents/MacOS/Cat --self-check -CatUseAppKitSpaces YES
   continuity:
-    runs-on: macos-latest
-    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,7 +50,7 @@ jobs:
         run: |
           if swift -e 'import CoreGraphics; import Darwin; exit(CGPreflightScreenCaptureAccess() ? 0 : 1)'; then
             export CONTINUITY_REPORT="$RUNNER_TEMP/continuity"
-            CONTINUITY_CASE=held bash Tests/Continuity/run-continuity.sh
+            CONTINUITY_CASE=comparison bash Tests/Continuity/run-continuity.sh
           else
             echo "Hosted capture unavailable. Cannot verify image timing."
             exit 1
@@ -54,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: cat-frame-timing
+          name: cat-frame-timing-${{ matrix.runner }}
           path: ${{ runner.temp }}/continuity
           if-no-files-found: error
           retention-days: 3

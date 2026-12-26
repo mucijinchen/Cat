@@ -102,7 +102,10 @@
         const buffer = spin.buffer;
         if (buffer.width !== canvas.width) buffer.width = canvas.width;
         if (buffer.height !== canvas.height) buffer.height = canvas.height;
-        const g = buffer.getContext('2d');
+        // Every predicted pose is read back for native playback. Hint
+        // CPU residency only for this detached export surface, leaving
+        // the visible desktop canvas on its normal rendering path.
+        const g = buffer.getContext('2d',{willReadFrequently:true});
         if (!g) return stopSpin();
         let sent = 0;
         while ((spin.step+1)/60 <= limit && sent < 3) {
