@@ -38,6 +38,10 @@ jobs:
           "ZIG=$env:RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" >> $env:GITHUB_ENV
       - name: Check inputs and package Cat
         run: |
+          & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/input-test.cpp -o input-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\input-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/build.mjs

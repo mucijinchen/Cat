@@ -23,7 +23,12 @@ const sound = (() => {
     on = v && !!window.AudioContext;
     if (!on) { reset(); if (ctx) ctx.suspend(); return; }
     if (!ctx) {
-      ctx = new AudioContext();
+      // A Windows CI worker may have no output device. Exercise the real
+      // graph with Chromium's silent sink and inspect samples before the gain.
+      if (test && window.chrome?.webview) {
+        try { ctx = new AudioContext({sinkId:{type:'none'}}); } catch {}
+      }
+      if (!ctx) ctx = new AudioContext();
       master = ctx.createGain(); master.gain.value = mutedTest ? 0 : volume;
       meter = ctx.createAnalyser(); meter.fftSize = 2048;
       meter.connect(master).connect(ctx.destination);
@@ -68,6 +73,7 @@ const sound = (() => {
   let request = 0;
   function meow(loud) {
     if (!on) return;
+    if (ctx.state!=='running') ctx.resume();
     const id=++request, coat=CatRig.coat, delay=(mine().wait||0)*1000;
     const deadline=performance.now()+delay+420;
     function attempt() {

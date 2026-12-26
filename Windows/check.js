@@ -17,6 +17,7 @@
     await until(()=>!!cat);
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
     await until(()=>sound.diagnostics().decoded===43);
+    log('Audio '+JSON.stringify(sound.diagnostics()));
     const probe=s=>chrome.webview.postMessage('probe:'+s);
     const render=CatRig.draw,rows=[];
     CatRig.draw=(c,p,o)=>{
@@ -46,7 +47,9 @@
     await wait(1400);
     const voices=[];cat.on('meow',m=>voices.push(m.loud));
     probe('louder');await until(()=>cat.state==='meow'&&voices.length===1);
+    await until(()=>sound.diagnostics().peak>0);
     await wait(850);probe('softer');await until(()=>voices.length===2);
+    await until(()=>sound.diagnostics().peak>0);
     if(voices.join(',')!=='1,0')throw Error('voice direction');
     log('43 decoded, volume up/down OK, muted='+sound.diagnostics().muted);
    }else{
