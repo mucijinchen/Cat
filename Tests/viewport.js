@@ -327,3 +327,67 @@ function motion(d) {
     checkPixels(d.canvas,2);checkPixels(d.ball,2);
 }
 console.log('PASS bounded native travel, reversal, stop, toys, motion settings, alignment and WebView2');
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    let paints=0;
+    d.canvas.toDataURL=()=>{paints++;return 'data:image/png;base64,AA=='};
+    d.input(320,240);
+    d.tick();
+    assert.equal(paints,0);
+    d.run("cat.trigger('spinFall')");
+    assert.equal(d.tick().state,'spinFall');
+    for(let i=0;i<92;i++) d.tick();
+    const before=paints;
+    d.tick(106);
+    assert.equal(paints-before,6);
+    assert.deepEqual(d.pending(),[true,true]);
+    const frames=d.messages.filter(s=>s.startsWith('spin ') && s!=='spin off');
+    const times=frames.slice(-7).map(m=>Number(m.split(' ')[1]));
+    assert.ok(times.slice(1).every((t,i)=>t>times[i] && t-times[i]<.025));
+    d.w.desktopOptions({reduced:true});
+    assert.equal(d.messages.at(-1),'spin off');
+    d.tick();
+    assert.equal(paints,before+6);
+    d.w.desktopOptions({reduced:false});
+    d.tick();
+    assert.ok(d.w.desktopSpin.active());
+    d.w.pinBall(true);
+    assert.equal(d.w.desktopSpin.active(),false);
+    d.w.pinBall(false);
+    d.tick();
+    d.w.muciStop();
+    assert.equal(d.w.desktopSpin.active(),false);
+    assert.deepEqual(d.pending(),[false,false]);
+    const other=desktop(true);
+    assert.equal(other.w.desktopSpin,undefined);
+}
+console.log('PASS isolated spin playback, bounded catch-up, cancellation and WebView2');
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciScale=.64;
+    d.input(310,240);
+    d.tick();
+    d.run("cat.trigger('spinFall')");
+    d.tick();
+    const original=d.run('cat');
+    d.w.muciStop(true);
+    assert.equal(d.run('cat'),null);
+    assert.deepEqual(d.pending(),[false,true]);
+    d.input(310,240);
+    assert.equal(d.run('cat'),original);
+    assert.equal(d.tick().state,'spinFall');
+    d.w.muciStop(true);
+    d.timeout();
+    assert.deepEqual(d.pending(),[false,false]);
+    d.input(310,240);
+    assert.notEqual(d.run('cat'),original);
+    d.run("cat.trigger('spinFall')");
+    d.tick();
+    const before=d.run('cat');
+    d.w.muciStop();
+    d.input(310,240);
+    assert.notEqual(d.run('cat'),before);
+}
+console.log('PASS immediate exclusion, short focus return, expiry and explicit stop');

@@ -1,0 +1,120 @@
+// ScreenCaptureKit observer for the disposable Cat test process only.
+// A different process owns the test windows and changes Spaces. No UI
+// work, file I/O or logging on the sample queue. No images are saved.
+import AppKit
+import ScreenCaptureKit
+import QuartzCore
+import CoreMedia
+
+let clock = CACurrentMediaTime()
+let wall = Date().timeIntervalSince1970*1000
+func ms() -> Double { (CACurrentMediaTime() - clock) * 1000 }
+func report(_ text:String) {
+    print(String(format:"%.2f ",ms())+text)
+    fflush(stdout)
+}
+
+struct Reading {
+    let entry: Double
+    let pts: Int
+    let status: Int
+    var end = 0.0
+    var opacity = 0, count = 0, hash:UInt32 = 0, alpha:UInt32 = 0
+    var left = Int.max, right = 0
+    func write() {
+        if end == 0 {
+            print(entry,"status",pts,status)
+        } else {
+            print(entry,"frame",pts,opacity,count,hash,alpha,left,right,entry,end)
+        }
+    }
+}
+
+final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
+    let queue = DispatchQueue(label:"cat.test.samples",qos:.userInteractive)
+    private var samples = [Reading]()
+    override init() { super.init(); samples.reserveCapacity(2400) }
+    func stream(_ stream:SCStream, didStopWithError error:Error) {
+        report("STOP "+error.localizedDescription)
+        exit(3)
+    }
+    func stream(_ stream:SCStream, didOutputSampleBuffer buffer:CMSampleBuffer, of type:SCStreamOutputType) {
+        let entry = ms()
+        guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else {return}
+        let pts = Int((buffer.presentationTimeStamp.seconds-clock)*1000)
+        let info = (CMSampleBufferGetSampleAttachmentsArray(buffer,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]])?.first
+        let status = info?[.status] as? Int ?? -1
+        var reading = Reading(entry:entry,pts:pts,status:status)
+        defer {samples.append(reading)}
+        guard status == SCFrameStatus.complete.rawValue || status == SCFrameStatus.started.rawValue,
+              let b = buffer.imageBuffer, CVPixelBufferLockBaseAddress(b,.readOnly)==kCVReturnSuccess else {return}
+        defer { CVPixelBufferUnlockBaseAddress(b,.readOnly) }
+        guard let address = CVPixelBufferGetBaseAddress(b) else {return}
+        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), stride = CVPixelBufferGetBytesPerRow(b)
+        for y in 0..<h {
+            let row = address.advanced(by:y*stride).assumingMemoryBound(to:UInt32.self)
+            for x in 0..<w {
+                let v = row[x], a = v >> 24
+                if a == 0 {continue}
+                reading.alpha = max(a,reading.alpha)
+                if a > 32 {
+                    reading.opacity += 1
+                    reading.left = min(x,reading.left)
+                    reading.right = max(x,reading.right)
+                }
+                reading.count += 1
+                reading.hash = (reading.hash &* 31) &+ v &+ UInt32(y*w+x)
+            }
+        }
+        reading.end = ms()
+    }
+    func write() {
+        let readings = queue.sync { samples }
+        for r in readings {r.write()}
+        report("end")
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let listener = NSWorkspace.shared.notificationCenter.addObserver(
+    forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main){_ in report("SPACE")}
+let sampler = Sampler()
+let args = CommandLine.arguments
+guard args.count == 4, let pid = Int32(args[2]), let duration = Double(args[3]),
+      (1...60).contains(duration) else {exit(2)}
+var capture: SCStream?
+Task { @MainActor in
+    do {
+        let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+        guard let window = content.windows.first(where:{
+            $0.owningApplication?.processID==pid && $0.owningApplication?.bundleIdentifier=="local.march.MuciCat"
+                && $0.frame.width>500 && $0.windowLayer>1200
+        }), let display = content.displays.max(by:{
+            $0.frame.intersection(window.frame).width < $1.frame.intersection(window.frame).width
+        }) else {report("STOP Cat overlay unavailable");exit(2)}
+        let filter = SCContentFilter(display:display,including:[window])
+        let config = SCStreamConfiguration()
+        config.width = display.width/2
+        config.height = display.height/2
+        config.showsCursor = false
+        config.shouldBeOpaque = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.minimumFrameInterval = CMTime(value:1,timescale:120)
+        config.backgroundColor = CGColor.clear
+        config.queueDepth = 8
+        let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
+        capture = stream
+        try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
+        try await stream.startCapture()
+        report("mode live base="+String(format:"%.3f",clock*1000))
+        report("wall "+String(format:"%.1f",wall))
+        report("started \(window.windowID) \(config.width)x\(config.height)")
+        try await Task.sleep(nanoseconds:UInt64(duration*1e9))
+        try await stream.stopCapture()
+        sampler.write()
+        exit(0)
+    } catch {report("STOP "+error.localizedDescription);exit(2)}
+}
+DispatchQueue.main.asyncAfter(deadline:.now()+duration+10){report("timeout");exit(3)}
+app.run()

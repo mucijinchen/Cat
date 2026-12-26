@@ -15,7 +15,29 @@
         // Keep any already clipped edge at the edge of the viewport.
         return Math.max(Math.min(0,ball+span-side), Math.min(Math.max(0,ball),d));
     }
-    if (!window.chrome?.webview) window.desktopMotion = (p,t) => {
+    // The stationary spin cannot rely on translation to cover a missed
+    // WebKit commit. Only the local pet bitmap goes to the Mac renderer.
+    let spinStart = null;
+    function stopSpin() {
+        if (spinStart !== null) report('spin off');
+        spinStart = null;
+    }
+    function sampleSpin(p,t) {
+        if (p.state !== 'spinFall' || reduced || marker || held || pinned || yarn ||
+            document.hidden !== false || !canvas.toDataURL) return stopSpin();
+        let url;
+        try { url = canvas.toDataURL(); } catch { return stopSpin(); }
+        if (!url.startsWith('data:image/png;base64,')) return stopSpin();
+        if (spinStart === null) spinStart = t;
+        report(['spin',(t-spinStart)/1000,CatClips.clips.spinFall.duration,p.originX,p.originY,ratio,
+            url.slice(url.indexOf(',')+1)].join(' '));
+    }
+    if (!window.chrome?.webview) {
+        window.desktopSpin = {active:() => spinStart !== null, sample:sampleSpin};
+        window.desktopMotion = moveSurface;
+    }
+    function moveSurface(p,t) {
+        sampleSpin(p,t);
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
         const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);
         const place = (node,a,b,correction) => {
@@ -47,16 +69,43 @@
             previous.dy = dy;
         }
         report(['motion',x,y,vx,vy,smooth ? 1 : 0].join(' '));
+    }
+    // A window closing can briefly activate an excluded application.
+    // Stop input, sound and drawing immediately. Keep just the stationary
+    // controller for a short return to the same display, never its bitmap.
+    let parked = null;
+    function forgetSpin() {
+        if (parked) clearTimeout(parked.timeout);
+        parked = null;
+    }
+    if (!window.chrome?.webview) window.resumeSpin = (scale) => {
+        const saved = parked;
+        forgetSpin();
+        if (!saved || saved.until < performance.now() || saved.scale !== scale ||
+            saved.width !== innerWidth || saved.height !== innerHeight) return;
+        cat = saved.controller;
+        last = performance.now();
+        recoverUntil = last+200;
+        nextFrame(last,false);
     };
     window.desktopOptions = options => {
+        forgetSpin();
+        stopSpin();
         previous = null;
         muciSettings(options);
         marker = options.debug;
         reduced = options.reduced;
     };
-    window.muciStop = () => {
+    window.muciStop = (transient = false) => {
+        forgetSpin();
+        if (transient && cat?.state === 'spinFall' && !pinned && !held && !yarn && !reduced) {
+            parked = {controller:cat, scale:window.muciScale, width:innerWidth, height:innerHeight,
+                      until:performance.now()+100, timeout:null};
+        }
+        stopSpin();
         previous = null;
         stopCat();
+        if (parked) parked.timeout = setTimeout(forgetSpin,100);
         pinned = false;
         reported = false;
         state = lastBox = null;
@@ -85,10 +134,11 @@
     }
     window.muciSpaceChanged = () => protectFrames(850);
     document.addEventListener?.('visibilitychange', () => {
-        if (document.hidden) previous = null;
+        if (document.hidden) { stopSpin(); previous = null; }
         else protectFrames(200);
     });
     window.pinBall = show => {
+        stopSpin();
         previous = null;
         pinned = show;
         lastBox = null;

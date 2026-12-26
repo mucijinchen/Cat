@@ -1,14 +1,20 @@
 # Cat
 
-**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.10 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.dmg)** · [macOS 1.9.10 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.10) · [English](#english)
+**[下载 Windows 1.9.7 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.7/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.9.11 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.11/Cat.dmg)** · [macOS 1.9.11 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.11) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
-## macOS 1.9.10 更新
+## macOS 1.9.11 更新
 
-左右切换桌面空间时，即使鼠标静止，Cat 也会在 WebKit 延迟绘制时补帧。行走或奔跑时，macOS 原生动画会在相邻位置之间平滑移动，减少画面恢复时的跳动。遇到短暂停绘，宠物可以沿原方向继续移动最多 20 点。开启「减少动态效果」或拖动毛线球时会停用这段位移。
+宠物在原地转晕倒地时，macOS 会短暂缓存并播放已绘制的姿势。切换应用或进入全屏时，即使 WebKit 短暂延迟，动作也能继续。恢复绘制后会补齐中间姿势，保持原有动作时长。暂停互动、拖动毛线球或开启「减少动态效果」时会停用缓存。
+
+转晕动作中段的画面最多比音效晚约 145 毫秒。切换到排除的应用会立即隐藏宠物、停止互动。若 100 毫秒内返回同一桌面，宠物可从刚才的转晕姿势继续。
+
+关闭前台应用时，macOS 偶尔会把焦点短暂交给登录进程。Cat 会立即停止接收鼠标输入，20 毫秒后复核焦点，避免在交接期间清空画面。锁屏、休眠、认证界面和用户指定的排除应用仍会立即隐藏宠物。
+
+全屏回归测试改为两路独立采样，分别统计画面停留和采样缺口。采样工具仅用于开发测试，安装包不会录屏。
 
 本次仅更新 macOS 版。Windows 安装版和便携版继续使用 1.9.7。
 
@@ -56,11 +62,11 @@ Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.zip)。
+1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.9.11/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.9.11/Cat.zip)。
 2. 如果已开启「登录时自动启动」且要更换安装位置，请先在旧版设置中关闭该选项，注销旧版登录项。点击菜单栏猫脸，选择「退出 Cat」。双击 **Cat.dmg**，将左侧的 **Cat** 拖到右侧的「应用程序」文件夹。升级时替换旧版。推出磁盘映像，再从「应用程序」打开 Cat。旧版偏好设置会保留。如需登录时自动启动，可在新版设置中重新开启。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
-为让宠物在空间切换时保持可见，Cat 1.9.10 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
+为让宠物在空间切换时保持可见，Cat 1.9.11 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
 
 如遇显示异常，可先从菜单栏退出 Cat，再在「终端」运行以下命令，仅本次启动禁用 SkyLight 悬浮层。下次正常打开 Cat 即可恢复默认行为。
 
@@ -77,7 +83,7 @@ open -a Cat --args -CatUseAppKitSpaces YES
 shasum -a 256 ~/Downloads/Cat.dmg
 ```
 
-`e6631da2042731f8010fac4b08b1ac3b753d6f5a3033fd9827544ba1bbaed6f3`
+`98ef3641a3d896e088d167e23b7dbcf543dcfa4c96adc162157c4db6d2a37f0e`
 
 </details>
 
@@ -88,7 +94,7 @@ shasum -a 256 ~/Downloads/Cat.dmg
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-`0d85f6c74cb750ac6a3a71215f0693ed2adf2e81a969c92a05059615f84d0a77`
+`371d3b626bc29a9df183e2bf2ce1eebbfec0065fc26862312983f87a4c030509`
 
 </details>
 
@@ -148,12 +154,12 @@ If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or 
 
 ### macOS
 
-1. [Download Cat.dmg 1.9.10](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.9.10](https://github.com/mucijinchen/Cat/releases/download/v1.9.10/Cat.zip) is also available.
+1. [Download Cat.dmg 1.9.11](https://github.com/mucijinchen/Cat/releases/download/v1.9.11/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.9.11](https://github.com/mucijinchen/Cat/releases/download/v1.9.11/Cat.zip) is also available.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
 
-Version 1.9.10 adds a fallback frame timer for macOS Spaces transitions, even when the pointer is still. Core Animation smooths the path between updates. During a brief rendering delay, it can carry a walking or running pet forward by up to 20 points. This motion is disabled with Reduce Motion or while dragging the yarn ball.
+Version 1.9.11 buffers a few rendered poses during the spin-and-fall animation. The native display clock keeps the sequence moving across brief WebKit delays and intermediate poses are filled in on recovery. The original clip duration is unchanged. Playback can lag the model by up to 145 ms in the middle of a spin. Excluded apps still hide the pet immediately. A return within 100 ms can resume the spin. When quitting an app briefly hands focus to the login process, Cat blocks pointer input and rechecks focus after 20 ms before hiding the overlay. Session locks, sleep, authentication agents and user exclusions still hide it immediately. The dual-stream capture tools are for development tests only and are excluded from the app.
 
 Cat uses a private macOS SkyLight API for its overlay. The API may change in future macOS releases. Cat falls back to standard AppKit windows if the API is unavailable. To use AppKit for one session, quit Cat and run `open -a Cat --args -CatUseAppKitSpaces YES` in Terminal. Launch Cat normally to restore the default.
 
@@ -190,3 +196,11 @@ open dist/Cat.app
 使用 `bash Scripts/build.sh --native` 仅构建本机架构。发布者可以同时提供 `CAT_SIGN_ID`（Developer ID Application 身份）和 `CAT_NOTARY_PROFILE`（本机钥匙串中的公证配置名）来签名、送审并装订公证票据。请勿将凭据提交至仓库。
 
 退出日常实例后，可运行 `dist/Cat.app/Contents/MacOS/Cat --measure` 查看每两秒的微移、翻滚和换向统计。每组依次为间隔数、总毫秒、最长毫秒及超过 25 毫秒的次数。
+
+### 应用切换与全屏回归测试
+
+可选的 `bash Tests/Continuity/run-continuity.sh` 在本机解压并重签一份临时测试副本，不会改动发布包。系统可能提示授予屏幕录制权限。它会在两扇测试窗口间切换焦点、进出全屏，运行时请保持桌面可见。测试轨迹与真实鼠标输入隔离，两路采样都只选择该副本的宠物窗口，记录时间、像素计数和画面哈希，不保存屏幕图像。
+
+四组测试分别把原地转晕和跑动与应用激活、全屏切换组合。转晕与激活的组合还会在测试副本中短暂保持旧画面，验证原生播放。可用 `CONTINUITY_CASE=spin+focus`、`spin+full`、`run+focus` 或 `run+full` 单独运行一组。设置 `CONTINUITY_KEEP=1` 可以保留临时副本和日志。
+
+两路按系统时钟对齐。测试副本还会分批报告自身的绘制时间，便于判断漏采期间画布是否仍在更新。绘制记录不能证明画面已显示，不计入采样覆盖率。相同图像的持续时间、两次画面变化的间隔和缺少图像样本的时间分别统计。缺样期间无法判断实际显示内容。空白画面、切换次数不足、两路共同缺样超过 90 毫秒或任一路超过 90 毫秒未检测到画面变化都会导致测试失败。

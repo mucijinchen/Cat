@@ -15,6 +15,14 @@ check(CatRelease.publicTag(URL(string:"https://github.com/mucijinchen/Cat/releas
 for bad in ["https://example.com/mucijinchen/Cat/releases/tag/v2.0.0","https://github.com/mucijinchen/Cat/releases/tag/v1.9.2-beta","https://github.com/mucijinchen/Other/releases/tag/v2.0.0"] {
     check(CatRelease.publicTag(URL(string:bad))==nil,"忽略非目标发布页")
 }
+let presentationTimes = (0...216).map { i in
+    Double(i)/60 + SpinPlayback.delay(Double(i)/216)
+}
+check(presentationTimes.first == 0 && presentationTimes.last == 3.6, "转晕启停时间不变")
+check(zip(presentationTimes,presentationTimes.dropFirst()).allSatisfy {
+    $1 > $0 && $1-$0 < 0.020
+}, "转晕播放时钟单调且平滑")
+check(SpinPlayback.delay(0.44) > 0.12 && SpinPlayback.delay(0.5) <= 0.145, "原地转晕中段的短时缓存有界")
 testSound(check)
 testSheetStep(check)
 let c = CatConfig()

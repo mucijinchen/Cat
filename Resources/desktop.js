@@ -99,11 +99,37 @@ function tick(now,recovered = false) {
     const tune=CatController.TUNE, wake=tune.wakePx;
     if (!freshMotion && (cat.state==='lieDown' || cat.state==='sleep')) tune.wakePx=Math.max(wake,3.5);
     freshMotion=false;
-    if (dt > .05) { dt /= 2; cat.update(dt,now); }
     let p;
-    try { p = cat.update(dt, now); }
+    try {
+        if (dt > .03 && cat.state === 'spinFall' && window.desktopSpin?.active()) {
+            // A late callback must not leave a hole later in the playback
+            // queue. Render real intermediate poses without replaying input,
+            // sound, or scheduling another animation loop.
+            const n = Math.min(6,Math.ceil(dt*60));
+            dt /= n;
+            for (let i=n-1; i>0; i--) {
+                const t = now-i*dt*1000;
+                const pose = cat.update(dt,t);
+                if (pose.state === 'spinFall') {
+                    paintCat(pose);
+                    window.desktopSpin.sample(pose,t);
+                }
+            }
+        } else if (dt > .05) { dt /= 2; cat.update(dt,now); }
+        p = cat.update(dt,now);
+    }
     finally { tune.wakePx=wake; }
     sound.frame(p.state);
+    paintCat(p);
+    drawYarn(p,dt,now);
+    window.desktopMotion?.(p,now);
+    if (!reported) {
+        reported = true;
+        webkit.messageHandlers.status.postMessage('drawn');
+    }
+    nextFrame(now,recovered);
+}
+function paintCat(p) {
     const ox=p.x-p.hotspot.x, oy=p.y-p.hotspot.y;
     const back = Math.min(.4,12*p.scale/(Math.hypot(ox,oy)||1))*(1-(p.grip?.g||0));
     p.x += ox*back; p.y += oy*back;
@@ -125,17 +151,11 @@ function tick(now,recovered = false) {
     ctx.translate(-x,-y);
     CatRig.draw(ctx,p.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,viewportWidth,viewportHeight]});
     ctx.restore();
-    drawYarn(p,dt,now);
-    window.desktopMotion?.(p,now);
-    if (!reported) {
-        reported = true;
-        webkit.messageHandlers.status.postMessage('drawn');
-    }
-    nextFrame(now,recovered);
 }
 function input(x,y,coat,scale,action,dx,dy) {
     const now = performance.now();
     CatRig.coat = coat;
+    if (!cat && CatClips.animal===CatRig.animal) window.resumeSpin?.(scale);
     if (cat && CatClips.animal!==CatRig.animal) stopCat();
     CatClips.animal=CatRig.animal;
     if (!cat) {

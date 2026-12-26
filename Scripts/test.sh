@@ -6,6 +6,7 @@ node Tests/audio-ready.js
 node Tests/parity.js
 node Tests/compare-overlay.js
 node Tests/viewport.js
+python3 -B Tests/Continuity/test_analyse_capture.py
 for src in Resources/*.js; do node --check "$src"; done
 sources=()
 for s in Sources/*.swift; do

@@ -90,6 +90,8 @@ final class DesktopController: NSObject {
   private var timer: CADisplayLink?
   private var overlaySpace: OverlaySpace?
   private var visibilityCheck: DispatchWorkItem?
+  private var loginCheck: DispatchWorkItem?
+  private let spin = SpinPlayback()
   private var lastFrameGuard = -Double.infinity
   var usesOverlaySpace: Bool { overlaySpace != nil }
   private var monitors = [Any]()
@@ -184,7 +186,7 @@ final class DesktopController: NSObject {
       d.protectFrames()
     }
     watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in
-      d.evaluateFocus()
+      d.evaluateFocus(activation:true)
       d.protectFrames()
     }
     watch(NSWorkspace.didLaunchApplicationNotification,ws) { d,note in
@@ -218,11 +220,38 @@ final class DesktopController: NSObject {
     web.send("window.muciScale=\(scale); desktopOptions(\(model.config.cursorOptions))")
   }
 
-  private func evaluateFocus() {
-      let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-      let shouldPause = model.config.excluded[app] != nil ||
-          ["com.apple.loginwindow","com.apple.SecurityAgent","com.apple.LocalAuthentication.UIAgent",
-           "com.apple.authorizationhost","com.apple.ScreenSaver.Engine"].contains(app)
+  private func evaluateFocus(activation: Bool = false) {
+      focusChanged(to:NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", activation:activation)
+  }
+  func focusChanged(to app:String, activation:Bool) {
+      let explicit = model.config.excluded[app] != nil
+      let login = app == "com.apple.loginwindow"
+      // Quitting the foreground app briefly hands focus to loginwindow
+      // (observed for 2–9 ms). Block input now, but do not tear down a
+      // live desktop layer during that handoff. A session lock, sleep,
+      // authentication UI or user exclusion never waits for this check.
+      if login && activation && !explicit && !paused && panel.isVisible &&
+          !toyVisible && pressOrigin == nil {
+          guard loginCheck == nil else { return }
+          wheel = ScrollBatch()
+          let check = DispatchWorkItem { [weak self] in
+              guard let self, self.loginCheck != nil else { return }
+              self.evaluateFocus()
+          }
+          loginCheck = check
+          DispatchQueue.main.asyncAfter(deadline:.now() + .milliseconds(20),execute:check)
+          return
+      }
+      applyExclusion(explicit || login ||
+          ["com.apple.SecurityAgent","com.apple.LocalAuthentication.UIAgent",
+           "com.apple.authorizationhost","com.apple.ScreenSaver.Engine"].contains(app))
+  }
+  private func cancelLoginCheck() {
+      loginCheck?.cancel()
+      loginCheck = nil
+  }
+  func applyExclusion(_ shouldPause: Bool) {
+      cancelLoginCheck()
       if excluded != shouldPause {
           excluded = shouldPause
           model.autoPaused = shouldPause
@@ -277,6 +306,7 @@ final class DesktopController: NSObject {
   }
 
   func restore() {
+    cancelLoginCheck()
     stopMotion()
     lastFrameGuard = -Double.infinity
     visibilityCheck?.cancel()
@@ -294,7 +324,10 @@ final class DesktopController: NSObject {
     fps = nil
 
     onReading(paused ? "Cat · 桌面互动已暂停" : "Cat")
-    if web.isReady { web.send("muciStop()") }
+    if web.isReady {
+      let transient = running && excluded && !model.paused && !model.insideLab && !locked && !sleeping
+      web.send(transient ? "muciStop(true)" : "muciStop()")
+    }
   }
 
   func stop() {
@@ -310,6 +343,7 @@ final class DesktopController: NSObject {
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
+    spin.display(web,now:CACurrentMediaTime())
     flushWheel()
     if testing { displayUpdates += 1 } else { move() }
   }
@@ -320,12 +354,12 @@ final class DesktopController: NSObject {
     web.send("CatRig.coat='\(coat)'; " + (happy ? "sound.preview()" : "sound.meow(1)"))
   }
   func meow(_ loud: Bool = true) {
-    guard running, !model.paused, !sleeping, !locked, !excluded else { return }
+    guard running, !model.paused, !sleeping, !locked, !excluded, loginCheck == nil else { return }
     if model.insideLab { model.lab?.volumeChanged(loud) }
     else { web.send("if(cat) cat.meow(\(loud ? 1 : 0))") }
   }
   private func event(_ e:NSEvent, global:Bool = false) {
-    guard !testing, !paused else { return }
+    guard !testing, !paused, loginCheck == nil else { return }
     if global && !confirmed {
       confirmed = true
       model.inputStatus = "已收到来自其他应用的鼠标事件。"
@@ -354,7 +388,7 @@ final class DesktopController: NSObject {
     _ action: String = "", _ dx: CGFloat = 0, _ dy: CGFloat = 0, at eventPoint: NSPoint? = nil,
     leftPressed: Bool? = nil, remap: Bool = false
   ) {
-    guard web.isReady, !paused else { return }
+    guard web.isReady, !paused, loginCheck == nil else { return }
     let p = eventPoint ?? NSEvent.mouseLocation
     let left = leftPressed ?? (NSEvent.pressedMouseButtons & 1 != 0)
     let wasDragging = dragging, wasHeld = longPress
@@ -445,7 +479,7 @@ final class DesktopController: NSObject {
   }
 
   func showToy() {
-    guard !paused else { return }
+    guard !paused, loginCheck == nil else { return }
     toyVisible = true
     web.send("pinBall(true)")
   }
@@ -459,6 +493,7 @@ final class DesktopController: NSObject {
   private var motionTarget: CGPoint?
 
   private func stopMotion() {
+    spin.stop(web)
     motionTarget = nil
     guard let layer = web.layer else { return }
     CATransaction.begin()
@@ -512,7 +547,11 @@ final class DesktopController: NSObject {
 
   private func received(_ info:String) {
     guard !paused else { return }
-    if info.hasPrefix("motion ") {
+    if info.hasPrefix("spin ") {
+      // Only accept frames produced by the current renderer. The JS
+      // side ends playback before showing or dragging the ball.
+      spin.accept(info,in:web)
+    } else if info.hasPrefix("motion ") {
       continueMotion(info)
     } else if info.hasPrefix("fps ") {
       fps = info
