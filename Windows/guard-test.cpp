@@ -32,14 +32,14 @@ template<class Check> static bool waitFor(Check check,int limit=4000){
 }
 // Match the PID passed by the workflow and the unpacked executable, never
 // guess from a window title or send messages to some other running Cat.
-static bool bindCat(const char* pid){
+static bool bindCat(const char* pid,bool stalled){
  char* end=nullptr;
  catPid=strtoul(pid,&end,10);
  if(!catPid||*end)return false;
  catProcess=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,catPid);
  if(!catProcess)return false;
  WCHAR expected[MAX_PATH],actual[MAX_PATH];DWORD n=ARRAYSIZE(actual);
- DWORD count=GetFullPathNameW(L"unpacked\\Cat\\Cat.exe",ARRAYSIZE(expected),expected,nullptr);
+ DWORD count=GetFullPathNameW(stalled?L"unpacked\\Cat\\StallTest.exe":L"unpacked\\Cat\\Cat.exe",ARRAYSIZE(expected),expected,nullptr);
  return count&&count<ARRAYSIZE(expected)&&QueryFullProcessImageNameW(catProcess,0,actual,&n)&&!lstrcmpiW(expected,actual);
 }
 static DWORD catThread(HWND h){
@@ -149,7 +149,8 @@ static int clickBatch(HWND h,const char* stage){
 }
 int main(int argc,char** argv){
  WCHAR ci[8]{};
- if(argc!=2||!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,ARRAYSIZE(ci))||lstrcmpiW(ci,L"true"))return 2;
+ const bool stalled=argc==3&&!lstrcmpA(argv[2],"stall");
+ if((argc!=2&&!stalled)||!GetEnvironmentVariableW(L"GITHUB_ACTIONS",ci,ARRAYSIZE(ci))||lstrcmpiW(ci,L"true"))return 2;
  if(!lstrcmpA(argv[1],"startup"))return startupGap();
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  WNDCLASSW c{};c.lpfnWndProc=target;c.hInstance=GetModuleHandleW(nullptr);
@@ -162,8 +163,21 @@ int main(int argc,char** argv){
   // No message pump: the watchdog must end this process with code 23.
   Sleep(20000);return 6;
  }
- if(!bindCat(argv[1]))return 7;
+ if(!bindCat(argv[1],stalled))return 7;
  ShowWindow(h,SW_SHOW);SetForegroundWindow(h);
+ if(stalled){
+  if(!waitFor([]{
+   overlay=FindWindowW(desktopClass,desktopTitle);
+   return passive()&&GetPropW(overlay,L"Cat.Test.Stalled");
+  },20000))return 34;
+  if(int error=clickBatch(h,"while the WebView2 host UI thread is blocked"))return error;
+  pump(3150);
+  if(int error=clickBatch(h,"after five seconds of host unresponsiveness"))return error;
+  DWORD code=0;
+  if(WaitForSingleObject(catProcess,8000)!=WAIT_OBJECT_0||!GetExitCodeProcess(catProcess,&code)||code!=23)return 35;
+  printf("PASS %d clicks through a stalled WebView2 host and watchdog shutdown\n",clicks);
+  CloseHandle(catProcess);DestroyWindow(h);return 0;
+ }
  if(!openEarly(h))return 9;
  SetForegroundWindow(h);pump(300);
  const auto start=GetTickCount64();
@@ -203,8 +217,12 @@ int main(int argc,char** argv){
  }
  if(!GetProcessHandleCount(catProcess,&handles))return 22;
  printf("Host handles before and after 12 additional panel cycles: %lu, %lu\n",baseline,handles);
- while(GetTickCount64()-start<180000){pump(250);if(!passive()||GetForegroundWindow()!=h)return 20;}
- if(int error=clickBatch(h,"after 180+ s of operation"))return error;
+ for(int round=0;round<10;round++){
+  pump(7500);
+  if(int error=clickBatch(h,"sustained operation"))return error;
+ }
+ while(GetTickCount64()-start<300000){pump(250);if(!passive()||GetForegroundWindow()!=h)return 20;}
+ if(int error=clickBatch(h,"after 300+ s of operation"))return error;
  if(!postTray(h,WM_RBUTTONUP)||!waitFor([]{return menuState(true);}))return 23;
  printf("PASS %d real clicks through Cat in %llu ms. Tray menu open for independent quit.\n",clicks,GetTickCount64()-start);
  CloseHandle(catProcess);

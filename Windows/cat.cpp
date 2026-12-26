@@ -12,6 +12,7 @@
 #include <wtsapi32.h>
 #include <strsafe.h>
 #include "pets.h"
+#include "runtime-files.h"
 #include "input.h"
 #include "guard.h"
 #include "pcm.h"
@@ -189,7 +190,7 @@ void volume(bool notification=false){
   if(dev)dev->Release();
   CoTaskMemFree(id);
   if(had!=bool(output))hardware();
- }else if(subscribed)return;
+ }else if(subscribed&&gate.valid)return;
  if(!output)return;
  float v;BOOL mute;
  if(FAILED(output->GetMasterVolumeLevelScalar(&v))||FAILED(output->GetMute(&mute))){
@@ -262,24 +263,34 @@ void setActive(bool on){
  desk.visible(on);
  if(on){previous.x=LONG_MIN;sample();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
 }
+void panelVisibility(){
+ if(!ui.ready)return;
+ bool blocked=locked||!opened||IsIconic(ui.h);
+ ui.send(blocked?L"{\"blocked\":true}":L"{\"blocked\":false}");
+ if(blocked){
+  for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();
+  desk.send(L"{\"inside\":false}");
+ }
+}
 void sessionChanged(){
  // Lock and suspend can overlap. Do not show the desktop on a wake that
  // still leaves the workstation locked, even if a stale flags message arrives.
  bool blocked=sessionLocked||suspended;
  if(locked==blocked)return;
  locked=blocked;
- previous.x=LONG_MIN;monitor=nullptr;gate.valid=false;
+ previous.x=LONG_MIN;monitor=nullptr;gate.reset(GetTickCount64(),false);
  if(locked){
   if(menuOpen)EndMenu();
   setActive(false);
   for(auto& channel:channels)channel.stop();
   desk.responsive();ui.responsive();
   desk.send(L"{\"locked\":true}");
-  ui.send(L"{\"cancel\":true}");
  }else{
+  volume(true);
   desk.send(L"{\"locked\":false}");
   if(openPending&&desk.ready)PostMessageW(desk.h,OPEN,1,0);
  }
+ panelVisibility();
 }
 void message(bool main,PCWSTR s){
  (main?desk:ui).responsive();
@@ -289,7 +300,7 @@ void message(bool main,PCWSTR s){
  if(!lstrcmpW(s,L"ready")){
   report(main?L"Desktop ready":L"Studio ready");
   (main?desk:ui).ready=true;
-  if(!main)pendingTab=true;
+  if(!main){pendingTab=true;panelVisibility();}
   hardware();
   if(main&&openPending)PostMessageW(desk.h,OPEN,1,0);
   return;
@@ -336,7 +347,12 @@ void message(bool main,PCWSTR s){
    ui.send(s+5);
    if(ui.ready&&pendingTab){tab();pendingTab=false;}
   }else if(!wcsncmp(s,L"flags:",6)&&wcslen(s)>11){
+   const bool listening=enabled&&!paused;
    bool on=s[6]=='1'&&!locked;enabled=s[7]=='1';paused=s[8]=='1';toy=s[9]=='1';
+   if(listening!=(enabled&&!paused)){
+    gate.reset(GetTickCount64(),false);
+    if(enabled&&!paused&&!locked)volume(true);
+   }
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(!enabled||paused)for(auto& channel:channels)channel.stop();
    setActive(on);
@@ -536,14 +552,13 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_SIZE:
   if(main)desk.bounds();
   else if(ui.controller){ui.visible(w!=SIZE_MINIMIZED);ui.bounds();}
-  if(w==SIZE_MINIMIZED&&h==ui.h){
-   for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();
+  if(h==ui.h)panelVisibility();
+  break;
+ case WM_ACTIVATE:
+  if(h==ui.h&&LOWORD(w)==WA_INACTIVE){
    ui.send(L"{\"cancel\":true}");
    desk.send(L"{\"inside\":false}");
   }
-  break;
- case WM_ACTIVATE:
-  if(!main&&LOWORD(w)==WA_INACTIVE)desk.send(L"{\"inside\":false}");
   break;
  case WM_GETMINMAXINFO:
   if(h==ui.h){auto p=(MINMAXINFO*)l;UINT dpi=GetDpiForWindow(h);p->ptMinTrackSize={MulDiv(860,dpi,96),MulDiv(670,dpi,96)};}
@@ -661,6 +676,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   return PostMessageW(other,OPEN,0,0)?0:1;
  }
  StringCchCopyW(path,MAX_PATH,exe);PathRemoveFileSpecW(path);
+ for(auto file:requiredFiles){
+  WCHAR full[MAX_PATH];
+  WIN32_FILE_ATTRIBUTE_DATA info{};
+  if(!PathCombineW(full,path,file.name)||!GetFileAttributesExW(full,GetFileExInfoStandard,&info)||
+     (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||info.nFileSizeHigh||info.nFileSizeLow!=file.size){
+   if(testing){report(L"FAIL incomplete package");report(file.name);}
+   else{
+    WCHAR error[512];
+    StringCchPrintfW(error,ARRAYSIZE(error),L"缺少文件或版本不匹配：%s\n请将整个 Cat 压缩包解压到新目录，再打开 Cat.exe。",file.name);
+    MessageBoxW(nullptr,error,L"Cat",MB_ICONERROR);
+   }
+   return 3;
+  }
+ }
  wchar_t loader[MAX_PATH];PathCombineW(loader,path,L"WebView2Loader.dll");PathAppendW(path,L"web");
  if(testing){
   wchar_t tmp[MAX_PATH];GetTempPathW(MAX_PATH,tmp);StringCchPrintfW(data,MAX_PATH,L"%sCatTest-%lu",tmp,GetCurrentProcessId());

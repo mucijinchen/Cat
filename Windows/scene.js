@@ -2,6 +2,7 @@
  const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage(data,'*');
  const clips=CatClips.names.map(n=>CatClips.clips[n]);
  let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,capture=null;
+ let blocked=false;
  const duration=()=>index<0?4:clips[index].duration;
  const clock=()=>elapsed+(active?(performance.now()-origin)*rate/1000:0);
  function repaint(){
@@ -15,13 +16,21 @@
    muciPlay.cancel();
  }
  function listen(v){
+   if(!v)clearTimeout(window.demoTimer);
    focus=v;post({inside:v});muciPlay.audioFocus(v);
    if(!v)cancelDrag();
  }
  addEventListener('message',e=>{
   if(e.source!==parent)return;
   const m=e.data,first=!state;
-  if(m.cancel){if(!sheet&&state)listen(false);return}
+  // A delayed hover must not reclaim focus while the host has the scene
+  // hidden. The first real movement after restore will claim it again.
+  if(!sheet){
+   const changed='blocked'in m&&blocked!==m.blocked;
+   if(changed)blocked=m.blocked;
+   if((changed&&blocked)||m.cancel)listen(false);
+  }
+  if(m.cancel&&!m.state)return;
   if(capture!=null&&(m.reset||m.state&&m.state.coat!==state.coat))listen(false);
   if(m.state)state=m.state;
   if(!state)return;
@@ -47,6 +56,7 @@
     muciPlay.configure(state.coat,state.scale,page==='joints'?{joints:true,path:true,targets:true}:null,state);
     if(first)reset();
   }
+  if(blocked)return;
   if(m.reset)reset();
   if('voice'in m)muciPlay.meow(m.voice);
   if(m.trigger!=null||'simulate'in m){
@@ -63,7 +73,7 @@
    document.body.style.cssText='margin:0;width:100vw;height:100vh;overflow:hidden';
    // Only the pointer that started a grip may move or release it. A
    // missing pointerup can be detected on the next uncaptured hover.
-   const ours=e=>capture==null?e.isPrimary!==false:e.pointerId===capture;
+   const ours=e=>!blocked&&(capture==null?e.isPrimary!==false:e.pointerId===capture);
    const gripping=e=>capture!=null&&e.buttons!==0&&document.body.hasPointerCapture(capture);
    const outside=e=>e.clientX<0||e.clientX>=innerWidth||e.clientY<0||e.clientY>=innerHeight;
    document.body.addEventListener('pointerenter',e=>{if(ours(e))listen(true)});
@@ -94,7 +104,12 @@
      if(!focus)listen(true);
      muciPlay.move(e.clientX,e.clientY,capture!=null);
    });
-   addEventListener('wheel',e=>{if(!cat)return;e.preventDefault();const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1;muciPlay.scroll(e.clientX,e.clientY,e.deltaX*unit,e.deltaY*unit)},{passive:false});
+   addEventListener('wheel',e=>{
+     if(blocked||!cat)return;
+     e.preventDefault();if(!focus)listen(true);
+     const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1;
+     muciPlay.scroll(e.clientX,e.clientY,e.deltaX*unit,e.deltaY*unit);
+   },{passive:false});
  }
  post({loaded:page});
 })();

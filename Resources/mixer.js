@@ -71,10 +71,16 @@ const sound = (() => {
     const v = node(n,rate,gain); v.s.start(); return v;
   }
   function loop(n, want, rate, fade, out) { // fades in while wanted, fades out when not
-    const L = loops[n], t = ctx.currentTime;
+    let L = loops[n];
+    const t = ctx.currentTime;
     if (L?.native) {
       if (!want || !fallback() || L.level!==volume) { L.native.stop(); delete loops[n]; }
       return;
+    }
+    if (L && fallback()) {
+      // WebView2 can suspend in the middle of a roll. Retire the old
+      // source before handing the same loop to the Windows output.
+      L.s.stop(); playing.delete(L.s); delete loops[n]; L = null;
     }
     if (want && !L && ready(n)) {
       if (fallback()) {
@@ -115,7 +121,7 @@ const sound = (() => {
     const v = mine(), want = { purr360: v.happy, roll: 'roll', sleep: performance.now() - sleepAt < 14000 && v.sleep }[s];   // a sleeper goes quiet after a while
     for (const n in loops) if (n !== want) loop(n, false, 1, 0, n === 'roll' ? 0.12 : s ? 0.6 : 0.05);
     if (want) loop(want, true, want === 'roll' ? 1 : voice(), { purr360: 0.35, roll: 0.08, sleep: 1.2 }[s]);
-    if (!s && fall) { fall.s.stop(); fall = null; }
+    if (!s && fall) { (fall.s || fall).stop(); fall = null; }
   }
   return { set, meow, paw, change, frame, reset,
     preview() { play(mine().happy, { rate:voice(), vary:0 }); },

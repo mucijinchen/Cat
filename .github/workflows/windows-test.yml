@@ -20,7 +20,7 @@ jobs:
           .build/Cat.app/Contents/MacOS/Cat --self-check
   windows:
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -60,7 +60,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node Windows/test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node Windows/build.mjs
+          node Windows/audio-test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node Windows/studio-test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Windows/volume-test.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node Windows/build.mjs --test-stall
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test the unpacked Windows application
         shell: pwsh
@@ -74,6 +80,13 @@ jobs:
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
           Expand-Archive -LiteralPath dist/Cat-Windows-x64.zip -DestinationPath unpacked
+          if (Test-Path unpacked/Cat/StallTest.exe) { throw 'Test-only binary in release' }
+          Copy-Item -LiteralPath unpacked/Cat -Destination incomplete -Recurse
+          Rename-Item -LiteralPath incomplete/web/model.js -NewName model.missing
+          $bad = Start-Process -FilePath "$PWD/incomplete/Cat.exe" -WorkingDirectory "$PWD/incomplete" -ArgumentList '--self-check' -PassThru
+          if (!$bad.WaitForExit(8000)) { $bad.Kill(); throw 'Incomplete app stayed running' }
+          if ($bad.ExitCode -ne 3 -or !(Select-String -Path incomplete/selfcheck.txt -Pattern 'model\.js')) { throw 'Incomplete archive was not diagnosed' }
+          Write-Output 'PASS incomplete package refused before overlay startup'
           $p = Start-Process -FilePath "$PWD/unpacked/Cat/Cat.exe" -WorkingDirectory "$PWD" -ArgumentList '--self-check' -PassThru
           if (!$p.WaitForExit(75000)) { $p.Kill(); throw "Cat self-check timeout" }
           if (Test-Path selfcheck.txt) { Get-Content selfcheck.txt }
@@ -99,6 +112,14 @@ jobs:
           $hang = Start-Process -FilePath "$PWD/guard-test.exe" -ArgumentList 'hang' -PassThru
           if (!$hang.WaitForExit(16000) -or $hang.ExitCode -ne 23) { throw 'Watchdog did not recover' }
           Write-Output 'PASS stalled message pump recovery'
+          Copy-Item -LiteralPath .build/windows/StallTest.exe -Destination unpacked/Cat/
+          $stall = Start-Process -FilePath "$PWD/unpacked/Cat/StallTest.exe" -PassThru
+          try {
+            .\guard-test.exe $stall.Id stall
+            if ($LASTEXITCODE) { throw "Stalled WebView2 click test failed at $LASTEXITCODE" }
+          } finally {
+            if (!$stall.HasExited) { $stall.Kill() }
+          }
       - name: Replay all appearances and rotations
         run: node Windows/engine-test.cjs
       - uses: actions/upload-artifact@v4

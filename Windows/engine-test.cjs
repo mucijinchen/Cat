@@ -59,6 +59,32 @@ for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  const up=grip();e.pointerup({...up,buttons:0,clientX:-1});captured.clear();
  assert(!run('held')&&!inside());
  console.log('Playground pointer ownership, missed releases, pet switch and blur passed.');
+ // The desktop suppresses inside=true while locked or minimized. The
+ // playground must not silently latch its own focus on delayed input.
+ const lockedPointer=grip();
+ run(`const calls=[];
+   for(const k of ['audioFocus','trigger','meow','scroll','move','down']){
+    const call=muciPlay[k];muciPlay[k]=(...args)=>{calls.push([k,args[0]]);return call(...args)};
+   }`);
+ play.send({blocked:true});
+ assert(!run('held')&&!captured.size&&!inside());
+ assert(run("calls.some(([k,v])=>k==='audioFocus'&&!v)"));
+ const reported=msg.filter(m=>'inside'in m).length;
+ const hover={...lockedPointer,buttons:0};
+ const scroll={...hover,deltaMode:0,deltaX:0,deltaY:20,preventDefault(){}};
+ run('calls.length=0');
+ play.send({blocked:true,state:{...config,coat:'black'}});
+ e.pointerenter(hover);e.pointermove(hover);e.pointerdown(lockedPointer);e.wheel(scroll);
+ play.send({trigger:15});play.send({voice:1});play.send({simulate:1});
+ assert(!run('held')&&!captured.size&&!run('calls.length'));
+ assert.equal(msg.filter(m=>'inside'in m).length,reported);
+ play.send({blocked:false});e.pointermove(hover);
+ assert(inside()&&run("calls.some(([k,v])=>k==='audioFocus'&&v)"));
+ play.send({cancel:true});assert(!inside());
+ play.send({blocked:true});play.send({blocked:false});e.wheel(scroll);
+ assert(inside()&&run("calls.some(([k])=>k==='scroll')"));
+ e.pointerleave(hover);assert(!inside());
+ console.log('Blocked playground releases drag and audio, ignores late input and restores hover or wheel focus.');
 }
 desktop.send({state:config});desktop.send({input:[450,270,'',0,0]});desktop.step();
 desktop.send({toy:true});desktop.step();

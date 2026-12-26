@@ -28,11 +28,16 @@
 
 ```sh
 node Windows/test.cjs
+node Windows/studio-test.cjs
+node Windows/audio-test.cjs
+python Windows/volume-test.py
 node Windows/build.mjs
 node Windows/engine-test.cjs
 ```
 
-输出在 dist/Cat-Windows-x64.zip。可在解压后的 Cat 目录用 PowerShell 运行静音自检。自检使用临时偏好，检查原生鼠标注册、画布、界面同步及音频解码。自检无法替代真实触控板和音量设备测试。
+输出在 dist/Cat-Windows-x64.zip。为避免误用旧版脚本，升级时请解压到新目录。程序会在打开桌面层前检查运行文件是否齐全、大小是否与构建时一致。
+
+可在解压后的 Cat 目录用 PowerShell 运行静音自检。自检使用临时偏好，检查原生鼠标注册、画布、界面同步及音频解码。自检无法替代真实触控板和音量设备测试。
 
 ```powershell
 Start-Process -FilePath .\Cat.exe -ArgumentList '--self-check' -Wait

@@ -64,6 +64,7 @@
      return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
     };
     await until(()=>ready&&page==='play'&&pixels());
+    const originalWindow=scene.contentWindow;
     log('Play ready');
     const slider=$('mockVolume');
     slider.value=74;slider.dispatchEvent(new Event('input'));
@@ -77,6 +78,7 @@
     for(const name of ['sheet','joints','play']){
      log(name);changePage(name);await until(()=>ready&&pixels());
      if(name==='sheet'){
+      if(scene.contentWindow===originalWindow)throw Error('Reused stale scene');
       message({index:15,bone:true,rate:.25,step:1});await wait(200);await until(pixels);
      }
     }

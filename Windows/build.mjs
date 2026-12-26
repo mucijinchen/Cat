@@ -49,9 +49,18 @@ for(const [name,js] of Object.entries({desktop:['model','host','bridge','desktop
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));
+// Check the files needed to boot before creating a tray icon or an overlay.
+// Paths are relative to Cat.exe, never to the caller's working directory.
+const runtimeFiles=['WebView2Loader.dll',...fs.readdirSync(target,{recursive:true})
+ .filter(f=>fs.statSync(path.join(target,f)).isFile()).map(f=>path.join('web',f))].sort();
+save(path.join(cache,'runtime-files.h'),
+ 'constexpr struct { PCWSTR name; DWORD size; } requiredFiles[]={\n'+runtimeFiles.map(f=>
+  '{L'+JSON.stringify(f.replaceAll('/','\\'))+','+fs.statSync(path.join(root,f)).size+'},').join('\n')+'\n};\n');
 const env={...process.env,ZIG_GLOBAL_CACHE_DIR:path.join(cache,'cache'),ZIG_LOCAL_CACHE_DIR:path.join(cache,'local')};
 const cmd=(...args)=>run(zig,args,{cwd:cache,env,stdio:'inherit'});
-cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/cat.cpp','cat.res','-o',path.join(root,'Cat.exe'),'-luser32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
+const compile=(source,binary)=>cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/'+source,'cat.res','-o',binary,'-luser32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
+compile('cat.cpp',path.join(root,'Cat.exe'));
+if(process.argv.includes('--test-stall'))compile('stalled-host.cpp',path.join(cache,'StallTest.exe'));
 fs.mkdirSync('dist',{recursive:true});
 const out=path.resolve('dist/Cat-Windows-x64.zip');
 run(py,['-c','import sys,shutil;shutil.make_archive(sys.argv[1][:-4],"zip",sys.argv[2],"Cat")',out,path.dirname(root)]);

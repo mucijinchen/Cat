@@ -1,5 +1,6 @@
 'use strict';
-const $=id=>document.getElementById(id),scene=$('scene'),send=window.catHost.send;
+const $=id=>document.getElementById(id),send=window.catHost.send;
+let scene=$('scene'),blocked=false;
 const names=['站立','走路','奔跑','坐下','加载','趴下','睡觉','醒来','左爪','右爪','双爪','转晕摔倒','呼噜转身','拉伸','喵叫','翻滚'];
 let state,animals,page='',ready=false,index=-1,active=true;
 const save=patch=>send('settings',patch);
@@ -18,7 +19,12 @@ function changePage(next){
  $('status').textContent='站立';
  $('hint').textContent=page==='sheet'?'点击动作放大，使用时间轴逐帧查看':page==='joints'?'移动指针观察落爪和跟随轨迹':'移动指针、双指滚动，或按住左键拖动毛线球';
  if(page==='sheet')drawGrid();
- scene.src=page==='settings'?'about:blank':'scene.html?mode='+page+'#'+page;
+ // A navigation on the same iframe keeps its WindowProxy. Replace it so
+ // queued hover/audio messages from the previous page lose their identity.
+ const nextFrame=document.createElement('iframe');
+ nextFrame.id='scene';nextFrame.title=scene.title;
+ if(page!=='settings')nextFrame.src='scene.html?mode='+page+'#'+page;
+ scene.replaceWith(nextFrame);scene=nextFrame;
 }
 const controls=[];
 function option(group,key,title,range){
@@ -48,16 +54,24 @@ function update(m){
  $('login').previousElementSibling.textContent=m.oldLogin?'登录时启动的是其他目录的 Cat，关闭后重新勾选可切换到本版':'登录时启动';
  $('volumeState').textContent=m.volumeOK?'系统音量变化时触发叫声':'未连接音量通知。可在试玩场点击「喵叫」。';
  $('mouseState').textContent=m.mouse?'桌面层穿透点击，保留系统指针。':'全局鼠标事件不可用，桌面仍可跟随指针。';
- message({state});
+ message({state,blocked});
 }
-catHost.receive(m=>{if(m.state)update(m);if(m.page)changePage(m.page);if('voice'in m||m.cancel)message(m)});
+catHost.receive(m=>{
+ if('blocked'in m){blocked=m.blocked;message({blocked})}
+ if(m.state)update(m);
+ if(m.page)changePage(m.page);
+ if(m.cancel||('voice'in m&&!blocked))message(m);
+});
 window.addEventListener('message',e=>{
- if(e.source!==scene.contentWindow)return;
+ if(e.source!==scene.contentWindow||page==='settings')return;
  const m=e.data;
- if(typeof m.pcm==='string'&&m.pcm.startsWith('pcm:'))chrome.webview.postMessage(m.pcm);
  if(m.loaded && m.loaded===page){
-  ready=true;message({state,index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked});
+  ready=true;message({state,blocked,index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked});
+  return;
  }
+ if(!ready)return;
+ if(typeof m.pcm==='string'&&m.pcm.startsWith('pcm:')&&(!blocked||/^pcm:[01]:$/.test(m.pcm)))chrome.webview.postMessage(m.pcm);
+ if(blocked)return;
  if(m.status?.action)$('status').textContent=names[m.status.id]||m.status.action;
  if('inside'in m)send('inside',m.inside);
  if(m.select>=0&&m.select<16){index=m.select;drawGrid();message({index})}
