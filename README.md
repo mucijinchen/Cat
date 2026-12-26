@@ -1,12 +1,37 @@
 # Cat
 
-**[下载 Cat 1.9.1 for macOS](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip)** · [Release notes](https://github.com/mucijinchen/Cat/releases/tag/v1.9.1) · [English](#english)
+**[Windows x64](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat-Windows-x64.zip)** · **[macOS 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip)** · [Cat 1.9.1 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.9.1) · [English](#english)
 
-一只跟着 Mac 指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
+一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
 ## 安装
+
+### Windows 10 / 11 · x64
+
+1. 下载 **[Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat-Windows-x64.zip)**。如果已运行旧版，请先右击任务栏通知区域的猫图标，选择「退出 Cat」。
+2. 右击压缩包，选择「全部解压」。打开解压后的 **Cat** 文件夹，双击 **Cat.exe**。请将 `WebView2Loader.dll` 和 `web` 文件夹与程序放在一起。
+3. 在右上角选择宠物和外观。关闭窗口后宠物仍留在桌面。左击托盘猫图标可重新打开试玩场，右击可暂停或退出。
+
+Windows 版使用系统的 WebView2。若提示缺少运行时，请从[微软官网](https://developer.microsoft.com/microsoft-edge/webview2/)安装 Evergreen Runtime，再打开 Cat。无需安装 Node.js。
+
+> Windows 版尚未签名，系统可能提示未知发布者。请核对下载来源和下方校验值。部分触控板仅向前台应用发送手势，遇到这种情况可在试玩场内滚动。
+
+<details>
+<summary>校验 Cat-Windows-x64.zip · SHA-256</summary>
+
+在压缩包所在目录打开 PowerShell，运行
+
+```powershell
+Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
+```
+
+`f36e244db31bae4388951ae75a26e1f76e3802279d3ea4ad37ae63336eceb3e2`
+
+</details>
+
+### macOS 14 及以上 · Apple 芯片和 Intel
 
 1. 下载 **[Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip)**。同一安装包支持 macOS 14 及以上版本的 Apple 芯片和 Intel Mac。无需登录 GitHub。
 2. 升级前先从菜单栏猫脸退出旧版。双击压缩包，把 **Cat.app** 拖到「应用程序」，打开它。旧版偏好设置会保留。
@@ -29,7 +54,7 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 ## 和宠物互动
 
-在窗口右上角点爪印，或打开菜单栏的「选择宠物」，从 **12 种宠物、66 种外观** 中挑选。桌面和试玩场会同步切换。
+可选 **12 种宠物、66 种外观**。在窗口右上角切换，或从 Windows 托盘、Mac 菜单栏打开「选择宠物」。桌面和试玩场会同步切换。
 
 | 操作 | 宠物反应 |
 | --- | --- |
@@ -52,15 +77,19 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 ## 更新与隐私
 
-- 1.9.1 在 GitHub API 不可用时，会通过公开发布页和安装包响应确认最新版本，无需登录。
-
-- 1.9.0 减少启动预绘工作，分批解码录音。悬停菜单栏猫脸可查看绘制频率和最长帧间隔。详见[验收报告](验收报告.md)。
-- 菜单栏提供「检查更新…」和「每天自动检查更新」。自动检查默认开启，可随时关闭。应用启动后或持续运行时查询 GitHub 最新正式版，成功后 24 小时内不重复自动查询，失败时每小时重试。
+- **Windows** 在设置中可关闭每日 GitHub 更新检查，也可从托盘菜单手动检查。音量互动只读取默认输出设备的音量与静音状态，无需麦克风。
+- **macOS** 在菜单栏中可手动检查更新或关闭每日自动检查。GitHub API 不可用时，1.9.1 会通过公开发布页和安装包响应确认最新版本。详见[验收报告](验收报告.md)。
 - 更新请求不上传指针轨迹或设置。发现新版时由你选择是否打开发布页，应用不会自动下载安装。关闭自动检查后仍可离线使用宠物。
 
 ## English
 
-Cat is a macOS menu bar pet that walks, runs, rolls and falls asleep beside your pointer. Choose from 12 pets and 66 appearances. The interface is in Simplified Chinese.
+Cat is a desktop pet for Windows and macOS that walks, runs, rolls and falls asleep beside your pointer. Choose from 12 pets and 66 appearances. The interface is in Simplified Chinese.
+
+### Windows 10 / 11 x64
+
+[Download Cat-Windows-x64.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat-Windows-x64.zip) and extract the entire archive. Open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 above before running it. Click the tray icon to reopen the playground or right-click to pause or quit.
+
+### macOS
 
 1. [Download Cat.zip](https://github.com/mucijinchen/Cat/releases/download/v1.9.1/Cat.zip) for macOS 14 or later on Apple silicon or Intel. Quit any previous version, unzip the archive and move **Cat.app** to **Applications**.
 2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 above before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
@@ -68,6 +97,18 @@ Cat is a macOS menu bar pet that walks, runs, rolls and falls asleep beside your
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
 
 ## 构建与验证
+
+### Windows x64
+
+使用 Zig 0.14.1、Node.js 24、Python 3 和 curl。构建时会校验 WebView2 SDK 和原版动画资源。详见 [Windows 构建与自检说明](Windows/README.md)。
+
+```sh
+node Windows/test.cjs
+node Windows/build.mjs
+node Windows/engine-test.cjs
+```
+
+### macOS
 
 需要支持 macOS 14 的 Xcode 或命令行工具、Node.js 18+ 和 Python 3。运行桌面测试时请保持登录会话可见。
 
@@ -83,5 +124,3 @@ open dist/Cat.app
 使用 `bash Scripts/build.sh --native` 仅构建本机架构。发布者可以同时提供 `CAT_SIGN_ID`（Developer ID Application 身份）和 `CAT_NOTARY_PROFILE`（本机钥匙串中的公证配置名）来签名、送审并装订公证票据。请勿将凭据提交至仓库。
 
 退出日常实例后，可运行 `dist/Cat.app/Contents/MacOS/Cat --measure` 查看每两秒的微移、翻滚和换向统计。每组依次为间隔数、总毫秒、最长毫秒及超过 25 毫秒的次数。
-
-[素材、源码和许可范围](素材与许可.md)
