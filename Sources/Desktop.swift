@@ -370,6 +370,7 @@ final class DesktopController: NSObject {
   private let testing = CommandLine.arguments.contains("--self-check")
   var status: String { fps ?? "" }
   private(set) var displayUpdates = 0
+  var onSelfCheckFrame: (() -> Void)?
   private(set) var installedMonitors = 0
 
   init(model:AppModel, onReading:@escaping (String)->Void) {
@@ -762,7 +763,10 @@ final class DesktopController: NSObject {
     spin.observe()
     spin.display(web,now:CACurrentMediaTime())
     flushWheel()
-    if testing { displayUpdates += 1 } else { move() }
+    if testing {
+      displayUpdates += 1
+      onSelfCheckFrame?()
+    } else { move() }
   }
   private func flushWheel() {
     if let script = wheel.drain() { web.send(script) }

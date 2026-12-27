@@ -426,35 +426,39 @@ extension CatApp {
               return rig;
             }; void 0
             """)
-            for i in 1...48 {
-                desk.move(at:NSPoint(x:next.x+Double(i)*0.5,y:next.y),leftPressed:false)
-                await wait(0.075)
-            }
-            w.send("audit.phase='翻滚'")
-            // Pace real Swift -> WebKit inputs on a fixed clock. Repeated
-            // Task.sleep calls can accumulate scheduler delay past the
-            // controller's 160 ms end-of-scroll timeout on a slow host.
-            // Keep all 144 events and audit the actual input intervals.
-            let wheelTiming: (Int, Double, Double) = await withCheckedContinuation { done in
-                let pulse = DispatchSource.makeTimerSource(flags:.strict,queue:.main)
-                var index = 0
-                var first = 0.0, previous = 0.0, worst = 0.0
-                pulse.setEventHandler {
-                    let now = CACurrentMediaTime()
-                    if index == 0 { first = now }
-                    else { worst = max(worst,now-previous) }
-                    previous = now
-                    desk.move("scroll",0,(index/18)%2 == 0 ? 32 : -32,
-                              at:NSPoint(x:next.x+24,y:next.y),leftPressed:false)
-                    index += 1
-                    if index == 144 {
-                        pulse.setEventHandler {}
-                        pulse.cancel()
-                        done.resume(returning:(index,now-first,worst))
+            // Keep both input trains on the same monotonic scheduler. A string
+            // of relative sleeps can add a second of idle time on a busy VM.
+            @MainActor func inputs(_ count: Int, every ms: Int, send: @escaping (Int) -> Void) async -> (Int, Double, Double) {
+                await withCheckedContinuation { done in
+                    let pulse = DispatchSource.makeTimerSource(flags:.strict,queue:.main)
+                    var index = 0
+                    var first = 0.0, previous = 0.0, worst = 0.0
+                    pulse.setEventHandler {
+                        let now = CACurrentMediaTime()
+                        if index == 0 { first = now }
+                        else { worst = max(worst,now-previous) }
+                        previous = now
+                        send(index)
+                        index += 1
+                        if index == count {
+                            pulse.setEventHandler {}
+                            pulse.cancel()
+                            done.resume(returning:(index,now-first,worst))
+                        }
                     }
+                    pulse.schedule(deadline:.now(),repeating:.milliseconds(ms),leeway:.milliseconds(1))
+                    pulse.resume()
                 }
-                pulse.schedule(deadline:.now(),repeating:.milliseconds(27),leeway:.milliseconds(1))
-                pulse.resume()
+            }
+            let microTiming = await inputs(48,every:75) { i in
+                desk.move(at:NSPoint(x:next.x+Double(i+1)*0.5,y:next.y),leftPressed:false)
+            }
+            print("微移样本 \(microTiming.0) 个，用时 \(Int(microTiming.1*1000)) 毫秒，最大输入间隔 \(Int(microTiming.2*1000)) 毫秒")
+            await wait(0.075)
+            w.send("audit.phase='翻滚'")
+            let wheelTiming = await inputs(144,every:27) { index in
+                desk.move("scroll",0,(index/18)%2 == 0 ? 32 : -32,
+                          at:NSPoint(x:next.x+24,y:next.y),leftPressed:false)
             }
             print("滚动样本 \(wheelTiming.0) 个，用时 \(Int(wheelTiming.1*1000)) 毫秒，最大输入间隔 \(Int(wheelTiming.2*1000)) 毫秒")
             check(wheelTiming.0 == 144 && wheelTiming.2 < 0.16,"滚动输入不中断")
@@ -494,15 +498,14 @@ extension CatApp {
             // actual interpolated positions of the three marks with
             // their outlines, not the clock or a count of CA messages.
             var priorMarks = [CGPoint](), changes = 0
-            // Pace the samples from a monotonic origin. Repeated relative
-            // waits can drift on a virtual Mac. Never count catch-up reads.
+            // Observe real presentation values on the panel's own display
+            // link. Each refresh gets at most one sample. A delayed task wake
+            // cannot fabricate extra samples or extend the 3.2 s interval.
             let startSleep = CACurrentMediaTime()
-            var nextSample = startSleep
-            while CACurrentMediaTime()-startSleep < 3.2 {
-                nextSample += 0.025
-                let before = CACurrentMediaTime()
-                if before < nextSample { await wait(nextSample-before) }
-                else { nextSample = before }
+            var refreshes = 0, complete = 0
+            desk.onSelfCheckFrame = {
+                guard CACurrentMediaTime() - startSleep < 3.2 else { return }
+                refreshes += 1
                 let groups = w.superview?.layer?.sublayers ?? []
                 let paths = groups.flatMap { $0.sublayers ?? [] }.compactMap { layer -> CGPoint? in
                     guard layer.animationKeys()?.contains("rise") == true,
@@ -511,10 +514,14 @@ extension CatApp {
                                    y:live.position.y+live.transform.m42)
                 }
                 if paths.count == 3 {
+                    complete += 1
                     if priorMarks.count == 3 && paths != priorMarks { changes += 1 }
                     priorMarks = paths
                 }
             }
+            await wait(3.2)
+            desk.onSelfCheckFrame = nil
+            print("睡眠显示刷新 \(refreshes) 次，三层有效取样 \(complete) 次")
             check(!desk.protectingHandoff,"静置后退出临时绘制保护")
             check(changes > 30,"原生睡眠 Z 连续更新 \(changes) 次")
             await test(w,"cat.state==='sleep'","安静后进入睡眠")
