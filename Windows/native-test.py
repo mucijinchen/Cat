@@ -42,10 +42,18 @@ POINT previous={LONG_MIN,LONG_MIN},cursor{40,60};
 RECT screen={0,0,1440,900};
 LeftButton leftButton;
 HMONITOR monitor;
+bool displayDirty;
+RECT actualBounds{};
+bool EqualRect(const RECT* a,const RECT* b){
+ return a->left==b->left&&a->top==b->top&&a->right==b->right&&a->bottom==b->bottom;
+}
+bool GetWindowRect(int,RECT* r){*r=actualBounds;return true;}
 bool GetCursorPos(POINT* p){*p=cursor;return true;}
 HMONITOR MonitorFromPoint(POINT p,int){return id+(p.x<0);}
 bool GetMonitorInfoW(HMONITOR,MONITORINFO* m){m->rcMonitor=screen;return valid;}
-bool SetWindowPos(int,int,long,long,long,long,int){++moves;return positioned;}
+bool SetWindowPos(int,int,long x,long y,long w,long h,int){
+ ++moves;if(positioned)actualBounds={x,y,x+w,y+h};return positioned;
+}
 UINT GetDpiForWindow(int){return dpi;}
 double x,y,viewWidth,viewHeight,viewDPI;
 bool cursorBusy,insideStudio;
@@ -93,10 +101,30 @@ int displays(){
  EXPECT(viewWidth==960&&viewHeight==600&&viewDPI==1.5);
  poll();EXPECT(desk.sends==2);
  sample(L"left",0,0);EXPECT(leftButton.down&&!changed);
- // WM_DPICHANGED invalidates the last position, even on the same monitor.
- previous.x=LONG_MIN;dpi=120;poll();
+ int before=moves,count=desk.sends;
+ for(int i=0;i<200;i++){displayDirty=true;poll();}
+ EXPECT(!displayDirty&&moves==before&&desk.sends==count&&leftButton.down);
+ // Retry placement if Windows displaced the panel, without resetting Cat.
+ ++actualBounds.top;positioned=false;displayDirty=true;poll();
+ EXPECT(displayDirty&&leftButton.down&&moves==before+1);
+ positioned=true;poll();
+ EXPECT(!displayDirty&&leftButton.down&&desk.sends==count&&moves==before+2);
+ // No lost release at the same coordinate during a broadcast.
+ displayDirty=true;sample(L"up",0,0);
+ EXPECT(!leftButton.down&&!changed&&desk.sends==count+1);
+ sample(L"left",0,0);EXPECT(leftButton.down);
+ // WM_DPICHANGED invalidates the old scale even on the same monitor.
+ displayDirty=true;dpi=120;poll();
  EXPECT(changed&&!leftButton.down&&x==240&&y==120);
  EXPECT(viewWidth==1152&&viewHeight==720&&viewDPI==1.25);
+ sample(L"left",0,0);EXPECT(leftButton.down);
+ displayDirty=true;screen.top-=100;poll();
+ EXPECT(changed&&!leftButton.down&&viewHeight==800&&y==200);
+ before=desk.sends;displayDirty=true;valid=false;poll();
+ EXPECT(displayDirty&&desk.sends==before);
+ valid=true;dpi=0;poll();EXPECT(displayDirty&&desk.sends==before);
+ dpi=120;poll();EXPECT(!displayDirty&&desk.sends==before);
+ puts("PASS repeated display notifications retain the pet, grip and sound, retry displaced windows and preserve releases");
  puts("PASS stationary cross-monitor recovery after invalid size, query, positioning and DPI");
  return 0;
 }

@@ -311,6 +311,9 @@ final class DesktopController: NSObject {
     watch(NSWindow.didChangeOcclusionStateNotification) { d,note in
         guard let window = note.object as? NSWindow, window === d.panel else { return }
         d.updateFrameWatch()
+        // The panel can return before WebKit reports visibility, without
+        // a foreground app change (e.g. closing the launcher).
+        if window.occlusionState.contains(.visible) { d.protectFrames() }
     }
     watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in
       d.reconnect()

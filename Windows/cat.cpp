@@ -79,6 +79,7 @@ WPARAM pendingInfo;
 LeftButton leftButton;
 int coat;
 HMONITOR monitor;
+bool displayDirty;
 POINT previous={LONG_MIN,LONG_MIN};
 void show(PCWSTR tab);
 void updateIcon(bool add);
@@ -223,22 +224,30 @@ void volume(bool notification=false){
 void sample(PCWSTR action,int dx,int dy){
  if(!active||locked||!desk.ready||!desk.controller)return;
  POINT p;if(!GetCursorPos(&p))return;
- if(!*action&&p.x==previous.x&&p.y==previous.y)return;
+ const bool stationary=!*action&&p.x==previous.x&&p.y==previous.y;
+ if(stationary&&!displayDirty)return;
  const bool fresh=previous.x==LONG_MIN;
  HMONITOR next=MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
  MONITORINFO info{sizeof(info)};if(!next||!GetMonitorInfoW(next,&info))return;
  RECT r=info.rcMonitor;if(r.right<=r.left||r.bottom<=r.top)return;
- bool change=next!=monitor||fresh;
- if(change){
+ // Both the desktop and the panel may receive repeated display broadcasts.
+ // Only an actual change of projection should tear down the controller,
+ // release the toy or interrupt a sound. Recheck even a stationary pointer.
+ static RECT applied{};
+ bool change=next!=monitor||fresh||!EqualRect(&r,&applied);
+ RECT actual{};
+ if(change||(displayDirty&&(!GetWindowRect(desk.h,&actual)||!EqualRect(&r,&actual)))){
   if(!SetWindowPos(desk.h,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE)){
-   previous.x=LONG_MIN;return;
+   displayDirty=true;return;
   }
   desk.bounds();desk.controller->NotifyParentWindowPositionChanged();
  }
  UINT dpi=GetDpiForWindow(desk.h);
- if(!dpi){previous.x=LONG_MIN;monitor=nullptr;return;}
+ if(!dpi){displayDirty=true;return;}
  static UINT lastDpi=0;
  change=change||lastDpi!=dpi;
+ applied=r;displayDirty=false;
+ if(stationary&&!change)return;
  if(change)leftButton={};
  monitor=next;previous=p;lastDpi=dpi;
  if(!lstrcmpW(action,L"left"))leftButton.set(true,GetTickCount64());
@@ -675,9 +684,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_DPICHANGED:
   if(!main){
    auto r=(RECT*)l;SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
-  }else previous.x=LONG_MIN;
+  }else displayDirty=true;
   return 0;
- case WM_DISPLAYCHANGE:monitor=nullptr;previous.x=LONG_MIN;break;
+ case WM_DISPLAYCHANGE:if(main)displayDirty=true;break;
  case WM_MOVE:if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();break;
  case pulseMessage:
   InterlockedIncrement(&pumpSequence);

@@ -66,6 +66,10 @@ function desktop(windows=false) {
         w.innerHeight=height;
         for(const listener of listeners) listener();
     }
+    function hide() {
+        w.document.hidden=true;
+        for (const f of visibility) f();
+    }
     function showAfter(ms) {
         now+=ms;
         w.document.hidden=false;
@@ -79,7 +83,7 @@ function desktop(windows=false) {
         w.muciSpaceChanged();
         return pose;
     }
-    return {w,canvas,ball,messages,input,tick,resize,run,timeout,showAfter,spaceAfter,
+    return {w,canvas,ball,messages,input,tick,resize,run,timeout,hide,showAfter,spaceAfter,
             retiring:()=>!!retirement,deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
 
@@ -141,6 +145,32 @@ function checkPixels(layer,dpr) {
         assert.equal(d.ball.width,Math.round(300*dpr));
     }
 }
+// Neither the initial RAF nor a layout retry may strand the pet when
+// WebKit misses its callback during activation. No input after construction.
+for (const resizing of [false,true]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    if (resizing) d.w.muciExpectedViewport={width:1280,height:720,dpr:2};
+    d.input(350,220);
+    assert.deepEqual(d.pending(),[true,true]);
+    assert.ok(d.deadline()<=21);
+    if (resizing) {
+        assert.equal(d.timeout(),null);
+        assert.deepEqual(d.pending(),[true,true]);
+        assert.ok(!d.messages.includes('drawn'));
+        d.resize(1280,720);
+    }
+    assert.ok(d.timeout());
+    assert.equal(d.messages.filter(s=>s==='drawn').length,1);
+    assert.equal(d.tick(1),null);
+    assert.ok(d.tick());
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+    d.input(360,220);
+    assert.ok(d.timeout());
+    assert.equal(d.messages.filter(s=>s==='drawn').length,2);
+}
+console.log('PASS Mac first frame, interrupted layout, late RAF and reactivation without new input');
 {
     const d=desktop();
     d.w.document.hidden=false;
@@ -465,6 +495,63 @@ for (const rate of [60,120]) {
     assert.equal(d.w.desktopSpin.active(),false);
 }
 console.log('PASS no delayed spin timeline or duplicate sound at 60/120Hz after 152ms block');
+// The original clip's eye phase is an independent probe of simulated
+// time. A hidden view, a disabled preview or a settings edit must not lose
+// clip time, queue a second sound, or feed live gestures to the preview.
+for (const mode of ['mac','mac-hidden','mac-no-preview','mac-settings','windows']) {
+    for (const delay of [152, 520]) {
+        const native=mode!=='windows';
+        const d=desktop(!native);
+        d.w.document.hidden=false;
+        if (mode!=='mac-no-preview') d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+        d.input(320,240); d.tick();
+        d.run("let hits=[]; sound.change=s=>{if(s==='spinFall')hits.push(performance.now())}");
+        d.run("cat.trigger('spinFall')");
+        let p=d.tick(83);
+        const age=()=>d.run('performance.now()-hits[0]');
+        const drift=()=>p.pose.eyes.phase*3600/(6*Math.PI)-age();
+        while (age()<1650) p=d.tick();
+        if (mode==='mac-hidden') {
+            d.hide();
+            assert.ok(!d.messages.includes('spin off'));
+            p=d.showAfter(delay);
+        } else {
+            if (mode==='mac-settings') d.w.desktopOptions({reduced:false});
+            p=d.tick(delay);
+        }
+        assert.ok(Math.abs(drift())<.01,mode+' recovery '+delay);
+        while (age()<2250) p=d.tick();
+        assert.ok(Math.abs(drift())<.01,mode+' impact '+delay);
+        if (mode==='mac' || mode==='mac-hidden') {
+            const anchors=d.messages.filter(m=>m.startsWith('spin begin '));
+            assert.equal(anchors.length,delay>250?2:1);
+            if (delay>250) assert.ok(Number(anchors.at(-1).split(' ')[2])>2.15);
+            const last=d.messages.filter(m=>/^spin [0-9]/.test(m)).at(-1);
+            assert.ok(Number(last.split(' ')[1])*1000-age()>120);
+        }
+        while (p.state==='spinFall' && age()<4200) p=d.tick();
+        assert.ok(Math.abs(age()-3600)<17);
+        assert.equal(d.run('hits.length'),1);
+        assert.equal(d.run('spinClock'),null);
+        d.w.muciStop();
+        assert.deepEqual(d.pending(),[false,false]);
+    }
+}
+// An arbitrarily long pause may finish the clip, never simulate an entire
+// suspended session. Explicit stops must discard both clocks immediately.
+for(const windows of [false,true]) {
+    const d=desktop(windows);
+    d.w.document.hidden=false;
+    d.input(320,240);d.tick();
+    d.run("cat.trigger('spinFall')");d.tick();
+    d.run('let updates=0; const saved=cat.update; cat.update=(...a)=>{updates++;return saved(...a)}');
+    assert.notEqual(d.tick(3600000).state,'spinFall');
+    assert.ok(d.run('updates')<=218);
+    d.w.muciStop();
+    assert.equal(d.run('spinClock'),null);
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS desktop sound clock, hidden WebKit, unavailable preview, edits, bounded recovery and WebView2');
 {
     const d=desktop();
     d.w.document.hidden=false;

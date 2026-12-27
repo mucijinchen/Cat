@@ -11,8 +11,11 @@ final class SpinPlayback {
         let image: CGImage
     }
     private let clock: () -> Double
-    init(clock: @escaping () -> Double = CACurrentMediaTime) {
+    private let wall: () -> Double
+    init(clock: @escaping () -> Double = CACurrentMediaTime,
+         wall: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
         self.clock = clock
+        self.wall = wall
     }
     private let surface = CALayer()
     private var frames = [Frame]()
@@ -61,9 +64,16 @@ final class SpinPlayback {
     func accept(_ message: String, in web: NSView) {
         if message == "spin off" { stop(web); return }
         let now = clock()
-        if message == "spin begin" {
+        if message.hasPrefix("spin begin ") {
             stop(web)
-            start = now
+            let anchor = message.split(separator:" ")
+            guard anchor.count == 4, let age = Double(anchor[2]), (0...8).contains(age),
+                  let stamp = Double(anchor[3]), stamp.isFinite else { return }
+            // Estimate bridge transit once, then use only the monotonic
+            // compositor clock. Ignore a wall clock correction or a stale
+            // stamp instead of shifting the entire animation.
+            let transit = wall() - stamp/1000
+            start = now - age - ((0...0.25).contains(transit) ? transit : 0)
             lastArrival = now
             return
         }

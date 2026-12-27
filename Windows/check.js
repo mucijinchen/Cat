@@ -41,6 +41,38 @@
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
     await until(()=>sound.diagnostics().decoded===43);
     log('Audio '+JSON.stringify(sound.diagnostics()));
+    // Suspend only Cat's desktop draws, leaving the muted audio clock
+    // running. Time the first resumed black-cat pose by its eye phase,
+    // independently of the controller's time bookkeeping.
+    const playState=sound.change;
+    let onset,starts=0,interrupted=false,drift,elapsed;
+    sound.change=(name,prev)=>{
+     if(name==='spinFall'){onset=performance.now();starts++}
+     playState(name,prev);
+    };
+    drawYarn=(p,dt,t)=>{
+     if(interrupted&&drift===undefined&&p.state==='spinFall'){
+      elapsed=performance.now()-onset;
+      drift=p.pose.eyes.phase*3600/(6*Math.PI)-elapsed;
+     }
+     afterPaint(p,dt,t);
+    };
+    try{
+     cat.trigger('spinFall');
+     await until(()=>starts>0);
+     setSceneVisible(false);
+     await wait(180);
+     interrupted=true;
+     setSceneVisible(true);
+     await until(()=>drift!==undefined);
+     log('spin resume elapsedMs='+elapsed.toFixed(1)+' poseDriftMs='+drift.toFixed(1)+' starts='+starts);
+     if(starts!==1||elapsed<165||!Number.isFinite(drift)||Math.abs(drift)>40)throw Error('spin clock drift');
+    }finally{
+     setSceneVisible(true);
+     sound.change=playState;
+     drawYarn=afterPaint;
+     cat.trigger('idle');sound.frame('');
+    }
     let loops=0,hits=0;
     chrome.webview.addEventListener('message',({data})=>{if(data.pcmVoice)hits++;if(data.pcmLoop)loops++});
     const probe=s=>chrome.webview.postMessage('probe:'+s);

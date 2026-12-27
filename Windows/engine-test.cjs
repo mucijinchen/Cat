@@ -107,6 +107,24 @@ for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  e.pointerleave(hover);assert(!inside());
  console.log('Blocked playground releases drag and audio, ignores late input and restores hover or wheel focus.');
 }
+// The Windows installer packages its own script copies. Exercise those
+// copies after a draw suspension as well as the source-level fixtures.
+for(const gap of [152,520]){
+ const v=view('desktop');
+ v.send({state:{...config,coat:'black',reduced:false}});
+ v.send({input:[450,270,'',0,0]});v.step();
+ v.run(`let hits=0,onset,phase;
+  const capture=drawYarn;
+  drawYarn=(p,d,t)=>{capture(p,d,t);phase=p.pose.eyes.phase*3600/(6*Math.PI)};
+  sound.change=s=>{if(s==='spinFall'){hits++;onset=performance.now()}};
+  cat.trigger('spinFall')`);
+ for(let i=0;i<100;i++)v.step();
+ v.run('setSceneVisible(false)');v.step(gap);
+ v.run('setSceneVisible(true)');v.step();
+ assert.equal(v.run('hits'),1);
+ assert.ok(v.run('Math.abs(phase-(performance.now()-onset))')<.01);
+}
+console.log('PASS packaged Windows spin resume after 152 and 520 ms without lost time or repeated sound');
 desktop.send({state:config});desktop.send({input:[450,270,'',0,0]});desktop.step();
 desktop.send({toy:true});desktop.step();
 desktop.run('const originalBall=yarn');

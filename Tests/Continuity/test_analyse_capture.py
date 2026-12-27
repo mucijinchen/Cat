@@ -201,6 +201,34 @@ class CaptureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(a, parse(trial(same, mode, target).splitlines()))
 
+    def test_plate_cannot_mask_window_gaps(self):
+        # Includes all four gaps recorded in v1.10.0, plus both sides of
+        # the 40 ms boundary. An idle status and quick delivery after the
+        # gap must not qualify as window images, even with a healthy plate.
+        files = {"main": "\n".join(["0 mode plate base=1000", "0 started 11",
+                     *(f"{t} frame {t} 20 {i+1} {t} {t+1}" for i,t in enumerate(range(0,181,15)))]),
+                 "cues": "1020 begin\n1155 end"}
+        for gap in (40, 40.0004, 40.212292, 41.906792, 54.269166, 72.915458):
+            # The peer starts 20 ms earlier. The first interval straddles
+            # the left edge of the action. Include duplicated PTS.
+            files["peer"] = "\n".join(["0 mode window base=980", "0 started 11",
+                frame(35, lag=gap), "52 status 52 1", "60 refresh 60 68",
+                frame(35+gap), frame(35+gap), frame(110), frame(140), frame(165), frame(205)])
+            with self.subTest(gap=gap), \
+                 patch.object(sys, "argv", ["analyse_capture", "main", "peer", "--json",
+                                           "--cues", "cues", "--max-action-gap-ms", "40"]), \
+                 patch.object(Path, "read_text", lambda p: files[str(p)]), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), int(gap > 40))
+                report = json.loads(stdout.getvalue())
+                action = report["action"]
+                self.assertLessEqual(action["image_gap"]["ms"], 15)
+                self.assertEqual(action["primary_image_gap"]["ms"], 15)
+                self.assertAlmostEqual(action["witness_image_gap"]["ms"], gap)
+                if gap > 40:
+                    self.assertEqual(len(report["errors"]),1)
+                    self.assertIn("witness (window)", report["errors"][0])
+
     def test_plate_rejects_incomplete_or_blank_frame(self):
         for row in (frame(5), "5 frame 5 0 2 5 5", "5 frame 5 102 3 5 6", "5 frame 5 102 2 9 7"):
             with self.assertRaises(ValueError):

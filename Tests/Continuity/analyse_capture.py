@@ -210,7 +210,11 @@ def action_summary(primary, witness, cues):
     if primary.base is None or witness.base is None:
         raise ValueError("action window requires both capture epochs")
     start, end = (value - primary.base for _, value in markers)
-    images, idle, counts = [], [], []
+    def spanning_gap(times):
+        # Never insert the begin/end markers as if they were delivered images.
+        return largest(times[bisect_right(times, start)-1:bisect_left(times, end)+1])
+
+    images, idle, counts, gaps = [], [], [], []
     for name, stream in (("primary", primary), ("witness", witness)):
         delta = stream.base - primary.base
         times = [f.pts + delta for f in stream.frames]
@@ -220,21 +224,17 @@ def action_summary(primary, witness, cues):
         if len(samples) < 2 or samples[0] == samples[-1]:
             raise ValueError(f"{name} has insufficient action samples")
         counts.append(len(samples))
+        gaps.append(spanning_gap(times))
         images.extend(times)
         idle.extend(t + delta for t in stream.idle)
 
-    def spanning_gap(times):
-        times = sorted(times)
-        # Never insert the begin/end markers as if they were delivered images.
-        return largest(times[bisect_right(times, start)-1:bisect_left(times, end)+1])
-
-    # Independently evaluate the displayed image stream. The window
-    # witness must never fill a hole in physical display measurements.
-    display = spanning_gap([f.pts for f in primary.frames])
-    return dict(start=round(start, 3), end=round(end, 3), primary_image_gap=display,
+    # Neither route can conceal an interruption on the other. Keep the
+    # aggregate as a separate diagnostic, aligned to the primary clock.
+    return dict(start=round(start, 3), end=round(end, 3), primary_image_gap=gaps[0],
+                witness_image_gap=gaps[1],
                 primary_frames=counts[0], witness_frames=counts[1],
                 spaces=sum(start <= t <= end for t in primary.spaces),
-                image_gap=spanning_gap(images), unobserved=spanning_gap(images + idle))
+                image_gap=spanning_gap(sorted(images)), unobserved=spanning_gap(sorted(images + idle)))
 
 
 def layer_summary(lines, primary, witness, action):
@@ -296,7 +296,8 @@ def describe(name, row):
     elif name == "action":
         detail = (f"window=[{row['start']},{row['end']}] spaces={row['spaces']} "
                   f"primary_frames={row['primary_frames']} witness_frames={row['witness_frames']} "
-                  f"primary_action_gap={row['primary_image_gap']['ms']:.6f}")
+                  f"primary_action_gap={row['primary_image_gap']['ms']:.6f} "
+                  f"witness_action_gap={row['witness_image_gap']['ms']:.6f}")
     else:
         detail = (f"offset={row['offset_ms']} samples_in_primary_gap={row['in_primary_gap']} "
                   f"new_images={row['new_images_in_primary_gap']}")
@@ -318,7 +319,7 @@ def main():
     p.add_argument("--min-spaces", type=int, default=0)
     p.add_argument("--app-log", type=Path, help="compare app draw timestamps without filling image gaps")
     p.add_argument("--cues", type=Path, help="Stimulus log with monotonic begin/end markers")
-    p.add_argument("--max-action-gap-ms", type=number, help="limit combined image gaps overlapping the stimulus")
+    p.add_argument("--max-action-gap-ms", type=number, help="limit image gaps on each route overlapping the stimulus")
     p.add_argument("--require-layer", action="store_true", help="require presentation images for spin tests")
     args = p.parse_args()
     if args.require_layer and not (args.cues and args.app_log):
@@ -354,11 +355,13 @@ def main():
         errors.append("insufficient SPACE events")
     elif args.cues and out["action"]["spaces"] < args.min_spaces:
         errors.append("insufficient SPACE events inside action window")
-    if args.max_action_gap_ms is not None and out["action"]["image_gap"]["ms"] > args.max_action_gap_ms:
-        errors.append(f"action image gap exceeds {args.max_action_gap_ms:g} ms")
-    if (primary.mode == "plate" and args.max_action_gap_ms is not None
-            and out["action"]["primary_image_gap"]["ms"] > args.max_action_gap_ms):
-        errors.append(f"display plate gap exceeds {args.max_action_gap_ms:g} ms")
+    if args.max_action_gap_ms is not None:
+        for name, source in (("primary", primary), ("witness", witness)):
+            gap = out["action"][name + "_image_gap"]
+            if gap["ms"] > args.max_action_gap_ms:
+                errors.append(f"{name} ({source.mode}): action image gap "
+                              f"{gap['ms']:.6f} ms exceeds {args.max_action_gap_ms:g} ms "
+                              f"[{gap['start']},{gap['end']}]")
     coverage = out.get("combined", out["primary"])
     if args.max_gap_ms is not None and coverage["image_gap"]["ms"] > args.max_gap_ms:
         errors.append("remaining image gap exceeds limit")

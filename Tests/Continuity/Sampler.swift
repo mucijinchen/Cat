@@ -234,9 +234,7 @@ Task { @MainActor in
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
         }
         let cadence = RefreshLog()
-        // A second ProMotion display link and a second 60/120 Hz
-        // capture contend with the compositor during full-screen exit.
-        // Keep the refresh diagnostic solely on the display stream.
+        // The independent window must not drive a second display link.
         let link = independent ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
         let hz = Float(max(1,screen?.maximumFramesPerSecond ?? 60))
         link?.preferredFrameRateRange = CAFrameRateRange(minimum:min(hz,60),maximum:hz,preferred:hz)
@@ -261,13 +259,12 @@ Task { @MainActor in
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Leave the display's native cadence intact. A 30 Hz witness on
-        // a 60 Hz monitor can miss both sides of a two-frame interruption.
-        // Allow one nominal 25 ms interval on the independent stream at
-        // high refresh. The display stream still runs at native cadence.
-        config.minimumFrameInterval = independent && highRefresh ? CMTime(value:1,timescale:40) : .zero
+        // A 25 ms throttle leaves less than two refreshes of margin
+        // on ProMotion. Request all real window frames, keep headroom
+        // for the asynchronous reader and never synthesize missing PTS.
+        config.minimumFrameInterval = .zero
         config.backgroundColor = CGColor.clear
-        config.queueDepth = highRefresh ? (independent ? 5 : 6) : 7
+        config.queueDepth = independent || !highRefresh ? 7 : 6
         let sampler = Sampler(pipeline:true)
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream

@@ -70,8 +70,8 @@ do {
     let png = bitmap.representation(using:.png,properties:[:])!.base64EncodedString()
     let now = CACurrentMediaTime()
     var progress = 0.0
-    let spin = SpinPlayback(clock:{now+progress})
-    spin.accept("spin begin",in:web)
+    let spin = SpinPlayback(clock:{now+progress},wall:{1000+progress})
+    spin.accept("spin begin 0 1000000",in:web)
     for i in 0...10 {
         spin.accept("spin \(Double(i)/60) 10 20 1 \(png)",in:web)
     }
@@ -106,6 +106,26 @@ do {
     spin.display(web,now:now+0.41)
     check(web.layer?.opacity == 1 && surface?.superlayer == nil && surface?.contents == nil,
           "预绘超时恢复实时画布并释放图像")
+    // Rejoin at 1.5 s after a 68 ms delay on the WebKit bridge. The pose
+    // at 1.55 s is due already. The next one must not be shown too early.
+    progress = 0.5
+    spin.accept("spin begin 1.5 1000432",in:web)
+    spin.accept("spin 1.55 10 20 1 \(png)",in:web)
+    check(web.layer?.opacity == 0, "转晕恢复按已播时长和桥接延迟选择当前帧")
+    spin.stop(web)
+    for stamp in ["1000600","900000"] {
+        spin.accept("spin begin 1.5 \(stamp)",in:web)
+        spin.accept("spin 1.55 10 20 1 \(png)",in:web)
+        check(web.layer?.opacity == 1,"墙钟异常不能提前播放预绘姿势")
+        spin.display(web,now:now+0.56)
+        check(web.layer?.opacity == 0,"墙钟异常仍按单调时钟推进动作")
+        spin.stop(web)
+    }
+    for anchor in ["spin begin nan 1000500","spin begin -1 1000500","spin begin 1 inf"] {
+        spin.accept(anchor,in:web)
+        spin.accept("spin 0 10 20 1 \(png)",in:web)
+        check(web.layer?.opacity == 1,"无效时间锚点保持实时画面")
+    }
 }
 let releases = [
     CatRelease(tag_name:"v1.9.4",draft:false,prerelease:false,assets:[.init(name:"Cat-Windows-x64.zip")]),

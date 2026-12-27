@@ -53,25 +53,19 @@
         if (spin) report('spin off');
         spin = null;
     }
-    function beginSpin(entry) {
+    function anchorSpin(now) {
+        // Elapsed clip time is monotonic. Supply a short-lived wall stamp
+        // only to account for a queued WebKit-to-AppKit start message.
+        spin.last = now;
+        report(['spin begin',(now-spin.start)/1000,Date.now()].join(' '));
+    }
+    function beginSpin(start) {
         stopSpin();
         if (!canPlay()) return;
-        const start = performance.now();
-        report('spin begin');
         const preview = CatController.create({heading:cat._.yaw, scale:window.muciScale || 0.64});
         preview.trigger('spinFall');
-        spin = {start,preview,entry,live:entry,step:0,buffer:canvas.cloneNode(false),controller:cat};
-    }
-    function advanceSpin(dt) {
-        if (!spin.preview) return dt;
-        // Ease out the already-consumed first step during the wind-up.
-        // Keep advancing on every tick and meet the sound clock before
-        // the turn starts at 180 ms, without shifting future pose times.
-        const age = (performance.now()-spin.start)/1000;
-        const target = age + spin.entry*Math.max(0,1-age/.15);
-        const gap = Math.max(.001,Math.min(.35,target-spin.live));
-        spin.live += gap;
-        return gap;
+        spin = {start,preview,step:0,buffer:canvas.cloneNode(false),controller:cat};
+        anchorSpin(performance.now());
     }
     function sendPose(image, seconds, p) {
         let url;
@@ -81,15 +75,26 @@
         return true;
     }
     function sampleSpin(p) {
-        if (p.state !== 'spinFall' || !canPlay()) return stopSpin();
+        if (p.state !== 'spinFall') return stopSpin();
+        // A Space transition can hide WebKit without hiding the panel.
+        // Let the compositor finish its queued poses without doing any
+        // new export work while hidden. Explicit stops still tear it down.
+        if (document.hidden) return;
+        if (!canPlay()) return stopSpin();
         // Rejoining after visibility/settings changes must not restart a
         // clip or its sound. Use current frames for the rest of this spin.
+        const now = performance.now();
         if (!spin || spin.controller !== cat) {
             stopSpin();
-            spin = {start:performance.now(),controller:cat};
-            report('spin begin');
+            spin = {start:spinClock?.start ?? now,controller:cat};
+            anchorSpin(now);
         }
-        const elapsed = (performance.now()-spin.start)/1000;
+        // A long suspension can exceed the native watchdog. Re-arm the
+        // same timeline so the rest of the clip does not lose playback.
+        const resume = now-spin.last >= 250;
+        if (resume) anchorSpin(now);
+        spin.last = now;
+        const elapsed = (now-spin.start)/1000;
         const length = CatClips.clips.spinFall.duration;
         if (!spin.preview || elapsed < 0.2 || elapsed >= length) {
             if (!sendPose(canvas,elapsed,p)) stopSpin();
@@ -108,11 +113,15 @@
         const g = buffer.getContext('2d',{willReadFrequently:true});
         if (!g) return stopSpin();
         let sent = 0;
+        if (resume) {
+            if (!sendPose(canvas,elapsed,p)) return stopSpin();
+            sent++;
+        }
         while ((spin.step+1)/60 <= limit && sent < 3) {
             const time = ++spin.step/60;
             const next = spin.preview.update(1/60,time*1000);
             // Advance pose math past stale work without encoding missed frames.
-            if (time < Math.max(0.2,elapsed-1/60)) continue;
+            if (time < Math.max(0.2,elapsed-1/60) || (resume && time<=elapsed)) continue;
             if (next.state !== 'spinFall') return stopSpin();
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
@@ -127,7 +136,7 @@
         if (!sent) report(['spin origin',p.originX,p.originY].join(' '));
     }
     if (window.muciNativeMotion && !window.chrome?.webview) {
-        window.desktopSpin = {active:() => spin !== null, begin:beginSpin, advance:advanceSpin, stop:stopSpin};
+        window.desktopSpin = {active:() => spin !== null, begin:beginSpin, stop:stopSpin};
         window.desktopMotion = moveSurface;
     }
     function moveSurface(p,t) {
@@ -231,7 +240,7 @@
     }
     window.muciSpaceChanged = () => protectFrames(850);
     document.addEventListener?.('visibilitychange', () => {
-        if (document.hidden) { stopSpin(); previous = null; }
+        if (document.hidden) previous = null;
         else protectFrames(200);
     });
     window.pinBall = show => {

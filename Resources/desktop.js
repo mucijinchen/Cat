@@ -137,18 +137,47 @@ function syncViewport(replay = true) {
 function syncPointerBounds() { syncViewport(); }
 window.addEventListener?.('resize',syncPointerBounds);
 
+// The live action clock belongs to the desktop controller, independently
+// of whether the Mac can pre-render poses. WebView2, temporary occlusion,
+// settings changes and an unavailable preview must follow the same sound.
+let spinClock;
+function spinStep(now) {
+    const elapsed = (performance.now()-spinClock.start)/1000;
+    // The triggering update already consumed one step. Ease that step out
+    // during the wind-up and meet the sound clock before the turn at 180 ms.
+    const target = elapsed + spinClock.entry*Math.max(0,1-elapsed/.15);
+    const limit = CatClips.clips.spinFall.duration + 1/60;
+    const gap = Math.max(.001, Math.min(target,limit)-spinClock.live);
+    spinClock.live += gap;
+    // The supplied controller clamps each update to 50 ms. Catch up only
+    // the current clip, never re-run input or draw missed frames in a burst.
+    const steps = gap > .03 ? Math.ceil(gap*60) : 1;
+    const dt = gap/steps;
+    let pose;
+    for (let i=steps-1; i>=0; i--) {
+        pose = stepCat(dt, now-i*dt*1000);
+        if (pose.state !== 'spinFall') break;
+    }
+    return {pose,dt};
+}
 function stepCat(dt,now) {
     const before = cat.state;
     const p = cat.update(dt,now);
     // The state callback has just started the sound. The controller
     // already advanced by dt, even on a late first display callback.
-    if (p.state==='spinFall' && before!==p.state) window.desktopSpin?.begin(dt);
+    if (p.state !== 'spinFall') spinClock = null;
+    else if (before !== p.state && window.muciDesktop) {
+        spinClock = {start:performance.now(),entry:dt,live:dt};
+        window.desktopSpin?.begin(spinClock.start);
+    }
     return p;
 }
 function tick(now,recovered = false) {
     if (sceneSuspended || !cat) return;
     if (innerWidth <= 0 || innerHeight <= 0 || awaitingViewport(now) || !syncViewport()) {
-        if (cat) frame = requestAnimationFrame(tick);
+        // Resizing can suppress the very callback needed to finish the
+        // layout. A visible desktop keeps the same bounded retry here.
+        if (cat) nextFrame(now,recovered);
         return;
     }
     // A WebView can move between displays without reloading the page.
@@ -171,7 +200,7 @@ function tick(now,recovered = false) {
     let p;
     if (last === null) {
         const first = stepCat(.05,now);
-        if (first.state==='spinFall' && window.desktopSpin?.active()) p=first;
+        if (first.state==='spinFall' && spinClock) p=first;
         last = 0;
     }
     const elapsed = Math.max(.001, (now-last)/1000);
@@ -189,17 +218,12 @@ function tick(now,recovered = false) {
     freshMotion=false;
     try {
         if (p) dt=.05;
-        else if (cat.state === 'spinFall' && window.desktopSpin?.active()) {
-            // Do not lose clip time after a >100 ms WebKit stall. The
-            // preview already delivered intermediate poses to the display.
-            const gap = window.desktopSpin.advance(Math.min(elapsed,0.35));
-            const n = gap > .03 ? Math.ceil(gap*60) : 1;
-            dt = gap/n;
-            for (let i=n-1; i>0; i--) cat.update(dt,now-i*dt*1000);
+        else if (cat.state === 'spinFall' && spinClock) {
+            ({pose:p,dt} = spinStep(now));
         } else if (dt > .05) {
             dt /= 2;
             const first = stepCat(dt,now);
-            if (first.state==='spinFall' && window.desktopSpin?.active()) p=first;
+            if (first.state==='spinFall' && spinClock) p=first;
         }
         if (!p) p = stepCat(dt,now);
     }
@@ -296,7 +320,9 @@ function input(x,y,coat,scale,action,dx,dy) {
         cat.on('meow',m=>{if (!visualOnly) sound.meow(m.loud,automaticCall);});
         frameCount = started = worst = 0;
         last = null;
-        if (!sceneSuspended) frame = requestAnimationFrame(tick);
+        // The first frame after showing/reattaching the panel is just as
+        // vulnerable to a missed vsync as a frame in the middle of motion.
+        if (!sceneSuspended) nextFrame(now,false);
     }
     const moved = !lastMove || x!==lastMove.x || y!==lastMove.y;
     if (!sceneSuspended && recoverUntil && (moved || action)) {
@@ -343,6 +369,7 @@ function input(x,y,coat,scale,action,dx,dy) {
     }
 }
 function stopCat(keepBusy=false) {
+    spinClock = null;
     window.desktopSpin?.stop();
     if (recoveryTimer !== null) clearTimeout(recoveryTimer);
     recoveryTimer = null;

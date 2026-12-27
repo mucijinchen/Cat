@@ -1,30 +1,30 @@
 # Cat
 
-**[下载 Windows 1.10.0 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.10.0 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat.dmg)** · [1.10.0 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.10.0) · [English](#english)
+**[下载 Windows 1.10.1 · EXE x64](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat-Windows-x64-Setup.exe)** · **[下载 macOS 1.10.1 · DMG 通用版](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat.dmg)** · [1.10.1 发布说明](https://github.com/mucijinchen/Cat/releases/tag/v1.10.1) · [English](#english)
 
 一只跟着鼠标指针走的桌面宠物。移动指针，它会小步跟上或跑来追你。双指滚动，它会顺着你的手势翻滚。停下来一会儿，它就坐下、趴好，最后睡着。
 
 ![Cat 的黑猫行走、橘猫翻滚与暹罗猫睡眠动画](Docs/Screenshots/demo.gif)
 
-## 1.10.0 更新
+## 1.10.1 更新
 
-- 每个物种记住上次选的外观。短毛猫的六种毛色可以分别调整条纹。可在系统指针旁添加爪印或圆点，颜色既能自选，也能随宠物变化。
-- 七种互动可以单独开关。动作图鉴支持查看完整末帧。试玩场会随互动设置停用对应演示，图鉴仍保留全部动作。
-- Windows 增加系统忙碌指针的加载动作。两端改善跨屏缩放、待机和故障恢复。读取到损坏的偏好时，尽量保留有效字段并在保存前备份原记录。
+- **macOS** 在启动台、调度中心或桌面切换后重新显示时，猫猫会主动请求绘制。首帧和窗口尺寸尚未就绪时也有重试机制。短暂遮挡期间保留转晕动作已交给系统播放的姿势。
+- **Windows** 收到重复的显示设置通知时，保留当前动作、拖动和声音。切换屏幕或修改缩放比例时重新校准指针和画布。
+- **两端** 的转晕动作都从音效触发时开始计时。绘制中断后，猫猫会追上动作进度，不会重新播放音效。声音的速度和音高保持不变。设备和蓝牙耳机的输出延迟仍可能影响听感。
 
-转晕倒地时，旧版画面在动作中段最多延后约 145 毫秒，落地声可能先于画面。新版保留起手动作，用独立控制器提前绘制接下来的姿势，按原动作时间播放。预绘不会重复播放声音或触发互动。音效的速度和音高不变，蓝牙设备等外部音频延迟仍可能影响听感。
+1.10 系列保留了每个物种的外观记忆、短毛猫的独立条纹、爪印和圆点指针标记、七项互动开关、动作图鉴末帧和 Windows 忙碌指针反应。
 
-全屏测试分别观察系统合成画面、独立窗口和转晕时的原生图层。系统间歇缺样时，开发者可以检查图层是否继续更新。图层记录独立列出，不能代替屏幕样本。日常使用不会启动采样器，安装包不包含录屏工具。
+全屏测试分别检查显示画面和独立窗口的取样间隔。图层记录只用于排查原因。日常使用不会启动采样器，安装包不包含录屏工具。
 
 ## 安装
 
 ### Windows 10 / 11 · x64
 
-1. 下载 **[Cat-Windows-x64-Setup.exe](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat-Windows-x64-Setup.exe)**。如果旧版正在运行，请先右击任务栏通知区域的猫图标，选择「退出 Cat」。
+1. 下载 **[Cat-Windows-x64-Setup.exe](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat-Windows-x64-Setup.exe)**。如果旧版正在运行，请先右击任务栏通知区域的猫图标，选择「退出 Cat」。
 2. 双击安装包，按向导提示完成安装。默认仅为当前用户安装，可选创建桌面快捷方式。安装后从开始菜单打开 **Cat**。
 3. 从便携版切换过来时，若「设置」提示登录启动指向旧目录，请关闭再开启「登录时启动」。要卸载安装版，先退出 Cat，再到 Windows 的「设置 → 应用」中找到 Cat 并卸载。宠物偏好会保留。
 
-如需免安装，请下载 **[ZIP 便携版](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat-Windows-x64.zip)**，将整个压缩包解压到新目录，打开 **Cat** 文件夹并运行 **Cat.exe**。请保留同目录的 `WebView2Loader.dll` 和 `web` 文件夹。找不到托盘图标时，可双击 **Exit Cat.cmd** 退出。若旧版仍无响应，按 `Ctrl + Shift + Esc` 在任务管理器中确认并结束旧版 Cat.exe。
+如需免安装，请下载 **[ZIP 便携版](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat-Windows-x64.zip)**，将整个压缩包解压到新目录，打开 **Cat** 文件夹并运行 **Cat.exe**。请保留同目录的 `WebView2Loader.dll` 和 `web` 文件夹。找不到托盘图标时，可双击 **Exit Cat.cmd** 退出。若旧版仍无响应，按 `Ctrl + Shift + Esc` 在任务管理器中确认并结束旧版 Cat.exe。
 
 **关闭面板后，宠物会继续在桌面运行。** 左击托盘猫图标可重新打开面板，右击可暂停或退出。要从命令行退出，在 Cat 目录打开 PowerShell，运行 `.\Cat.exe --quit`。
 
@@ -41,7 +41,7 @@ Windows 版使用系统的 WebView2。若提示缺少运行时，请从[微软�
 Get-FileHash .\Cat-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
-请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/SHA256SUMS.txt)中同名文件的值核对。
+请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/SHA256SUMS.txt)中同名文件的值核对。
 
 </details>
 
@@ -54,17 +54,17 @@ Get-FileHash .\Cat-Windows-x64-Setup.exe -Algorithm SHA256
 Get-FileHash .\Cat-Windows-x64.zip -Algorithm SHA256
 ```
 
-请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/SHA256SUMS.txt)中同名文件的值核对。
+请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/SHA256SUMS.txt)中同名文件的值核对。
 
 </details>
 
 ### macOS 14 及以上 · Apple 芯片和 Intel
 
-1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat.zip)。
+1. 下载 **[Cat.dmg](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat.dmg)**。同一安装包支持 Apple 芯片和 Intel Mac，无需登录 GitHub。也可下载 [ZIP 版](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat.zip)。
 2. 如果已开启「登录时自动启动」且要更换安装位置，请先在旧版设置中关闭该选项，注销旧版登录项。点击菜单栏猫脸，选择「退出 Cat」。双击 **Cat.dmg**，将左侧的 **Cat** 拖到右侧的「应用程序」文件夹。升级时替换旧版。推出磁盘映像，再从「应用程序」打开 Cat。旧版偏好设置会保留。如需登录时自动启动，可在新版设置中重新开启。
 3. 点击菜单栏猫脸，打开「试玩场」。拖一下毛线球，或点「滚动」看看宠物翻滚。关闭窗口后，宠物仍会留在桌面。可以随时从菜单栏暂停或退出。
 
-为让宠物在空间切换时保持可见，Cat 1.10.0 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
+为让宠物在空间切换时保持可见，Cat 1.10.1 使用 macOS 的非公开 SkyLight 接口创建应用悬浮层。该接口可能随系统更新而变化。接口不可用时，Cat 会自动回退到标准 AppKit 窗口。
 
 如遇显示异常，可先从菜单栏退出 Cat，再在「终端」运行以下命令，仅本次启动禁用 SkyLight 悬浮层。下次正常打开 Cat 即可恢复默认行为。
 
@@ -81,7 +81,7 @@ open -a Cat --args -CatUseAppKitSpaces YES
 shasum -a 256 ~/Downloads/Cat.dmg
 ```
 
-请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/SHA256SUMS.txt)中同名文件的值核对。
+请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/SHA256SUMS.txt)中同名文件的值核对。
 
 </details>
 
@@ -92,7 +92,7 @@ shasum -a 256 ~/Downloads/Cat.dmg
 shasum -a 256 ~/Downloads/Cat.zip
 ```
 
-请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/SHA256SUMS.txt)中同名文件的值核对。
+请与[本版 SHA-256 清单](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/SHA256SUMS.txt)中同名文件的值核对。
 
 </details>
 
@@ -147,26 +147,26 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 ## English
 
-Version 1.10.0 remembers a coat for each animal. Settings include seven independent reactions, per-coat stripes and optional pointer markers. New profiles grip on a regular drag. Upgrades retain the previous temporary yarn ball behavior, which you can turn off in Settings.
+Cat remembers a coat for each animal. Settings include seven independent reactions, per-coat stripes and optional pointer markers. New profiles grip on a regular drag. Upgrades retain the previous temporary yarn ball behavior, which you can turn off in Settings.
 
 Cat is a desktop pet for Windows and macOS that walks, runs, rolls and falls asleep beside your pointer. Choose from 12 pets and 66 appearances. The interface is in Simplified Chinese.
 
 ### Windows 10 / 11 x64
 
-[Download the Windows installer](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat-Windows-x64-Setup.exe). Quit the previous version from the system tray, run the installer and launch **Cat** from the Start menu. The installer is for the current user. To uninstall, quit Cat and remove it from **Settings → Apps**. Preferences are kept.
+[Download the Windows installer](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat-Windows-x64-Setup.exe). Quit the previous version from the system tray, run the installer and launch **Cat** from the Start menu. The installer is for the current user. To uninstall, quit Cat and remove it from **Settings → Apps**. Preferences are kept.
 
-For a [portable copy](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat-Windows-x64.zip), extract the entire archive into a new folder. Open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 in the [release manifest](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/SHA256SUMS.txt) before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
+For a [portable copy](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat-Windows-x64.zip), extract the entire archive into a new folder. Open the **Cat** folder and run **Cat.exe**. Keep **WebView2Loader.dll** and **web** beside it. Install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if prompted. This build is unsigned. Check the SHA-256 in the [release manifest](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/SHA256SUMS.txt) before running it. Closing the panel keeps the pet running. Click the tray icon to reopen the playground or right-click to pause or quit.
 
 If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or run `.\Cat.exe --quit` from PowerShell. If an older build is unresponsive, use Task Manager to end its Cat.exe process. If startup still points to the old folder, switch **登录时启动** off and back on. Some touchpad drivers send scroll events only to the active window. You can still roll the pet inside the playground.
 
 ### macOS
 
-1. [Download Cat.dmg 1.10.0](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.10.0](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/Cat.zip) is also available.
-2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 in the [release manifest](https://github.com/mucijinchen/Cat/releases/download/v1.10.0/SHA256SUMS.txt) before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
+1. [Download Cat.dmg 1.10.1](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat.dmg) for macOS 14 or later on Apple silicon or Intel. If you are moving Cat to a different folder, disable any existing login item in the old app first. Quit Cat, open the disk image and drag **Cat** to **Applications**. Eject the disk image and launch Cat from **Applications**. A [ZIP version 1.10.1](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/Cat.zip) is also available.
+2. This build is ad hoc signed and has not been notarized by Apple. Check the SHA-256 in the [release manifest](https://github.com/mucijinchen/Cat/releases/download/v1.10.1/SHA256SUMS.txt) before opening it. If you trust the download and macOS blocks it, look for **Open Anyway** under **System Settings → Privacy & Security**.
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
 
-Version 1.10.0 removes the extra visual delay during spin and fall. A separate controller prepares upcoming poses for presentation on the original timeline, keeping the live controller and the original sound effects at their normal speed. Device-specific audio latency can still affect playback. The development tests report both screen and window sample gaps separately from native layer observations.
+Version 1.10.1 keeps the spin and fall animation on the sound timeline after interrupted drawing. macOS retries a missed first frame after a window transition. Windows preserves gestures and sounds when repeated display notifications leave the layout unchanged. Device latency may still affect playback. Tests check each capture stream independently. The app ships without the capture tools.
 
 Cat uses a private macOS SkyLight API for its overlay. The API may change in future macOS releases. Cat falls back to standard AppKit windows if the API is unavailable. To use AppKit for one session, quit Cat and run `open -a Cat --args -CatUseAppKitSpaces YES` in Terminal. Launch Cat normally to restore the default.
 
@@ -217,9 +217,9 @@ GitHub 推送检查会在 Apple 芯片环境中验证窗口焦点、进出全屏
 
 `CONTINUITY_CASE=comparison` 会先运行一组原生旋转图形作对照，然后测转晕和奔跑。对照程序使用相同的桌面图层位置和独立的进程标识，只播放系统旋转动画，不加载宠物或 WebKit。它的像素和时间只用于判断测试机状态，不能填补 Cat 的图像缺口。测试窗口在采样前完成进程启动，待采样器就绪再激活。
 
-独立窗口采样收到首张有可见像素的图像后，再等约 120 毫秒启动合成画面采样。两路都收到图像才开始切换。主路采集屏幕上合成的 Cat 窗口，请求频率为显示器最高刷新率。副路独立采集同一窗口。在 60 Hz 及以下的显示器上，副路跟随系统刷新。高刷新率下副路每秒请求 40 帧，主路在大屏上减少输出像素数。两路都保留完整视野，按各自的原始时间戳对齐。收到下一帧后，独立队列再读取上一帧的像素，结束时读完尾帧。只有主路运行额外的刷新时钟，以降低进出全屏时的采集开销。设置 `CONTINUITY_PEER=live` 可对照两路合成画面。
+独立窗口采样收到首张有可见像素的图像后，再等约 120 毫秒启动合成画面采样。两路都收到图像才开始切换。主路采集屏幕上合成的 Cat 窗口，请求频率为显示器最高刷新率。副路独立采集同一窗口。两路均请求系统可交付的最高帧率。高刷新率大屏会减小输出图像尺寸，独立窗口保留七个缓冲区。两路都保留完整视野，按各自的原始时间戳对齐。收到下一帧后，独立队列再读取上一帧的像素，结束时读完尾帧。只有主路运行额外的刷新时钟，以降低进出全屏时的采集开销。设置 `CONTINUITY_PEER=live` 可对照两路合成画面。
 
-测试分别报告全程和实际操作区间。操作从第一次窗口激活请求前开始，涵盖进出全屏及退出窗口后的短暂交接。开始与结束标记均不算作图像，跨越边界的真实样本间隔完整保留。两路共同的图像采样间隔在操作期间超过 40 毫秒、全程超过 90 毫秒，或者任一路超过 90 毫秒没有检测到画面变化，均判为失败。测试还检查空白帧、进出全屏完成通知、切换次数及两路覆盖范围。默认会继续记录其余用例，只要有一项失败，整体就判为失败。
+测试分别报告全程和实际操作区间。操作从第一次窗口激活请求前开始，涵盖进出全屏及退出窗口后的短暂交接。开始与结束标记均不算作图像，跨越边界的真实样本间隔完整保留。操作期间任一路相邻图像间隔超过 40 毫秒、全程双路合并后仍有超过 90 毫秒的缺口，或任一路超过 90 毫秒没有检测到画面变化，均判为失败。计算间隔始终使用原始时间戳，空闲通知和绘制回调不算作画面。测试还检查空白帧、进出全屏完成通知、切换次数及两路覆盖范围。默认会继续记录其余用例，只要有一项失败，整体就判为失败。
 
 `--measure --measure-layer` 仅用于测试。转晕时从 Core Animation 的呈现图层读取宠物图像的变化序号，另行统计原生图层和网页绘制时间。它们不会填入屏幕或窗口的缺口。原生图像对象变化不能证明显示器实际显示了每一帧。
 
@@ -227,4 +227,4 @@ GitHub 推送检查会在 Apple 芯片环境中验证窗口焦点、进出全屏
 
 需要核实系统按窗口取图的缺口时，可在单屏 Mac 上明确启用 `CONTINUITY_PLATE=1 CONTINUITY_CASE=held bash Tests/Continuity/run-continuity.sh`。请先确认愿意允许屏幕局部取样。测试会切换窗口并显示不透明底板。主路通过 AVFoundation 只取底板内部的屏幕区域，副路仍通过 ScreenCaptureKit 取独立宠物窗口。请保持测试区无遮挡。如果其他内容盖住底板，可能短暂进入取样区域。工具校验边缘与前景轮廓，发现异常立即丢弃该帧并停止后续切换，不保存图像、视频或声音。
 
-主路按采集会话的时钟换算到系统单调时间。除双路检查外，测试底板自身也必须满足操作期间的 40 毫秒上限，独立窗口不能替它补样。默认测试不启用底板，GitHub 自动检查只使用合成像素做边界测试。测试工具不随应用安装。
+主路按采集会话的时钟换算到系统单调时间。底板和独立窗口各自都必须满足操作期间的 40 毫秒上限，不能相互补样。默认测试不启用底板，GitHub 自动检查只使用合成像素做边界测试。测试工具不随应用安装。
