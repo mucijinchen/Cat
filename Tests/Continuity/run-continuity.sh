@@ -187,7 +187,14 @@ run_case() (
         codesign --verify --strict --deep Cat.app
     fi
     if (( !warmup )); then
-        "$work/DesktopA.app/Contents/MacOS/Stimulus" > stationary.log 2>&1 & a=$!
+        local helper="$work/DesktopA.app/Contents/MacOS/Stimulus"
+        if [[ "$plate" == 1 && ( "$stimulus" == full || "$stimulus" == hold ) ]]; then
+            "$helper" --settle-current > stationary.log 2>&1 & a=$!
+            wait_for stationary.log "Desktop A settled before capture" "$a"
+            grep -F "Desktop A settled before capture" stationary.log
+        else
+            "$helper" > stationary.log 2>&1 & a=$!
+        fi
     fi
     if [[ "$mode" == reference ]]; then
         "$work/Reference.app/Contents/MacOS/Reference" > cat.log 2>&1 & catpid=$!
@@ -321,6 +328,7 @@ run_case() (
 
 # Keep results from every scenario, including failures. The inner subshell
 # is fail-fast, while the driver returns non-zero if any case failed.
+if (( !warmup )); then "$work/Stimulus" --check-settle; fi
 if (( wait_desktop )); then
     # Build and validate the probes before asking for a fresh desktop.
     # The capture process and the foreground apps have not started yet.

@@ -31,6 +31,35 @@ func focusSequence(now:@escaping ()->Double,
     send(0)
 }
 
+// Require a continuous interval on the active desktop before launching
+// the pet or either capture stream. Never pause an in-progress measurement.
+struct DesktopReadiness {
+    let start:Double
+    var since:Double?
+    mutating func check(_ now:Double, active:Bool) -> Bool? {
+        if now-start >= 6 { return false }
+        guard active else { since=nil; return nil }
+        if let t=since {
+            if now-t >= 2 { return true }
+        } else { since=now }
+        return nil
+    }
+}
+
+if CommandLine.arguments == [CommandLine.arguments[0],"--check-settle"] {
+    var gate = DesktopReadiness(start:0)
+    precondition(gate.check(0,active:true) == nil)
+    precondition(gate.check(1.9,active:false) == nil)
+    precondition(gate.check(2,active:true) == nil)
+    precondition(gate.check(3.99,active:true) == nil)
+    precondition(gate.check(4,active:true) == true)
+    var busy = DesktopReadiness(start:10)
+    precondition(busy.check(15,active:true) == nil)
+    precondition(busy.check(16,active:true) == false)
+    print("PASS continuous desktop readiness, focus loss and timeout")
+    exit(0)
+}
+
 if CommandLine.arguments == [CommandLine.arguments[0],"--check-focus"] {
     // Simulate both a busy desktop and one that never grants focus.
     // No GUI, input, sleeps or real activation requests in this check.
@@ -86,7 +115,8 @@ let args = CommandLine.arguments
 // activation. Never run extra copies if a helper has already exited.
 if args.contains("--no-relaunch") { exit(2) }
 var armingSignal: DispatchSourceSignal?
-let stationary = args.count == 1
+let settle = args == [args[0],"--settle-current"]
+let stationary = args.count == 1 || settle
 // Keep the disposable surface opaque and independent of tab restoration
 // and split view. Use the real native transition (including Dock effects).
 NSWindow.allowsAutomaticWindowTabbing = false
@@ -140,6 +170,30 @@ func focus(_ target:NSRunningApplication, _ side:String) {
 if stationary {
     window.makeKeyAndOrderFront(nil)
     later(0.1) { focus(.current,"A") }
+    if settle {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let local = NotificationCenter.default
+        var gate = DesktopReadiness(start:CACurrentMediaTime())
+        let space = workspace.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification,
+                                          object:nil,queue:.main) { _ in gate.since=nil }
+        let screen = local.addObserver(forName:NSApplication.didChangeScreenParametersNotification,
+                                       object:nil,queue:.main) { _ in gate.since=nil }
+        let focusLost = local.addObserver(forName:NSApplication.didResignActiveNotification,
+                                          object:app,queue:.main) { _ in gate.since=nil }
+        func inspect() {
+            let active = app.isActive && window.isOnActiveSpace && window.isVisible && window.screen != nil
+            guard let ready = gate.check(CACurrentMediaTime(),active:active) else {
+                later(0.05,inspect)
+                return
+            }
+            workspace.removeObserver(space)
+            local.removeObserver(screen)
+            local.removeObserver(focusLost)
+            if !ready { log("STOP desktop did not settle"); exit(2) }
+            log("Desktop A settled before capture")
+        }
+        later(0.1,inspect)
+    }
     later(60) {exit(0)}
 } else {
     guard args.count == 3 || (args.count == 4 && args[3] == "--armed"), let pid = Int32(args[2]),
