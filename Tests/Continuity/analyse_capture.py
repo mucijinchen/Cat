@@ -33,6 +33,8 @@ class Stream:
     idle: list = field(default_factory=list)
     status: list = field(default_factory=list)
     spaces: list = field(default_factory=list)
+    reference: list = field(default_factory=list)
+    sweep: bool = False
 
 
 def number(s):
@@ -54,6 +56,7 @@ def parse(lines):
                 if data.mode is not None:
                     raise ValueError("duplicate capture mode")
                 data.mode = parts[2]
+                data.sweep = "sweep=1" in parts[3:]
                 for part in parts[2:]:
                     if part.startswith("base="):
                         if data.base is not None:
@@ -71,6 +74,14 @@ def parse(lines):
                     data.idle.append(pts)
                 else:
                     data.status.append((pts, code))
+            elif kind == "reference":
+                if data.mode != "plate" or len(parts) != 4:
+                    raise ValueError("unexpected reference mark")
+                serial = int(parts[3])
+                previous = data.reference[-1][1] if data.reference else 0
+                if serial < 1 or serial not in (previous, previous+1):
+                    raise ValueError("invalid reference counter")
+                data.reference.append((number(parts[2]), serial))
             elif kind == "frame":
                 pts = number(parts[2])
                 if data.mode == "plate":
@@ -103,6 +114,10 @@ def parse(lines):
         raise ValueError("need at least two distinct image timestamps")
     if len({f.timed for f in data.frames}) != 1:
         raise ValueError("mixed callback timing formats")
+    if data.sweep or data.reference:
+        if (len(data.reference) != len(data.frames)
+                or any(t != f.pts for (t,_),f in zip(data.reference,data.frames))):
+            raise ValueError("missing or misaligned reference mark")
     return data
 
 
@@ -152,8 +167,16 @@ def summary(data, threshold):
             first = t
         idle_span = max(idle_span, t-first)
         last = t
+    # The rim is a separate instrument. The marker cannot turn a
+    # repeated pet image into a new one or supply a missing timestamp.
+    reference = {}
+    if data.reference:
+        moved = [t for i,(t,n) in enumerate(data.reference)
+                 if not i or n != data.reference[i-1][1]]
+        reference = dict(reference_changes=len(moved),
+                         reference_gap_ms=largest(moved+[pts[-1]])["ms"])
     return dict(
-        frames=len(frames), spaces=len(data.spaces), idle=len(data.idle), idle_ms=round(idle_span, 3),
+        **reference, frames=len(frames), spaces=len(data.spaces), idle=len(data.idle), idle_ms=round(idle_span, 3),
         other_status=len(data.status),
         # ScreenCaptureKit can also emit an explicit blank packet with
         # no image. A failed read of a complete sample must not disappear.
@@ -290,6 +313,8 @@ def describe(name, row):
               f"duplicate_pts={row['duplicate_pts']} repeated={row['repeated_images']} "
               f"hold={row['hold_ms']} change_gap={row['change_gap_ms']} "
               f"delay({row['delay_basis']})={row['delay_ms']} scan={row['scan_ms']}")
+        if "reference_changes" in row:
+            print(f"  rim changes={row['reference_changes']} max_interval={row['reference_gap_ms']:.6f}")
         lag = row["at_image_gap"]
         detail = (f"delay={lag['delay_before_ms']}→{lag['delay_after_ms']} "
                   f"arrival_delta={lag['arrival_delta_ms']}")
@@ -375,6 +400,9 @@ def main():
                 describe(name, row)
         if row.get("blank") or row.get("no_foreground"):
             errors.append(f"{name}: empty sample")
+        if "reference_changes" in row and (row["reference_changes"] < 3 or
+                (args.max_change_ms is not None and row["reference_gap_ms"] > args.max_change_ms)):
+            errors.append(f"{name}: display reference stopped")
         if row.get("unreadable"):
             errors.append(f"{name}: complete sample without readable pixels")
         if args.max_change_ms is not None and "frames" in row:

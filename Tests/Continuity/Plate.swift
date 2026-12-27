@@ -24,6 +24,7 @@ struct Record {
     let finished: Double
     let pixels: Int
     let serial: Int
+    let reference: Int
 }
 
 // Only non-image aggregate timing and a changing sequence number leave this process.
@@ -33,6 +34,7 @@ final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let out=AVCaptureVideoDataOutput()
     let rect:CGRect
     private var serial=0,signature: UInt64=0
+    private var lastReference = -1, reference = 0
     private var rows=[Record]()
     private var requestedStop=false
     private var dropped=0
@@ -88,7 +90,8 @@ final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             fail("plate coverage or foreground invalid");return
         }
         if value.1 != signature || serial==0 {serial+=1;signature=value.1}
-        rows.append(Record(t:t,arrived:arrival,finished:ms(),pixels:value.0,serial:serial))
+        if value.2 != lastReference {reference+=1;lastReference=value.2}
+        rows.append(Record(t:t,arrived:arrival,finished:ms(),pixels:value.0,serial:serial,reference:reference))
         if rows.count==1 {log("format \(w)x\(h)")}
         if rows.count>=3 && serial==3 && rows[rows.count-2].serial<3 {log("pixels ready")}
     }
@@ -96,6 +99,7 @@ final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         queue.sync {
             requestedStop=true
             for r in rows {
+                print(r.arrived,"reference",r.t,r.reference)
                 print(r.arrived,"frame",r.t,r.pixels,r.serial,r.arrived,r.finished)
             }
             log("total \(rows.count) different \(serial) dropped \(dropped)")
@@ -105,7 +109,7 @@ final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
 // All four sides have an indigo guard band. The inner matte is blue-green.
 // Reject foreign borders and unexpected foreground; never log pixel values.
-func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,check:Bool)->(Int,UInt64)? {
+func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,check:Bool)->(Int,UInt64,Int)? {
     @inline(__always) func rgb(_ val:UInt32)->(Int,Int,Int) {
         (Int((val>>16)&255),Int((val>>8)&255),Int(val&255))
     }
@@ -113,12 +117,12 @@ func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,c
         let a=rgb(p),b=rgb(q)
         return abs(a.0-b.0)+abs(a.1-b.1)+abs(a.2-b.2)
     }
-    let border=Int(12*scale),gap=Int(4*scale)
+    let border=Int(20*scale),gap=Int(4*scale)
     guard w>border*4 && h>border*4, gap>=2 else {return nil}
     @inline(__always) func line(_ y:Int)->UnsafeMutablePointer<UInt32> {
         src.advanced(by:y*stride).assumingMemoryBound(to:UInt32.self)
     }
-    let outside=line(gap)[gap],inside=line(2*border)[2*border]
+    let outside=line(gap)[gap],inside=line(border+gap*2)[border+gap*2]
     let a=rgb(outside),b=rgb(inside)
     guard a.2>a.1+40 && a.0>a.1+18 && b.2>b.0+50 && b.1>b.0+30 && difference(outside,inside)>110 else {return nil}
     let step=max(1,Int(scale))
@@ -129,6 +133,21 @@ func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,c
         let row=line(y)
         if difference(row[gap],outside)>40 || difference(row[w-gap-1],outside)>40 {return nil}
     }
+    // The independent sweep is entirely inside the 20 pt guard band.
+    // Detect its motion separately, outside the pet's hash and bounds.
+    // A moving sweep must never make a blank or stalled pet pass.
+    let offset=Int(13*scale)
+    var lo=w, hi=0, lit=0
+    for y in [offset,h-1-offset] {
+        let row=line(y)
+        for x in gap*3..<(w-gap*3) {
+            let c=rgb(row[x])
+            if min(c.0,c.1,c.2)>195 {
+                lo=min(lo,x);hi=max(hi,x);lit+=1
+            }
+        }
+    }
+    guard lit>=Int(9*scale),lit<=Int(16*scale),hi-lo+1==lit else {return nil}
     var hash:UInt64=0, count=0, minX=w, minY=h, maxX=0, maxY=0
     let m=border+gap
     for y in Swift.stride(from:m,to:h-m,by:step){
@@ -145,25 +164,35 @@ func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,c
     guard minX>m+gap && minY>m+gap && maxX<w-m-gap && maxY<h-m-gap,
           area>=30 && area < (check ? 1800 : 9000),
           Double(maxX-minX)<180*scale,Double(maxY-minY)<180*scale else {return nil}
-    return (count,hash)
+    return (count,hash,lo+hi)
 }
 
 if test {
     let w=128,h=128
     var buf=[UInt32](repeating:0xff593a95,count:w*h)
-    for y in 12..<h-12{for x in 12..<w-12{buf[y*w+x]=0xff227f92}}
-    func read()->(Int,UInt64)?{
+    for y in 20..<h-20{for x in 20..<w-20{buf[y*w+x]=0xff227f92}}
+    func read()->(Int,UInt64,Int)?{
         buf.withUnsafeMutableBytes{ bytes in readImage(src:bytes.baseAddress!,w:w,h:h,stride:w*4,scale:1,check:true)}
     }
+    for x in 28..<42 {buf[w*13+x]=0xffffffff}
     precondition(read()==nil)
     for y in 35..<55{for x in 57..<67{buf[y*w+x]=0xff111111}}
-    precondition(read()?.0==200)
-    for index in [4*w+61,75*w+4,(h-5)*w+52,41*w+w-5,20*w+18] {
+    let first=read()!
+    precondition(first.0==200)
+    for x in 28..<42 {buf[w*13+x]=0xff593a95}
+    precondition(read()==nil)
+    for x in 60..<74 {buf[w*13+x]=0xffffffff}
+    let next=read()!
+    precondition(next.0==first.0 && next.1==first.1 && next.2 != first.2)
+    buf[w*13+65]=0xff593a95
+    precondition(read()==nil)
+    buf[w*13+65]=0xffffffff
+    for index in [4*w+61,75*w+4,(h-5)*w+52,41*w+w-5,26*w+26] {
         let old=buf[index];buf[index]=0xffffffff
         precondition(read()==nil)
         buf[index]=old
     }
-    print("PASS plate bounds, uncovered, blank and four occlusion tests")
+    print("PASS plate bounds, uncovered, blank, independent sweep and occlusion tests")
     exit(0)
 }
 guard ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1" else {log("STOP opt in required");exit(2)}
@@ -223,10 +252,27 @@ let view=NSView(frame:CGRect(origin:.zero,size:cover.size))
 view.wantsLayer=true
 panel.contentView=view
 let fill=CALayer()
-fill.frame=view.bounds.insetBy(dx:28,dy:28)
+fill.frame=view.bounds.insetBy(dx:36,dy:36)
 fill.backgroundColor=shade.cgColor
 view.layer!.backgroundColor=rim.cgColor
 view.layer!.addSublayer(fill)
+// A small linear reference in the rim keeps a known animation on
+// screen even during a stationary pose. Only the capture can observe it.
+// Do not put it in the pet window or use its changes as pet samples.
+let sweep=CALayer()
+sweep.bounds=CGRect(x:0,y:0,width:14,height:4)
+sweep.position=CGPoint(x:40,y:29)
+sweep.backgroundColor=NSColor.white.cgColor
+view.layer!.addSublayer(sweep)
+let progress=CABasicAnimation(keyPath:"position.x")
+progress.fromValue=40
+progress.toValue=cover.width-40
+progress.duration=Double(cover.width-80)/210
+progress.repeatCount = .infinity
+progress.timingFunction=CAMediaTimingFunction(name:.linear)
+let maximum=Float(max(1,screen.maximumFramesPerSecond))
+progress.preferredFrameRateRange=CAFrameRateRange(minimum:min(60,maximum),maximum:maximum,preferred:maximum)
+sweep.add(progress,forKey:"plate.reference")
 if demo {
     let rotor=CALayer()
     rotor.bounds=CGRect(x:0,y:0,width:64,height:64)
@@ -286,7 +332,7 @@ let observers=[NSApplication.didChangeScreenParametersNotification,NSWindow.didM
 let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],reason:"Check test plate timing")
 DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
     guard aligned(), !stopping, inputReader.startInput(hz:Int32(max(30,min(120,screen.maximumFramesPerSecond)))) else {finish("setup or visible area");return}
-    log("mode plate base="+String(format:"%.6f",start*1000))
+    log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1")
     log("wall "+String(format:"%.4f",wall*1000))
     if !demo && pairedWindow() != target {finish("pair changed");return}
     let id=target.map(String.init) ?? "control"

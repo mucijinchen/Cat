@@ -229,6 +229,23 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(len(report["errors"]),1)
                     self.assertIn("witness (window)", report["errors"][0])
 
+    def test_reference_never_counts_as_a_pet_or_an_image(self):
+        rows = ["0 mode plate base=1100 sweep=1"]
+        for i,t in enumerate([0, 10, 20, 80, 90]):
+            rows += [f"{t} reference {t} {i+1}", f"{t} frame {t} 35 1 {t} {t+1}"]
+        result = summary(parse(rows), 90)
+        self.assertEqual(result["reference_changes"], 5)
+        self.assertEqual(result["image_gap"]["ms"], 60)
+        self.assertIsNone(result["change_gap_ms"])
+        self.assertEqual(result["hold_ms"], 90)
+        for broken in (rows[:1]+rows[2::2], rows[:3]+rows[4:],
+                       rows+["99 reference 99 6"], ["0 mode window base=0"]+rows[1:]):
+            with self.assertRaises(ValueError):
+                parse(broken)
+        for invalid in ["3 reference 3 1", "0 reference 0 8", "0 reference 0 0"]:
+            with self.assertRaises(ValueError):
+                parse([rows[0],invalid]+rows[2:])
+
     def test_plate_rejects_incomplete_or_blank_frame(self):
         for row in (frame(5), "5 frame 5 0 2 5 5", "5 frame 5 102 3 5 6", "5 frame 5 102 2 9 7"):
             with self.assertRaises(ValueError):
