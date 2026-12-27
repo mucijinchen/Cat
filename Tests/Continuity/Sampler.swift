@@ -103,6 +103,8 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     private let pipeline: Bool
     private var samples = [Reading]()
     private var primed = false
+    var checkSubjectBounds = false
+    private var clipped = false
     private let alphaCheck: Bool
     init(pipeline: Bool, alphaCheck: Bool = false) {
         self.pipeline = pipeline
@@ -176,6 +178,7 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
                 if a == 0 {continue}
                 reading.alpha = max(a,reading.alpha)
                 if a > 32 {
+                    if checkSubjectBounds && (x==0 || x==w-1 || y==0 || y==h-1) { clipped = true }
                     reading.opacity += 1
                     reading.left = min(x,reading.left)
                     reading.right = max(x,reading.right)
@@ -207,6 +210,7 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func write() {
         for r in finish() {r.write()}
+        if clipped { report("STOP clipped subject in window capture"); exit(3) }
         report("end")
     }
 }
@@ -380,8 +384,8 @@ Task { @MainActor in
                                  : SCContentFilter(display:display,including:[window])
         let cadence = RefreshLog()
         // The plate has a passive rim, no display link. Maintain one
-        // refresh clock across the last spin pose and the next clip. A
-        // live display observer already supplies its own clock.
+        // refresh request during cold start. Yield to the plate once it
+        // is producing images. Solo checks keep the link throughout.
         let drive = solo || paired
         let link = independent && !drive ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
         let hz = Float(max(1,screen?.maximumFramesPerSecond ?? 60))
@@ -395,8 +399,9 @@ Task { @MainActor in
         config.captureResolution = .nominal
         config.ignoreShadowsSingleWindow = true
         config.ignoreShadowsDisplay = true
-        // Keep the entire transparent window in both channels. A cropped
-        // display may report idle while an occluded window is changing.
+        // Capture the whole desktop-independent window without a plate.
+        // In paired tests keep the complete scripted path (including
+        // transparent padding) and fail on any contact with the crop.
         // Use less bandwidth on large, high-refresh desktops, without
         // further reducing resolution on small or 60 Hz displays.
         let highRefresh = hz > 60
@@ -404,36 +409,59 @@ Task { @MainActor in
         let divisor = independent ? 5 : (compact ? 6 : 4)
         config.width = display.width/divisor
         config.height = display.height/divisor
+        let boundedPath = paired && checkAlpha
+        if boundedPath {
+            // Window-local points, top left. Scope remains a single test
+            // window. The separate display crop keeps its visibility check.
+            let corner = ProcessInfo.processInfo.environment["CONTINUITY_CORNER"] == "1"
+            let rect = CGRect(origin:.zero,size:window.frame.size)
+            let box = corner ? CGSize(width:320,height:288) :
+                args[4]=="run" ? CGSize(width:896,height:512) : CGSize(width:288,height:288)
+            let x = corner ? rect.maxX-210 : rect.midX
+            let y = corner ? 210 : rect.midY
+            let crop = CGRect(x:floor(x-box.width/2),y:floor(y-box.height/2),width:box.width,height:box.height)
+            guard rect.contains(crop) else {report("STOP subject outside window");exit(3)}
+            config.sourceRect = crop
+            config.ignoreGlobalClipSingleWindow = true
+            config.width = Int(box.width)/4
+            config.height = Int(box.height)/4
+            report("subject \(config.width)x\(config.height)")
+        }
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Do not change producers or reconfigure the filter at handoff.
-        // A 12 ms floor skips a whole 120 Hz refresh just before or after
-        // a compositor transition. Drain each available window surface.
+        // Avoid the 12 ms floor before both streams are active.
+        // Reconfigure the same window stream after the real handoff.
         config.minimumFrameInterval = .zero
         config.capturesAudio = false
         config.backgroundColor = CGColor.clear
         config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
         let sampler = Sampler(pipeline:true)
+        sampler.checkSubjectBounds = boundedPath
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream
         try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
         var handoff: DispatchSourceSignal?
         var bounded = false
         if paired {
-            // The driver signals after three changing plate samples.
-            // Only mark that event. Keep the same clock and all original
-            // PTSs, including the interval that straddles this handoff.
+            // Both channels now see a moving surface. Only the app and
+            // the reference strip should request display refreshes. Stop
+            // driving the entire desktop from a measurement process.
             signal(SIGUSR1, SIG_IGN)
             let ready = DispatchSource.makeSignalSource(signal:SIGUSR1, queue:.main)
             ready.setEventHandler {
-                guard !bounded else { report("STOP duplicate plate handoff"); exit(3) }
-                // Stop forcing 120 Hz system-wide once both image streams run.
-                // Request the same adaptive range as the desktop app.
-                link?.preferredFrameRateRange = CAFrameRateRange(
-                    minimum:min(hz,60),maximum:hz,preferred:hz)
-                bounded = true
-                report("paired interval-ms=0")
+                Task { @MainActor in
+                    guard config.minimumFrameInterval == .zero else {
+                        report("STOP duplicate plate handoff"); exit(3)
+                    }
+                    config.minimumFrameInterval = CMTime(value:12,timescale:1000)
+                    do {
+                        try await stream.updateConfiguration(config)
+                        link?.isPaused = true
+                        bounded = true
+                        report("paired interval-ms=12")
+                    } catch { report("STOP cannot pace paired capture"); exit(3) }
+                }
             }
             ready.resume()
             handoff = ready

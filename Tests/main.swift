@@ -409,6 +409,12 @@ if let store = UserDefaults(suiteName:testSuite) {
           "设置 · 编辑后重新加载并保留原始备份")
 } else { check(false, "创建独立测试偏好失败") }
 do {
+    for encoding in [String.Encoding.utf8, .utf16LittleEndian, .utf16BigEndian] {
+        let bytes = #"{"coat":"dog-grey"}"#.data(using:encoding)!
+        let text = OriginalPreferences.normalized(bytes)
+        check(text?.contains("dog-grey")==true && text?.contains("\u{0}")==false,"原版偏好跨编码导入 \(encoding)")
+    }
+    check(OriginalPreferences.normalized(Data([123]))==nil && OriginalPreferences.normalized(Data(count:65537))==nil,"无效或过大的偏好不导入")
     var hides=0, shows=0
     let lease=PointerLease(hide:{hides+=1;return true},show:{shows+=1;return true})
     lease.update(1,eligible:true)

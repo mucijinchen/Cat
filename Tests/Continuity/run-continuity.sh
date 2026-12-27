@@ -225,7 +225,7 @@ run_case() (
     elif (( alpha )); then
         set -- "$@" --check-alpha
     fi
-    "$work/SamplerB" "$@" > peer.log 2>&1 & second=$!
+    CONTINUITY_CORNER="$warmup" "$work/SamplerB" "$@" > peer.log 2>&1 & second=$!
     if [[ "$plate" == 1 ]]; then
         # Launch the helper while the independent observer is checking
         # the transparent corner. Its display stream stays disarmed.
@@ -248,7 +248,7 @@ run_case() (
         kill -USR1 "$first"
         wait_for main.log 'pixels ready' "$first"
         kill -USR1 "$second"
-        wait_for peer.log 'paired interval-ms=0' "$second"
+        wait_for peer.log 'paired interval-ms=12' "$second"
     elif (( !warmup )); then
         "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
         wait_for main.log 'pixels ready' "$first"

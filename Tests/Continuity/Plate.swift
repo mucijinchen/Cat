@@ -56,6 +56,12 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
     let rect:CGRect
     private var serial=0,signature: UInt64=0
     private var lastReference = -1, reference = 0
+    // The analysis queue consumes scalars, never an IOSurface or image.
+    // Bound pending work even if a consumer stalls for many refreshes.
+    private let analysis=DispatchQueue(label:"plate.analysis",qos:.userInitiated)
+    private let available=DispatchSemaphore(value:32)
+    private var lastStamp=0.0
+    private var received=0
     private var rows=[Record]()
     private var requestedStop=false
     private var idle=[(Double,Double)]()
@@ -104,7 +110,7 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         // or callback arrival. Reject a mismatch with the packet's PTS.
         let t=stamp.doubleValue*ticksToMS-start*1000
         let pts=(sampleBuffer.presentationTimeStamp.seconds-start)*1000
-        guard t.isFinite,abs(pts-t)<0.01,t>(rows.last?.t ?? 0),abs(arrival-t)<250 else {
+        guard t.isFinite,abs(pts-t)<0.01,t>lastStamp,abs(arrival-t)<250 else {
             fail("non-monotonic, mismatched or stale time");return
         }
         let w=CVPixelBufferGetWidth(b),h=CVPixelBufferGetHeight(b)
@@ -119,9 +125,22 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         guard let value=readImage(src:src,w:w,h:h,stride:stride,scale:factor,check:demo) else {
             fail("plate coverage or foreground invalid");return
         }
+        lastStamp=t
+        received+=1
+        let finished=ms()
+        guard available.wait(timeout:.now()) == .success else {
+            fail("analysis backlog");return
+        }
+        analysis.async { [self] in
+            defer { available.signal() }
+            record(value,t,arrival,finished,w,h)
+        }
+    }
+    private func record(_ value:(Int,UInt64,Int),_ t:Double,_ arrival:Double,
+                        _ finished:Double,_ w:Int,_ h:Int) {
         if value.1 != signature || serial==0 {serial+=1;signature=value.1}
         if value.2 != lastReference {reference+=1;lastReference=value.2}
-        rows.append(Record(t:t,arrived:arrival,finished:ms(),pixels:value.0,serial:serial,reference:reference))
+        rows.append(Record(t:t,arrived:arrival,finished:finished,pixels:value.0,serial:serial,reference:reference))
         // Optional synthetic control only. Do not perturb Cat or the
         // actual full-screen test. Block the consumer, not the producer.
         if exerciseReader, delayed<delays.count,
@@ -138,6 +157,8 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         delivery.sync {}
         return queue.sync {
             requestedStop=true
+            analysis.sync {}
+            guard received==rows.count else {return "undrained observations"}
             for r in rows {
                 print(r.arrived,"reference",r.t,r.reference)
                 print(r.arrived,"frame",r.t,r.pixels,r.serial,r.arrived,r.finished)
@@ -440,13 +461,10 @@ DispatchQueue.main.async {
             config.width=Int(region.width)/2
             config.height=Int(region.height)/2
             config.queueDepth=8
-            // An exact 1/60 s minimum can reject the second refresh
-            // when a 120 Hz display timestamps it fractionally early.
-            // Leave 1.67 ms of margin below 1/60 second. Using a
-            // dedicated delivery queue prevents synchronizing the plate
-            // with the unthrottled window. Retain room for the 116 ms
-            // reader stall at the 60 Hz plate cadence.
-            config.minimumFrameInterval=CMTime(value:15,timescale:1000)
+            // The plate never waits for result processing to release
+            // a captured surface. Accept every display update, including
+            // the last refresh just before a native transition.
+            config.minimumFrameInterval = .zero
             config.capturesAudio=false
             config.showsCursor=false
             config.pixelFormat=kCVPixelFormatType_32BGRA
@@ -468,7 +486,7 @@ DispatchQueue.main.async {
                   crop(rect,display:screenFrame,cover:panel.frame)==region,
                   demo || pairedWindow()==target else {finish("geometry or target changed");return}
             capture=stream
-            log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1 clock=display interval-ms=15")
+            log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1 clock=display interval-ms=0")
             log("wall "+String(format:"%.4f",wall*1000))
             let id=target.map(String.init) ?? "control"
             log("started "+id+" "+String(Int(size.width))+"x"+String(Int(size.height))+" plate")

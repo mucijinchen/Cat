@@ -64,11 +64,17 @@ enum OriginalPreferences {
         guard sqlite3_prepare_v2(db,sql,-1,&statement,nil) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_ROW, let ptr = sqlite3_column_blob(statement,0) else { return nil }
         let data = Data(bytes:ptr,count:Int(sqlite3_column_bytes(statement,0)))
-        for encoding in [String.Encoding.utf8, .utf16LittleEndian, .utf16BigEndian] {
-            if let text = String(data:data,encoding:encoding),
-               (try? JSONSerialization.jsonObject(with:Data(text.utf8))) is [String:Any] { return text }
-        }
-        return nil
+        return normalized(data)
+    }
+    // JSONSerialization can recognise UTF-16 even when the bytes also
+    // form a valid UTF-8 string with embedded NULs. Re-encode the parsed
+    // object, not that intermediate string, for the JavaScript boundary.
+    static func normalized(_ bytes: Data) -> String? {
+        guard bytes.count<=65536,
+              let payload = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+              let utf8 = try? JSONSerialization.data(withJSONObject:payload),
+              utf8.count<=32768 else { return nil }
+        return String(data:utf8,encoding:.utf8)
     }
     // Called only by the dedicated import button. Limit the search to
     // the original app's own WebKit directory and never follow symlinks.

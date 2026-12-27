@@ -125,7 +125,19 @@ if stationary {
     func activate(_ b:Bool) {
         let target = b ? NSRunningApplication.current : other
         if b { window.makeKeyAndOrderFront(nil) }
-        focus(target,b ? "B" : "A")
+        let crossSpace = window.styleMask.contains(.fullScreen)
+        if crossSpace { log(b ? "to-full" : "to-desktop") }
+        if crossSpace && !b && app.isActive && isPeer(target,"A") {
+            // B already owns the foreground. Pass it to the existing A,
+            // avoiding a Launch Services reopen during the Space change.
+            app.yieldActivation(to:target)
+            if target.activate(from:.current,options:[]) {
+                log("direct-handoff")
+                later(0.22) {
+                    if !target.isActive && app.isActive { focus(target,"A") }
+                }
+            } else { focus(target,"A") }
+        } else { focus(target,b ? "B" : "A") }
         // Observe activation, not just the return value of the request.
         later(0.45) {
             let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
