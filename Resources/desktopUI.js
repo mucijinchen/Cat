@@ -119,10 +119,28 @@
         spin = {start,preview,hz,small,step:0,windup,index:0,buffer:canvas.cloneNode(false),controller:cat};
         anchorSpin(performance.now());
     }
-    function sendPose(image, seconds, p) {
-        let url;
-        try { url = image.toDataURL(); } catch { return false; }
-        if (!url.startsWith('data:image/png;base64,')) return false;
+    // Cache only deterministic preview steps. Retain at most one clip
+    // and bound the encoded payload plus keys, independently of the
+    // native decoded queue. Never reuse entry, live or resumption poses.
+    const predictions = new Map();
+    let retained = 0;
+    function clearPredictions() {
+        predictions.clear();
+        retained = 0;
+    }
+    function sendPose(image,seconds,p,url,step,key) {
+        if (!url) {
+            try { url = image.toDataURL(); } catch { return false; }
+            if (!url.startsWith('data:image/png;base64,')) return false;
+            if (key) {
+                const bytes = 2*(key.length+url.length);
+                const next = retained - (predictions.get(step)?.bytes || 0) + bytes;
+                if (next <= 16*1024*1024) {
+                    predictions.set(step,{bytes,key,url});
+                    retained = next;
+                }
+            }
+        }
         spin.lastQueued = seconds;
         report(['spin',seconds,p.originX,p.originY,ratio,url.slice(url.indexOf(',')+1)].join(' '));
         return true;
@@ -185,7 +203,14 @@
         // the visible desktop canvas on its normal rendering path.
         const g = buffer.getContext('2d',{willReadFrequently:true});
         if (!g) return stopSpin();
-        function exportPose(pose,time) {
+        function exportPose(pose,time,step) {
+            let key;
+            if (step && spin.small) {
+                key = JSON.stringify([CatRig.coat,CatRig.animal,ratio,buffer.width,buffer.height,
+                    viewportWidth,viewportHeight,p.originX,p.originY,p.x,p.y,p.scale,hz,pose]);
+                const hit = predictions.get(step);
+                if (hit?.key === key) return sendPose(buffer,time,p,hit.url);
+            }
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
             g.save();
@@ -193,7 +218,7 @@
             CatRig.draw(g,pose,{x:p.x-p.originX,y:p.y-p.originY,scale:p.scale,
                 view:[-p.originX,-p.originY,viewportWidth-p.originX,viewportHeight-p.originY]});
             g.restore();
-            return sendPose(buffer,time,p);
+            return sendPose(buffer,time,p,null,step,key);
         }
         let sent = 0;
         const first = spin.windup && spin.index === 0;
@@ -210,19 +235,24 @@
         // Restore one more if consecutive interruptions drain the queue.
         const low = elapsed>.4 && spin.lastQueued-elapsed < .10;
         const budget = spin.small ? (hz>60 ? 4 : 3) : (low ? 3 : 2);
+        // At 120 Hz a slow PNG readback can consume a display tick.
+        // Yield between poses if there is already safe playback lead.
+        // Do not advance the preview clock or discard any unsent pose.
+        const room = () => sent < budget &&
+            (sent === 0 || spin.lastQueued-elapsed < .10 || performance.now()-now < 6);
         while (spin.windup && spin.index < spin.windup.length &&
-                (spin.index+1)/60 <= limit && sent < budget) {
+                (spin.index+1)/60 <= limit && room()) {
             const pose = spin.windup[spin.index++];
             const time = spin.index/60;
             if (time < elapsed-1/60 || (resume && time<=elapsed)) continue;
             if (!exportPose(pose,time)) return stopSpin();
             sent++;
         }
-        while ((spin.step+1)/hz <= limit && sent < budget) {
+        while ((spin.step+1)/hz <= limit && room()) {
             const time = ++spin.step/hz;
             const next = spin.preview.update(1/hz,time*1000);
             if (time < Math.max(0.2,elapsed-1/hz) || (resume && time<=elapsed)) continue;
-            if (next.state !== 'spinFall' || !exportPose(next.pose,time)) return stopSpin();
+            if (next.state !== 'spinFall' || !exportPose(next.pose,time,spin.step)) return stopSpin();
             sent++;
         }
         if (!sent) report(['spin origin',p.originX,p.originY].join(' '));
@@ -309,6 +339,7 @@
     window.desktopOptions = options => {
         forgetSpin();
         stopSpin();
+        clearPredictions();
         previous = null;
         wakeFrame();
         muciSettings(options);
@@ -316,6 +347,7 @@
         reduced = options.reduced;
     };
     window.muciStop = (transient = false) => {
+        clearPredictions();
         cancelRetirement();
         forgetSpin();
         if (transient && cat?.state === 'spinFall' && !pinned && !held && !yarn && !reduced) {

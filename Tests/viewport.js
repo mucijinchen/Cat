@@ -974,3 +974,71 @@ for(const win of [true,false]) {
     assert.equal(d.canvas.style.opacity,'1');
 }
 console.log('PASS Mac and Windows text avoidance, recovery, colour parsing and scoped preference import');
+
+// Reuse must save encodes, not omit poses. Check both key invalidation
+// while running and explicit invalidation between runs.
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=120;
+    let n=0, next, prev;
+    d.w.CatRig.draw=(_,pose,opt)=>{next=JSON.stringify([d.w.CatRig.coat,pose,opt])};
+    const saved=new Map();
+    d.canvas.toDataURL=()=>{
+        const data=Buffer.from(String(++n)).toString('base64');
+        saved.set(data,next);
+        return 'data:image/png;base64,'+data;
+    };
+    d.input(400,300);d.tick();
+    d.run("let starts=0; sound.change=s=>{if(s==='spinFall')starts++}");
+    function cycle(edit) {
+        d.messages.length=0;
+        const was=n;
+        d.run("cat.trigger('spinFall')");
+        let i=0;
+        while (d.tick().state==='spinFall') {
+            if (++i===40 && edit) edit();
+            assert.ok(i<230);
+        }
+        const seq=d.messages.filter(m=>/^spin [0-9]/.test(m)).map(m=>m.split(' '));
+        assert.ok(seq.length>=415);
+        const frames=seq.map(m=>saved.get(m[5]));
+        assert.ok(frames.every(Boolean));
+        if (prev && !edit && n-was<30) assert.deepEqual(frames.slice(20),prev.slice(20));
+        prev=frames;
+        return n-was;
+    }
+    assert.ok(cycle()>400);
+    cycle();
+    assert.ok(cycle()<30);
+    assert.ok(cycle(()=>{d.w.CatRig.coat='black'})>240);
+    assert.ok(prev.slice(-240).every(r=>JSON.parse(r)[0]==='black'));
+    cycle();
+    assert.ok(cycle(()=>d.resize(1024,768))>240);
+    assert.ok(prev.slice(-240).every(r=>{const v=JSON.parse(r)[2].view;return v[2]-v[0]===1024 && v[3]-v[1]===768}));
+    d.w.desktopOptions({debug:false,reduced:false});
+    assert.ok(cycle()>400);
+    assert.equal(d.run('starts'),7);
+}
+// Spend the time budget only when a pose has actually been sent.
+// A slow synchronous encode should not consume the next preview step.
+{
+    const d=desktop();
+    d.w.document.hidden=false; d.w.muciDisplayHz=120;
+    d.input(400,300); d.tick();
+    const real=d.w.performance.now;
+    let cost=0,limited=0;
+    d.w.performance.now=()=>real()+cost;
+    d.canvas.toDataURL=()=>{cost+=7;return 'data:image/png;base64,AA=='};
+    d.run("cat.trigger('spinFall')");
+    for (let i=0;i<305;i++) {
+        cost=0;
+        d.tick(1000/120);
+        if (i>30 && cost===7) limited++;
+    }
+    assert.ok(limited>180);
+    const stamps=d.messages.filter(m=>/^spin [0-9]/.test(m)).map(m=>+m.split(' ')[1]).filter(x=>x>=.2);
+    assert.ok(stamps.length>260);
+    for (let i=1;i<stamps.length;i++) assert.ok(Math.abs(stamps[i]-stamps[i-1]-1/120)<.0001);
+}
+console.log('PASS exact preview cache, coat invalidation, slow encodes and complete timeline');
