@@ -431,6 +431,12 @@ Task { @MainActor in
                     config.minimumFrameInterval = CMTime(value:12, timescale:1000)
                     do {
                         try await stream.updateConfiguration(config)
+                        // Keep observing the same display clock. Once both
+                        // readers have images, match the app and the rim's
+                        // adaptive refresh range during costly transitions.
+                        // Do not force a 120 Hz floor on the whole desktop.
+                        link?.preferredFrameRateRange = CAFrameRateRange(
+                            minimum:min(hz,60),maximum:hz,preferred:hz)
                         bounded = true
                         report("paired interval-ms=12")
                     } catch {

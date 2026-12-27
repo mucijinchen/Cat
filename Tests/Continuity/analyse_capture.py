@@ -369,6 +369,8 @@ def main():
     p.add_argument("--max-hold-ms", type=number, help="limit sampled identical image spans per stream")
     p.add_argument("--max-change-ms", type=number, help="require new image content within this interval on each stream")
     p.add_argument("--min-spaces", type=int, default=0)
+    p.add_argument("--max-draw-gap-ms", type=number,
+                   help="fail at or above this interval between recorded draws, independent of screen samples")
     p.add_argument("--app-log", type=Path, help="compare app draw timestamps without filling image gaps")
     p.add_argument("--cues", type=Path, help="Stimulus log with monotonic begin/end markers")
     p.add_argument("--max-warmup-gap-ms", type=number,
@@ -378,6 +380,8 @@ def main():
     p.add_argument("--max-action-gap-ms", type=number, help="limit image gaps on each route overlapping the stimulus")
     p.add_argument("--require-layer", action="store_true", help="require presentation images for spin tests")
     args = p.parse_args()
+    if args.max_draw_gap_ms is not None and (not args.app_log or args.max_draw_gap_ms <= 0):
+        p.error("--max-draw-gap-ms requires --app-log and a positive limit")
     if args.require_layer and not (args.cues and args.app_log):
         p.error("--require-layer needs --app-log and --cues")
     if args.cues and not args.witness:
@@ -412,6 +416,9 @@ def main():
         p.error(str(error))
 
     errors = []
+    if args.max_draw_gap_ms is not None and out["app"]["max_draw_ms"] >= args.max_draw_gap_ms:
+        errors.append(f"app: drawing interval {out['app']['max_draw_ms']:.6f} ms "
+                      f"reaches limit {args.max_draw_gap_ms:g} ms")
     if args.require_layer and out["layer"]["image_objects"] < 2:
         errors.append("missing native spin layer evidence")
     if len(primary.spaces) < args.min_spaces:

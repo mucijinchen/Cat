@@ -435,10 +435,11 @@ DispatchQueue.main.async {
             config.queueDepth=8
             // An exact 1/60 s minimum can reject the second refresh
             // when a 120 Hz display timestamps it fractionally early.
-            // A 12 ms request accepts an 80 Hz transition or a pair of
-            // 120 Hz refreshes. Eight surfaces buffer at least 96 ms
-            // at that rate. Test the remaining margin with --stall-reader.
-            config.minimumFrameInterval=CMTime(value:12,timescale:1000)
+            // Leave 1.67 ms of margin below 1/60 second. Using a
+            // different period from the 12 ms independent reader also
+            // keeps the two queues from staying in lockstep. At 15 ms,
+            // eight surfaces cover 120 ms. Exercise the 116 ms stall.
+            config.minimumFrameInterval=CMTime(value:15,timescale:1000)
             config.capturesAudio=false
             config.showsCursor=false
             config.pixelFormat=kCVPixelFormatType_32BGRA
@@ -460,7 +461,7 @@ DispatchQueue.main.async {
                   crop(rect,display:screenFrame,cover:panel.frame)==region,
                   demo || pairedWindow()==target else {finish("geometry or target changed");return}
             capture=stream
-            log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1 clock=display interval-ms=12")
+            log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1 clock=display interval-ms=15")
             log("wall "+String(format:"%.4f",wall*1000))
             let id=target.map(String.init) ?? "control"
             log("started "+id+" "+String(Int(size.width))+"x"+String(Int(size.height))+" plate")

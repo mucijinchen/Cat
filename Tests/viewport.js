@@ -333,6 +333,26 @@ for (const spin of [false,true]) {
     assert.equal(d.nativeAfter(100),null);
     assert.deepEqual(d.pending(),[false,false]);
 }
+// Motion can outlive the latest pointer event, e.g. the last part of
+// a run or roll. A new pointer sample must not be needed to arm recovery.
+for (const action of ['walk','run','roll']) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.input(320,240);
+    for (let j=0;j<50;j++) d.tick();
+    assert.equal(d.nativeAfter(24),null);
+    d.run("cat.trigger('"+action+"')");
+    for (let j=0;j<12 && d.run('cat.state')!==action;j++) d.tick();
+    d.messages.length=0;
+    const shown=d.tick();
+    assert.equal(shown.state,action);
+    assert.ok(d.run('performance.now() >= recoverUntil'));
+    assert.ok(d.messages.slice(-3).includes('pace'));
+    assert.ok(d.deadline()<=21.001);
+    assert.ok(d.nativeAfter(25));
+    assert.equal(d.nativeAfter(0),null);
+    assert.deepEqual(d.pending(),[true,true]);
+}
 assert.equal(desktop(true).w.muciRecoverFrame,undefined);
 console.log('PASS native drawing recovery, no double step, stationary expiry, hidden and stopped scenes');
 
@@ -463,6 +483,33 @@ console.log('PASS bounded native travel, reversal, stop, toys, motion settings, 
     assert.equal(other.w.desktopSpin,undefined);
 }
 console.log('PASS isolated spin playback, bounded catch-up, cancellation and WebView2');
+{
+    // Back-to-back clips must never wait for a readback of the visible
+    // canvas or lose their recovery timer during the one-frame handoff.
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=120;
+    let reads=0, exports=0;
+    d.canvas.toDataURL=()=>{ reads++; return 'data:image/png;base64,AA=='; };
+    const clone=d.canvas.cloneNode;
+    d.canvas.cloneNode=()=>({...clone(),toDataURL:()=>{ exports++; return 'data:image/png;base64,AA=='; }});
+    d.input(320,240);d.tick();
+    for (let pass=0;pass<2;pass++) {
+        d.run("cat.trigger('spinFall')");
+        assert.equal(d.tick().state,'spinFall');
+        assert.equal(reads,0);
+        assert.ok(exports>=4);
+        exports=0;
+        for(let i=0;i<225 && d.run('cat.state')==='spinFall';i++) d.tick();
+        assert.notEqual(d.run('cat.state'),'spinFall');
+        assert.ok(d.deadline()<=21.001);
+        assert.ok(d.nativeAfter(25));
+    }
+    for(let j=0;j<20;j++)d.tick();
+    assert.equal(d.nativeAfter(25),null);
+}
+console.log('PASS detached spin entry and native fallback through the last pose');
+
 
 // Inspect encoded poses, not just their timestamps. The original clip's
 // eye phase runs at three cycles per spin during the handoff.
@@ -682,6 +729,37 @@ for (const [peak,raf,scale,hz] of [[120,60,.64,120],[120,120,.64,120],
     assert.equal(d.w.desktopSpin.active(),false);
 }
 console.log('PASS independent 60/90/120 Hz spin poses, size budget, display change and bounded refill');
+// At a Space change a healthy native playback queue can carry the
+// first few frames. Keep drawing live and use the original time grid
+// when exports resume. Do not starve the queue on repeated notices.
+for (const hz of [60,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=hz;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.input(400,300);d.tick();
+    d.run("cat.trigger('spinFall')");
+    d.tick();
+    const start=d.run('performance.now()');
+    const times=()=>d.messages.filter(m=>/^spin [0-9]/.test(m)).map(m=>Number(m.split(' ')[1]));
+    for(let i=0;i<60;i++)d.tick();
+    const before=times().length;
+    for(let i=0;i<30;i++) {
+        if(i%6===0)assert.equal(d.spaceAfter(0),null);
+        const current=d.tick();
+        assert.equal(current.state,'spinFall');
+        if (i<3) assert.equal(times().length,before);
+        const elapsed=d.run('performance.now()')-start;
+        assert.ok(times().at(-1)*1000-elapsed>185);
+        assert.ok(Math.abs(current.pose.eyes.phase*3600/(6*Math.PI)-elapsed)<.01);
+    }
+    for(let i=0;i<30;i++)d.tick();
+    const stamps=times();
+    assert.ok(stamps.at(-1)>2.36);
+    assert.ok(stamps.every((t,i)=>i<before || Math.abs(t-stamps[i-1]-1/hz)<.00001));
+    assert.equal(d.messages.filter(m=>m.startsWith('spin begin ')).length,1);
+}
+console.log('PASS continuous spin playback and bounded PNG work on repeated Space notifications');
 // Intervals recorded during a desktop change overlapping the deliberate
 // 152 ms interruption. A single blocked callback is not the worst case.
 for (const hz of [60,90,120]) {

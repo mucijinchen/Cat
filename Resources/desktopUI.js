@@ -157,6 +157,14 @@
         }
         // Protect the first 200 ms with the mirrored poses. The rest of
         // the clip is deterministic and can use the high-refresh grid.
+        // During a Space handoff the compositor is already playing
+        // queued images. Let WebKit paint and report position, but
+        // avoid synchronous PNG work for a few ticks if well ahead.
+        // Keep step unchanged so refills retain every pose and deadline.
+        if (now < spin.deferUntil && spin.lastQueued-elapsed >= .22) {
+            report(['spin origin',p.originX,p.originY].join(' '));
+            return;
+        }
         const hz = spin.hz;
         // Several late callbacks can follow a Space transition. Refill
         // gradually and retain original deadlines. Large canvases keep
@@ -190,7 +198,10 @@
         let sent = 0;
         const first = spin.windup && spin.index === 0;
         if (resume || first) {
-            if (!sendPose(canvas,resume ? elapsed : 0,p)) return stopSpin();
+            // A readback of the visible canvas here can serialize GPU
+            // work at the boundary between consecutive clips. Render the
+            // exact live pose with the same camera on the export surface.
+            if (!exportPose(p.pose,resume ? elapsed : 0)) return stopSpin();
             sent++;
         }
         // WebKit can deliver 60 callbacks/s on a 120 Hz screen. Keep
@@ -226,7 +237,7 @@
                 nap != null || recoveryTimer === null) return;
             const now = performance.now();
             if (now-lastPaint < 20 || now-last < 20 ||
-                (now >= recoverUntil && cat.state !== 'spinFall')) return;
+                !needsFastFrame(now,cat.state)) return;
             clearTimeout(recoveryTimer);
             recoveryTimer = null;
             cancelAnimationFrame(frame);
@@ -238,7 +249,10 @@
         lastPaint = performance.now();
         // Arm before any synchronous PNG exports. Falling back after
         // encoding each predicted pose would add the whole batch time.
-        if (document.hidden === false && (t < recoverUntil || p.state === 'spinFall')) report('pace');
+        // Protect the return from native playback to the live canvas,
+        // even when no pointer event separates two consecutive spins.
+        if (p.state === 'spinFall') recoverUntil = Math.max(recoverUntil,t+100);
+        if (document.hidden === false && needsFastFrame(t,p.state)) report('pace');
         sampleSpin(p);
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
         const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);
@@ -324,6 +338,7 @@
         if (!cat || !window.desktopMotion || document.hidden !== false || window.chrome?.webview) return;
         wakeFrame();
         const now = performance.now();
+        if (spin?.preview) spin.deferUntil = now+80;
         const wasIdle = now >= recoverUntil;
         recoverUntil = Math.max(recoverUntil, now + duration);
         if (last !== null && now - last < 20) {

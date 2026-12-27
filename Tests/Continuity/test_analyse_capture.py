@@ -305,6 +305,22 @@ class CaptureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(["0 mode plate base=0", "0 frame 0 100 1 0 1", row])
 
+    def test_draw_limit_independent_of_capture(self):
+        # Include recorded draws on either side of the capture window.
+        with tempfile.TemporaryDirectory() as root:
+            screen, app = (Path(root) / f for f in ("screen", "app"))
+            screen.write_text("0 wall 1020\n"+frame(0)+"\n"+frame(10,2))
+            for gap in (49,50,66,115):
+                app.write_text(f"desktopUI sample continuity draws 1000 1020 1030 {1030+gap}")
+                out = io.StringIO()
+                with patch.object(sys, "argv", ["analyse", str(screen), "--app-log", str(app),
+                                  "--max-stream-gap-ms", "30", "--max-draw-gap-ms", "50", "--json"]), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(), int(gap>=50))
+                data = json.loads(out.getvalue())
+                self.assertEqual(data["app"]["max_draw_ms"],gap)
+                self.assertEqual(data["primary"]["image_gap"]["ms"],10)
+
     def test_cli_regression_limits(self):
         text = "\n".join([frame(0), "20 status 20 1", frame(40), frame(50), "50 SPACE"])
         def check(data, *args):

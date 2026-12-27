@@ -82,6 +82,13 @@ function renderNext(now,state,recovered) {
     } else nextFrame(now,recovered);
 }
 
+// A gait or roll can continue beyond the last pointer event. Keep
+// both the native and WebKit checks active until the visible motion ends.
+function needsFastFrame(now, state) {
+    return now < recoverUntil || state === 'walk' || state === 'run' ||
+        state === 'roll' || state === 'spinFall';
+}
+
 // A trackpad swipe can interrupt WebKit before macOS announces a Space
 // change. Arm a deadline for each visible Mac desktop frame, even when the
 // pointer is still. Normally RAF cancels it before it fires. Only the first
@@ -91,7 +98,7 @@ function nextFrame(now, recovered) {
         frame = requestAnimationFrame(tick);
         return;
     }
-    const budget = now < recoverUntil || cat.state === 'roll' || cat.state === 'spinFall' ? 21 : 32;
+    const budget = needsFastFrame(now,cat.state) ? 21 : 32;
     frame = requestAnimationFrame(t => {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;

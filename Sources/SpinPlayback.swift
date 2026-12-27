@@ -134,6 +134,11 @@ final class SpinPlayback {
             return
         }
         guard let host = web.superview?.layer, let layer = web.layer else { return }
+        // AppKit can detach an animation during a display or Space
+        // change. Re-arm from the current pose on this very tick.
+        if scheduledUntil > 0 && surface.animation(forKey:Self.poses) == nil {
+            scheduledUntil = 0
+        }
         let index = frames.lastIndex(where: { $0.time <= now })
         // The final one or two poses extend a previous batch by less than
         // 35 ms. Send them before the batch expires, even if no new pose is
@@ -145,6 +150,14 @@ final class SpinPlayback {
         let refill = tail - now > 0.20 ? 0.20 : 0.10
         let extending = scheduledUntil > 0 && scheduledUntil - now < refill &&
             tail > scheduledUntil
+        // No second image upload while Core Animation already owns
+        // this interval. Retain the newest due pose in the bounded
+        // queue for instant recovery, dropping only its predecessors.
+        if let i = index, now < scheduledUntil, !extending, lastOrigin == origin,
+           surface.superlayer === host, surface.bounds.size == frames[i].size {
+            if i > 0 { frames.removeFirst(i) }
+            return
+        }
         // A new batch can arrive between display ticks. Schedule it even
         // when the due model frame has not changed yet.
         let ready = (frames.last?.time ?? now) - now > 0.020
@@ -168,9 +181,8 @@ final class SpinPlayback {
             layer.opacity = 0
         }
         // Send upcoming images to the compositor in one transaction.
-        // The model continues to track the due frame, so a discarded
-        // animation always falls back to the current pose. Refill before
-        // expiry rather than restarting the animation on every display tick.
+        // Update the model at each handoff. Keep the original clock
+        // for future frames, including after an interrupted animation.
         if scheduledUntil > 0 && lastShown >= scheduledUntil {
             surface.removeAnimation(forKey:Self.poses)
             scheduledUntil = 0

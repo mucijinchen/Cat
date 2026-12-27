@@ -168,6 +168,20 @@ do {
         let duration: Double = batch?.duration ?? 0
         let tail: Double = offset + (batch?.keyTimes?.last?.doubleValue ?? 0) * duration
         check(abs(tail-0.4) < 0.00001, "提前交给系统的末帧保持原始显示时间")
+        if cancel {
+            let before = surface?.contents as AnyObject?
+            spin.display(web,now:now+progress+0.19)
+            check(before != nil && (surface?.contents as AnyObject?) === before,
+                  "合成器正在播放的同一段动作无需逐帧重交位图")
+            surface?.removeAnimation(forKey:"Cat.spin.poses")
+            spin.display(web,now:now+progress+0.195)
+            let resumed = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
+            let first = (resumed?.beginTime ?? 0) - now - progress
+            let end = first + (resumed?.keyTimes?.last?.doubleValue ?? 0) * (resumed?.duration ?? 0)
+            check((surface?.contents as AnyObject?) !== before && abs(first-0.195)<0.00001 &&
+                  abs(end-0.4)<0.00001 && web.layer?.opacity == 0,
+                  "系统移除动画后立即恢复到当前姿势并保持原截止时间")
+        }
         spin.display(web,now:now+progress+0.32)
         check(surface?.superlayer != nil && web.layer?.opacity == 0,
               "短暂失去网页回调时继续播放已有姿势")

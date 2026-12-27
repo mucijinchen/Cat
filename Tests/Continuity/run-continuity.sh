@@ -264,7 +264,8 @@ run_case() (
             awk '$2=="frame" {if (!frames++) start=$3; end=$3}
                  END {exit end-start<2500}' "$log"
         done
-        python3 -B "$here/analyse_capture.py" "$@" --max-warmup-gap-ms 30 --max-stream-gap-ms 30 --max-change-ms 90
+        python3 -B "$here/analyse_capture.py" "$@" --app-log cat.log --max-draw-gap-ms 50 \
+            --max-warmup-gap-ms 30 --max-stream-gap-ms 30 --max-change-ms 90
         exit 0
     fi
     # Protect the first activation against cold WebKit, signing and

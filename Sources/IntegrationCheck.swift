@@ -545,9 +545,34 @@ extension CatApp {
                   "重载首帧恢复桌面和玩具，保留鼠标观察状态")
             await test(w,"CatRig.coat==='black' && !!yarn && !held","恢复上次外观和玩具")
             if recovered {
-                // Simulate a stopped RAF without throwing a script error.
-                // The native window clock must independently release toy hit areas.
-                w.send("cancelAnimationFrame(frame); if(nap!=null) clearTimeout(nap); if(recoveryTimer!=null) clearTimeout(recoveryTimer); window.muciSpaceChanged=()=>{}; void 0")
+                // First interrupt both page clocks only. The independent
+                // native deadline should produce a draw on this same page.
+                w.send("""
+                (() => {
+                  window.muciSpaceChanged();
+                  window.muciSpaceChanged = () => {};
+                  cancelAnimationFrame(frame);
+                  clearTimeout(recoveryTimer);
+                  const recover = window.muciRecoverFrame;
+                  window.muciRecoverFrame = () => {
+                    const previous = last;
+                    recover();
+                    if (last > previous) window.recoveredDraw = true;
+                  };
+                  muciPostStatus('pace');
+                })()
+                """)
+                await wait(0.45)
+                await test(w,"window.recoveredDraw === true && !!yarn && !held",
+                           "原生计时器接手网页双时钟延迟，保留毛线球")
+                // Now interrupt *all* short-term recovery paths. Do not
+                // disable the independent failure watchdog or its checks.
+                w.send("""
+                window.muciRecoverFrame = () => {};
+                cancelAnimationFrame(frame);
+                if (nap != null) clearTimeout(nap);
+                if (recoveryTimer != null) clearTimeout(recoveryTimer);
+                """)
                 let stalled = await until(seconds: 13) { !w.isReady && desk.rendererError != nil }
                 check(stalled && !desk.panel.isVisible &&
                       desk.handles.allSatisfy { !$0.isVisible && $0.ignoresMouseEvents },
