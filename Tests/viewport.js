@@ -84,13 +84,19 @@ function desktop(windows=false,warmProbe) {
         w.muciSpaceChanged();
         return pose;
     }
+    function alarmAfter(ms, deliver) {
+        now+=ms;
+        pose=null;
+        deliver();
+        return pose;
+    }
     function nativeAfter(ms) {
         now+=ms;
         pose=null;
         w.muciRecoverFrame();
         return pose;
     }
-    return {w,canvas,ball,messages,input,tick,resize,run,timeout,hide,showAfter,spaceAfter,nativeAfter,
+    return {w,canvas,ball,messages,input,tick,resize,run,timeout,hide,showAfter,spaceAfter,nativeAfter,alarmAfter,
             retiring:()=>!!retirement,deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
 
@@ -333,6 +339,70 @@ for (const spin of [false,true]) {
     assert.equal(d.nativeAfter(100),null);
     assert.deepEqual(d.pending(),[false,false]);
 }
+// Execute the exact worker body on a separate clock. Delay delivery,
+ // then deliver a stale ticket after another frame or a stop.
+for (const backend of ['mac','windows','unsupported','error']) {
+    const d=desktop(backend==='windows');
+    const messages=[];
+    let created=0, revoked=0, stopped=0, source, fail;
+    d.w.Blob=class { constructor(parts) {source=parts.join('');} };
+    d.w.URL={createObjectURL:()=>'blob:deadline',revokeObjectURL:()=>revoked++};
+    d.w.Worker=class {
+        constructor(url){
+            assert.equal(url,'blob:deadline');
+            created++;
+            if(backend==='unsupported')throw new Error('worker unavailable');
+            fail=()=>this.onerror({preventDefault:noop});
+            this.context=vm.createContext({
+                setTimeout:(fn,ms)=>{messages.push({ms,fire:fn});return messages.length;},
+                clearTimeout:id=>{if(id)messages[id-1].cancelled=true;},
+                postMessage:data=>this.onmessage({data})
+            });
+            vm.runInContext(source,this.context);
+        }
+        postMessage(data){this.context.onmessage({data});}
+        terminate(){stopped++;}
+    };
+    d.w.document.hidden=false;
+    d.input(320,240);
+    d.tick();
+    assert.equal(created,0);
+    for(let i=0;i<30;i++)d.spaceAfter(i===0?4:0);
+    assert.equal(created,revoked);
+    if(backend==='windows'){assert.equal(created,0);continue;}
+    assert.equal(created,1);
+    if(backend==='unsupported'||backend==='error'){
+        if(backend==='error')fail();
+        assert.ok(d.nativeAfter(18));
+        assert.equal(created,1);
+        assert.equal(stopped,backend==='error'?1:0);
+        continue;
+    }
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].ms,17);
+    assert.ok(d.tick(12));
+    assert.equal(messages[0].cancelled,true);
+    assert.equal(messages[1].ms,21);
+    assert.equal(d.alarmAfter(21,messages[0].fire),null);
+    assert.ok(d.alarmAfter(0,messages[1].fire));
+    assert.equal(d.nativeAfter(0),null);
+    assert.equal(d.tick(2),null);
+    assert.deepEqual(d.pending(),[true,true]);
+    const pending=messages.at(-1).fire;
+    d.hide();
+    assert.equal(stopped,1);
+    assert.equal(d.alarmAfter(50,pending),null);
+    assert.ok(d.showAfter(25));
+    assert.equal(created,2);
+    assert.equal(d.alarmAfter(24,pending),null);
+    const resumed=messages.at(-1).fire;
+    d.w.muciStop();
+    assert.equal(stopped,2);
+    assert.equal(d.alarmAfter(35,resumed),null);
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS WebKit worker coalescing, late replies, native fallback, visibility, stop and WebView2 isolation');
+
 // Motion can outlive the latest pointer event, e.g. the last part of
 // a run or roll. A new pointer sample must not be needed to arm recovery.
 for (const action of ['walk','run','roll']) {

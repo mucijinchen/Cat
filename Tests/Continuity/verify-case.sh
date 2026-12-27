@@ -39,7 +39,7 @@ set -- --min-spaces "$spaces"
 if grep -q ' mode plate ' main.log && { [[ "${CONTINUITY_PLATE:-0}" == 1 ]] || grep -q ' paired ' peer.log; }; then
     set -- "$@" --max-warmup-gap-ms 30
 fi
-if [[ "$mode" != reference ]]; then set -- "$@" --app-log cat.log; fi
+if [[ "$mode" != reference ]]; then set -- "$@" --app-log cat.log --max-draw-gap-ms 40; fi
 if [[ "$mode" == spin ]]; then set -- "$@" --require-layer; fi
 python3 -B "$here/analyse_capture.py" main.log peer.log "$@" \
     --cues cues.log --max-action-gap-ms "${CONTINUITY_MAX_ACTION_GAP_MS:-40}" \

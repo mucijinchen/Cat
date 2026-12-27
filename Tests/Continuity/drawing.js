@@ -10,7 +10,10 @@
         if (!cat) original(x,y,'black',.64,'',0,0);
     };
     const send = s => muciPostStatus('sample drawing '+s);
-    const draws = [], delays = [], rescues = [];
+    const handoff = window.injectHandoff;
+    const draws = [], delays = [], native = [], worker = [];
+    // Keep the native-only regression independent of the worker path.
+    if (window.injectDrawingDelay && !handoff) window.Worker = undefined;
     const raf = requestAnimationFrame.bind(window), later = setTimeout.bind(window);
     const cancel = cancelAnimationFrame.bind(window);
     let until = 0, start, timer, delayedID = 0;
@@ -28,12 +31,23 @@
     };
     window.setTimeout = (fn,delay,...args) =>
         later(fn,delay<=32 ? Math.max(delay,until-performance.now()) : delay,...args);
+    if (handoff) {
+        // During a Space handoff a pace packet can sit behind a busy
+        // host queue. Delay only this packet, never the renderer itself.
+        const post = muciPostStatus;
+        muciPostStatus = text => {
+            const wait = until - performance.now() - 22;
+            if (text === 'pace' && wait > 0) later(() => post(text), wait);
+            else post(text);
+        };
+    }
     const painted = drawYarn;
     drawYarn = (p,dt,t) => {
         painted(p,dt,t);
         const now = performance.now();
         if (start === undefined) {
             start = now;
+            if (handoff) for (const at of [300,1290,2530]) later(() => window.muciSpaceChanged(), at);
             if (spin) cat.trigger('spinFall');
             else setInterval(() => {
                 if (moves < 48) original(x+.5*(++moves),y,'black',.64,'',0,0);
@@ -43,19 +57,19 @@
         if (window.injectDrawingDelay && delays.length<3 &&
             now-start >= [550,1540,2780][delays.length]) {
             delays.push(now-start);
-            until = now+66;
+            until = now+(handoff ? 57 : 66);
         }
         if (now-start>=3850 && !window.drawingDone) {
             window.drawingDone = true;
-            send('result '+JSON.stringify({draws,delays,rescues,moves}));
+            send('result '+JSON.stringify({draws,delays,native,worker,moves}));
         }
     };
     if (window.muciRecoverFrame) {
         const recover = window.muciRecoverFrame;
-        window.muciRecoverFrame = () => {
+        window.muciRecoverFrame = source => {
             const count = draws.length;
-            recover();
-            if (count!==draws.length) rescues.push(draws.at(-1));
+            recover(source);
+            if (count!==draws.length) (source==='worker' ? worker : native).push(draws.at(-1));
         };
     }
 })();

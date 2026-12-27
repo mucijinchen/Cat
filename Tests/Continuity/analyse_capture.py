@@ -356,7 +356,7 @@ def spin_stalls(lines, primary, witness):
     return result
 
 
-def draw_summary(lines, wall, gap):
+def draw_summary(lines, wall, gap, action=None):
     # Use only recorded draws. Neither their time nor their count can
     # establish whether WindowServer actually displayed those images.
     if wall is None:
@@ -368,8 +368,22 @@ def draw_summary(lines, wall, gap):
     start, end = gap["start"], gap["end"]
     covered = stamps[0] <= start and stamps[-1] >= end
     inside = sum(start+1 < t < end-1 for t in stamps)
-    return dict(draws=len(stamps), max_draw_ms=largest(stamps)["ms"],
-                draws_in_image_gap=inside if covered else None)
+    result = dict(draws=len(stamps), max_draw_ms=largest(stamps)["ms"],
+                  draws_in_image_gap=inside if covered else None)
+    paints = [number(t)-wall for line in lines if " sample continuity paints " in line
+              for t in line.split(" sample continuity paints ", 1)[1].split()]
+    # Logs from older versions contain only post-export timestamps.
+    if paints:
+        if len(paints) != len(stamps) or any(p > d for p,d in zip(paints, stamps)) or any(
+                d > p for d,p in zip(stamps, paints[1:])):
+            raise ValueError("missing or misaligned canvas paints")
+        result["max_paint_ms"] = largest(paints)["ms"]
+        result["max_export_ms"] = max(d-p for p,d in zip(paints, stamps))
+    if action is not None:
+        for times in (stamps, paints) if paints else (stamps,):
+            if times[0] > action["start"] or times[-1] < action["end"]:
+                raise ValueError("web draw logs do not cover the entire action")
+    return result
 
 
 def describe(name, row):
@@ -455,7 +469,8 @@ def main():
         if args.app_log:
             lines = args.app_log.read_text().splitlines()
             gap = out.get("action", out.get("combined", out["primary"]))["image_gap"]
-            out["app"] = draw_summary(lines, primary.wall, gap)
+            out["app"] = draw_summary(lines, primary.wall, gap,
+                                      out.get("action") if args.max_draw_gap_ms is not None else None)
             if args.spin_stalls:
                 out["app"]["injected"] = spin_stalls(lines, primary, witness)
             if args.cues:
@@ -466,6 +481,9 @@ def main():
     errors = []
     if args.max_draw_gap_ms is not None and out["app"]["max_draw_ms"] >= args.max_draw_gap_ms:
         errors.append(f"app: drawing interval {out['app']['max_draw_ms']:.6f} ms "
+                      f"reaches limit {args.max_draw_gap_ms:g} ms")
+    if args.max_draw_gap_ms is not None and out["app"].get("max_paint_ms", 0) >= args.max_draw_gap_ms:
+        errors.append(f"app: canvas paint interval {out['app']['max_paint_ms']:.6f} ms "
                       f"reaches limit {args.max_draw_gap_ms:g} ms")
     if args.require_layer and out["layer"]["image_objects"] < 2:
         errors.append("missing native spin layer evidence")

@@ -4,7 +4,7 @@
     const notify = text => muciPostStatus('sample continuity ' + text);
     // Independent app-side evidence. Send times in batches, never pixels.
     // Canvas draws must not be counted as samples from the compositor.
-    const draws = [];
+    const paints = [], draws = [];
     const initialInput = input;
     // The cold-start check never activates another app. Keep its motion
     // within the guarded corner rectangle used by Plate --corner.
@@ -36,10 +36,16 @@
         notify('edge');
     };
     window.desktopMotion = (pose, t, ...rest) => {
+        // Keep the historical end-of-callback series. Also record the
+        // actual canvas paint before synchronous native pose exports.
+        paints.push(Date.now());
         motion(pose, t, ...rest);
         draws.push(Date.now());
         window.exerciseSpinStalls?.(pose.state, notify);
-        if (draws.length === 12) notify('draws ' + draws.splice(0).join(' '));
+        if (draws.length === 12) {
+            notify('paints ' + paints.splice(0).join(' '));
+            notify('draws ' + draws.splice(0).join(' '));
+        }
         if (!active && pose.state === (mode === 'spin' ? 'spinFall' : 'run')) {
             active = true;
             notify('active ' + mode);

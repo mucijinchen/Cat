@@ -298,7 +298,7 @@ run_case() (
                 --max-warmup-gap-ms 30 --max-stream-gap-ms 40 --max-change-ms 90 --max-hold-ms 90
             exit 0
         fi
-        python3 -B "$here/analyse_capture.py" "$@" --app-log cat.log --max-draw-gap-ms 50 \
+        python3 -B "$here/analyse_capture.py" "$@" --app-log cat.log --max-draw-gap-ms 40 \
             --max-warmup-gap-ms 30 --max-stream-gap-ms 30 --max-change-ms 90
         exit 0
     fi

@@ -267,6 +267,49 @@
         }
         if (!sent) report(['spin origin',p.originX,p.originY].join(' '));
     }
+    // A Space transition can delay WebKit's page timers and delivery of
+    // the native 'pace' message together. A dedicated one-shot clock has
+    // neither dependency. It never paints or receives any scene data.
+    // A newer draw invalidates even an alarm already queued for delivery.
+    let alarm, armedPaint, ticket = 0, handoffUntil = 0;
+    function stopAlarm() {
+        ticket++;
+        armedPaint = undefined;
+        alarm?.terminate();
+        alarm = undefined;
+    }
+    function armAlarm(age = 0) {
+        if (armedPaint === lastPaint || !Number.isFinite(lastPaint) || sceneSuspended ||
+            alarm === null || typeof Worker !== 'function') return;
+        try {
+            if (!alarm) {
+                const code = [
+                    'let timer;',
+                    'onmessage = ({data:[id,ms]}) => {',
+                    '    clearTimeout(timer);',
+                    '    timer = setTimeout(() => postMessage(id), ms);',
+                    '};'
+                ].join('\n');
+                const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
+                try { alarm = new Worker(url); } finally { URL.revokeObjectURL(url); }
+                const source = alarm;
+                source.onmessage = e => {
+                    if (alarm === source && e.data === ticket) window.muciRecoverFrame('worker');
+                };
+                source.onerror = e => {
+                    e.preventDefault();
+                    if (alarm === source) { stopAlarm(); alarm = null; }
+                };
+            }
+            armedPaint = lastPaint;
+            alarm.postMessage([++ticket, Math.max(1,21-Math.floor(age))]);
+        } catch {
+            // Worker support is optional. Leave the native and page
+            // deadlines in place even if this WebKit refuses the worker.
+            stopAlarm();
+            alarm = null;
+        }
+    }
     if (window.muciNativeMotion && !window.chrome?.webview) {
         window.desktopSpin = {create:pairedController, active:() => spin !== null, begin:beginSpin, stop:stopSpin};
         window.desktopMotion = moveSurface;
@@ -292,7 +335,10 @@
         // Protect the return from native playback to the live canvas,
         // even when no pointer event separates two consecutive spins.
         if (p.state === 'spinFall') recoverUntil = Math.max(recoverUntil,t+100);
-        if (document.hidden === false && needsFastFrame(t,p.state)) report('pace');
+        if (document.hidden === false && needsFastFrame(t,p.state)) {
+            report('pace');
+            if (p.state === 'spinFall' || lastPaint < handoffUntil) armAlarm();
+        }
         sampleSpin(p);
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
         const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);
@@ -357,6 +403,8 @@
         reduced = options.reduced;
     };
     window.muciStop = (transient = false) => {
+        handoffUntil = 0;
+        stopAlarm();
         clearPredictions();
         cancelRetirement();
         forgetSpin();
@@ -377,13 +425,17 @@
     // when visibility never changes. Protect the *pending* frame as well
     // as later ones. A second notification must not starve the first draw.
     function protectFrames(duration) {
-        if (!cat || !window.desktopMotion || document.hidden !== false || window.chrome?.webview) return;
+        if (!cat || sceneSuspended || !window.desktopMotion || document.hidden !== false || window.chrome?.webview) return;
         wakeFrame();
         const now = performance.now();
+        handoffUntil = Math.max(handoffUntil,now+duration);
         if (spin?.preview) spin.deferUntil = now+80;
         const wasIdle = now >= recoverUntil;
         recoverUntil = Math.max(recoverUntil, now + duration);
         if (last !== null && now - last < 20) {
+            // Cover the frame that was pending *before* the notification.
+            // Repeated notifications keep the same absolute due time.
+            armAlarm(Math.max(0,now-lastPaint));
             if (wasIdle || recoveryTimer === null) {
                 if (recoveryTimer !== null) clearTimeout(recoveryTimer);
                 cancelAnimationFrame(frame);
@@ -398,7 +450,7 @@
     }
     window.muciSpaceChanged = () => protectFrames(850);
     document.addEventListener?.('visibilitychange', () => {
-        if (document.hidden) previous = null;
+        if (document.hidden) { previous = null; stopAlarm(); }
         else protectFrames(200);
     });
     window.pinBall = show => {

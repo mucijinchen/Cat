@@ -332,6 +332,31 @@ class CaptureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(["0 mode plate base=0", "0 frame 0 100 1 0 1", row])
 
+    def test_canvas_and_delivery_are_independent(self):
+        gap = dict(start=10,end=20)
+        action = dict(start=1,end=57)
+        rows = ["desktopUI sample continuity paints 1000 1057 1066",
+                "desktopUI sample continuity draws 1001 1058 1068"]
+        info = draw_summary(rows, 1000, gap, action)
+        self.assertEqual((info["max_draw_ms"],info["max_paint_ms"],info["max_export_ms"]),(57,57,2))
+        for invalid in (rows[0]+" 1090",rows[0].replace("1057","1000"),rows[0].replace("1057","1060")):
+            with self.assertRaises(ValueError):
+                draw_summary([invalid,rows[1]],1000,gap)
+        with self.assertRaises(ValueError):
+            draw_summary(rows,1000,gap,dict(start=0,end=66))
+        with tempfile.TemporaryDirectory() as root:
+            screen, app = (Path(root) / f for f in ("screen", "app"))
+            screen.write_text("0 wall 1000\n"+frame(0)+"\n"+frame(10,2))
+            for limit in (39,40,57):
+                app.write_text(f"desktopUI sample continuity paints 1000 {1000+limit} 1066\n"
+                               "desktopUI sample continuity draws 1028 1058 1068")
+                out = io.StringIO()
+                with patch.object(sys,"argv",["analyse",str(screen),"--app-log",str(app),
+                                  "--max-draw-gap-ms","40","--json"]), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(),int(limit>=40))
+                self.assertEqual(json.loads(out.getvalue())["app"]["max_draw_ms"],30)
+
     def test_draw_limit_independent_of_capture(self):
         # Include recorded draws on either side of the capture window.
         with tempfile.TemporaryDirectory() as root:
