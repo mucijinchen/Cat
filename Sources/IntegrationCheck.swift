@@ -507,7 +507,8 @@ extension CatApp {
                 let paths = groups.flatMap { $0.sublayers ?? [] }.compactMap { layer -> CGPoint? in
                     guard layer.animationKeys()?.contains("rise") == true,
                           let live = layer.presentation(), live.contents != nil else { return nil }
-                    return live.position
+                    return CGPoint(x:live.position.x+live.transform.m41,
+                                   y:live.position.y+live.transform.m42)
                 }
                 if paths.count == 3 {
                     if priorMarks.count == 3 && paths != priorMarks { changes += 1 }

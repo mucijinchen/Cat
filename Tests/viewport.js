@@ -215,6 +215,37 @@ for (const hz of [60,90,120]) {
 }
 console.log('PASS Mac rest display pulses only at high refresh, stale replies and hidden page');
 
+// With the real bridge, sleep deadlines cover focus return even after
+// the 850 ms page alarm. They expire without extending a later nap.
+for (const hz of [60,90,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciMeasuring=false;
+    d.w.muciDisplayHz=hz;
+    const source=read('Sources/CursorWeb.swift').split('let forwarding = """')[1].split('"""')[0];
+    d.run(source.replace('\\(extra == "desktopUI")','true').replace('\\(current)','1'));
+    d.input(400,300);
+    for(let i=0;i<400 && d.run('cat.state')!=='sleep';i++)d.tick();
+    assert.equal(d.run('cat.state'),'sleep');
+    assert.equal(d.messages.filter(m=>m.text==='prepare-sleep').length,hz===60?0:1);
+    d.spaceAfter(5);
+    d.w.muciProtectSleep(2500);
+    const ticket=()=>Number(d.messages.filter(m=>m.text?.startsWith('sleep-pace ')).at(-1)?.text.split(' ')[1]);
+    for(let i=0;i<90;i++)d.tick();
+    const pulse=(id,delay=9)=>d.alarmAfter(delay,()=>d.w.muciRestPulse(id));
+    if(hz===60) { assert.ok(Number.isNaN(ticket()));continue; }
+    const current=ticket();
+    assert.equal(pulse(current,16.5),null);
+    assert.equal(pulse(current,1.5).state,'sleep');
+    assert.equal(pulse(current),null);
+    for(let i=0;i<70;i++)d.tick();
+    assert.equal(pulse(ticket()),null);
+    d.hide();
+    d.w.muciProtectSleep(2500);
+    assert.ok(d.run('sleepPaceUntil < performance.now()'));
+}
+console.log('PASS Mac sleep pacing spans focus return and expires at the native deadline');
+
 // Verify the handoff with a real sleeping pose and a fixed projected head.
 for (const native of [false,true]) {
     const d=desktop(!native);

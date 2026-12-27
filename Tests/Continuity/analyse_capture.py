@@ -249,7 +249,7 @@ def warmup_gap(primary, witness=None):
     return largest(times[:bisect_right(times, witness.handoff)+1])
 
 
-def action_summary(primary, witness, cues):
+def action_summary(primary, witness, cues, *, check_exit=False):
     """Keep real samples bracketing the stimulus, including any gap crossing its edges."""
     markers = [(row[1], number(row[0])) for row in map(str.split, cues)
                if len(row) == 2 and row[1] in ("begin", "end")]
@@ -262,6 +262,7 @@ def action_summary(primary, witness, cues):
         # Never insert the begin/end markers as if they were delivered images.
         return largest(times[bisect_right(times, start)-1:bisect_left(times, end)+1])
 
+    exit_gaps = {}
     images, idle, counts, gaps = [], [], [], []
     for name, stream in (("primary", primary), ("witness", witness)):
         delta = stream.base - primary.base
@@ -273,13 +274,23 @@ def action_summary(primary, witness, cues):
             raise ValueError(f"{name} has insufficient action samples")
         counts.append(len(samples))
         gaps.append(spanning_gap(times))
+        if check_exit:
+            # The helper writes "end" just before it exits. Its window can
+            # disappear AFTER the action, while a new app acquires focus.
+            # Require actual frames on either side, including the two
+            # intervals spanning the boundaries. Never use idle packets.
+            lo, hi = end-100, end+100
+            if times[0] > lo or times[-1] < hi:
+                raise ValueError(f"{name} does not cover entire exit window")
+            exit_gaps[name + "_exit_gap"] = largest(
+                times[bisect_right(times, lo)-1:bisect_left(times, hi)+1])
         images.extend(times)
         idle.extend(t + delta for t in stream.idle)
 
     # Neither route can conceal an interruption on the other. Keep the
     # aggregate as a separate diagnostic, aligned to the primary clock.
     return dict(start=round(start, 3), end=round(end, 3), primary_image_gap=gaps[0],
-                witness_image_gap=gaps[1],
+                witness_image_gap=gaps[1], **exit_gaps,
                 primary_frames=counts[0], witness_frames=counts[1],
                 spaces=sum(start <= t <= end for t in primary.spaces),
                 image_gap=spanning_gap(sorted(images)), unobserved=spanning_gap(sorted(images + idle)))
@@ -407,6 +418,9 @@ def describe(name, row):
                   f"primary_frames={row['primary_frames']} witness_frames={row['witness_frames']} "
                   f"primary_action_gap={row['primary_image_gap']['ms']:.6f} "
                   f"witness_action_gap={row['witness_image_gap']['ms']:.6f}")
+        if "primary_exit_gap" in row:
+            detail += (f" primary_exit_gap={row['primary_exit_gap']['ms']:.6f} "
+                       f"witness_exit_gap={row['witness_exit_gap']['ms']:.6f}")
     else:
         detail = (f"offset={row['offset_ms']} samples_in_primary_gap={row['in_primary_gap']} "
                   f"new_images={row['new_images_in_primary_gap']}")
@@ -434,6 +448,8 @@ def main():
                    help="limit the independent window through the plate handoff, or the entire solo check")
     p.add_argument("--max-stream-gap-ms", type=number,
                    help="limit each stream from its first to last image, including unpaired warm-up and tail")
+    p.add_argument("--max-exit-gap-ms", type=number,
+                   help="fail at this gap on either route within 100 ms of the end cue, including teardown")
     p.add_argument("--max-action-gap-ms", type=number, help="limit image gaps on each route overlapping the stimulus")
     p.add_argument("--require-layer", action="store_true", help="require presentation images for spin tests")
     p.add_argument("--spin-stalls", action="store_true", help="verify intentional renderer stalls separately")
@@ -446,6 +462,8 @@ def main():
         p.error("--require-layer needs --app-log and --cues")
     if args.cues and not args.witness:
         p.error("--cues requires a witness capture")
+    if args.max_exit_gap_ms is not None and (not args.cues or args.max_exit_gap_ms <= 0):
+        p.error("--max-exit-gap-ms requires --cues and a positive limit")
     if args.max_action_gap_ms is not None and (not args.cues or args.max_action_gap_ms <= 0):
         p.error("--max-action-gap-ms requires --cues and a positive limit")
     if args.max_warmup_gap_ms is not None and args.max_warmup_gap_ms <= 0:
@@ -462,7 +480,8 @@ def main():
             out["witness"] = summary(witness, args.split_ms)
             out["combined"] = compare(primary, witness)
             if args.cues:
-                out["action"] = action_summary(primary, witness, args.cues.read_text().splitlines())
+                out["action"] = action_summary(primary, witness, args.cues.read_text().splitlines(),
+                                               check_exit=args.max_exit_gap_ms is not None)
         if args.max_warmup_gap_ms is not None:
             gap = warmup_gap(primary, witness if args.witness else None)
             out["witness" if args.witness else "primary"]["warmup_gap"] = gap
@@ -491,6 +510,12 @@ def main():
         errors.append("insufficient SPACE events")
     elif args.cues and out["action"]["spaces"] < args.min_spaces:
         errors.append("insufficient SPACE events inside action window")
+    if args.max_exit_gap_ms is not None:
+        for name in ("primary", "witness"):
+            gap = out["action"][name + "_exit_gap"]
+            if gap["ms"] >= args.max_exit_gap_ms:
+                errors.append(f"{name}: exit image gap {gap['ms']:.6f} ms reaches limit "
+                              f"{args.max_exit_gap_ms:.6f} ms [{gap['start']},{gap['end']}]")
     if args.max_action_gap_ms is not None:
         for name, source in (("primary", primary), ("witness", witness)):
             gap = out["action"][name + "_image_gap"]

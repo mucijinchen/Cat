@@ -109,7 +109,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         let row: Reading
         let image: CVPixelBuffer?
     }
-    private let reader = DispatchQueue(label:"cat.test.read",qos:.userInteractive)
+    // Reserve interactive priority for intake. Keep readback and pixel
+    // checks behind the producer without relaxing the backlog limit.
+    private let reader = DispatchQueue(label:"cat.test.read",qos:.userInitiated)
     private let slots = DispatchSemaphore(value:2)
     private var previous: Pending?
     private let pipeline: Bool

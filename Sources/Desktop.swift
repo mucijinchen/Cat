@@ -52,6 +52,55 @@ enum ScreenMap {
     }
 }
 
+// A foreground process can disappear without closing its last window.
+// App activation and Space notifications are different edges: only the
+// latter must immediately rearm an already protected sleeping surface.
+struct DesktopHandoff {
+    private(set) var until = -Double.infinity
+    private var lastRequest = -Double.infinity
+
+    mutating func begin(at now: Double, space: Bool, activation: Bool,
+                        nativeSleep: Bool) -> (request: Bool, extended: Bool) {
+        let covered = now < until && activation && !space && nativeSleep
+        let request = !covered && now - lastRequest >= 0.1
+        if request { lastRequest = now }
+        return (request,extend(to:now + (space ? 2.5 : 0.85)))
+    }
+
+    mutating func extend(to deadline: Double) -> Bool {
+        guard deadline > until else { return false }
+        until = deadline
+        return true
+    }
+}
+
+// One claim per pose. While the native marks are rising, the body only
+// needs a replacement if WebKit misses its ordinary 60 Hz callback.
+// Keep the faster deadline for the entrance, exit and first wake.
+struct RestPulse {
+    enum Phase { case transition, asleep }
+    private(set) var ticket: UInt64?
+    private(set) var paint = 0.0
+    private var phase = Phase.transition
+    // Do not start another JavaScript update during a healthy body
+    // frame. The breathing cycle and the compositor marks have distinct
+    // cadences. Replacing the next RAF at 12 ms contends with its paint.
+    var minimum: Double { phase == .asleep ? 1.0/60 : 0.006 }
+    var deadline: Double { phase == .asleep ? 0.018 : 0.008 }
+
+    mutating func arm(_ value: UInt64?, at time: Double, phase: Phase) {
+        ticket = value
+        paint = time
+        self.phase = phase
+    }
+    mutating func take(at time: Double) -> UInt64? {
+        guard let ticket, time - paint >= minimum else { return nil }
+        self.ticket = nil
+        return ticket
+    }
+    mutating func cancel() { ticket = nil }
+}
+
 // Only a real down starts a gesture. Display-link samples may advance or end
 // that gesture, never adopt a button already held when the overlay reappears.
 struct DesktopGesture {
@@ -251,16 +300,14 @@ final class DesktopController: NSObject {
   private var loginCheck: DispatchWorkItem?
   private let spin = SpinPlayback()
   private let sleepMarks = SleepMarks()
-  private var lastFrameGuard = -Double.infinity
-  private var handoffUntil = -Double.infinity
+  private var cadence = DesktopHandoff()
   // WebKit can defer both the animation callback and the JS timer.
   // Keep one reschedulable native deadline, armed only by active draws.
   // A stuck page cannot accumulate more requests without drawing again.
   private let frameCheck = DispatchSource.makeTimerSource(flags:.strict,queue:.main)
   // A single display pulse can be outstanding. Never queue a burst of
   // catch-up frames while the renderer or the window is unavailable.
-  private var restTicket: UInt64?
-  private var restPaint = 0.0
+  private var pulse = RestPulse()
   // Only keep the native deadline on the low-latency path while WebKit
   // is handing off between Spaces. One lease covers overlapping notices.
   private let endHandoff = DispatchSource.makeTimerSource(queue:.main)
@@ -288,13 +335,28 @@ final class DesktopController: NSObject {
     super.init()
     frameCheck.setEventHandler { [weak self] in
       guard let self, self.awaitingFrames else { return }
+      // The display link itself can pause as a Space changes. Let this
+      // same one-shot deadline claim the ticket, never send it twice.
+      let age = CACurrentMediaTime() - self.pulse.paint
+      if age < 0.020 {
+        if age < self.pulse.deadline && self.pulse.ticket != nil {
+          self.frameCheck.schedule(deadline:.now() + (self.pulse.deadline-age))
+          return
+        }
+        self.sendRestPulse()
+        // A display-link callback may already have consumed the ticket.
+        // Keep the ordinary recovery deadline unless a new frame arrives.
+        self.frameCheck.schedule(deadline:.now() + (0.021-age))
+        return
+      }
+      self.pulse.cancel()
       self.web.send("window.muciRecoverFrame?.()")
     }
     frameCheck.activate()
     endHandoff.setEventHandler { [weak self] in
       guard let self, self.protectingHandoff else { return }
       // A previous deadline may have been enqueued before a new notice.
-      let remaining = self.handoffUntil - CACurrentMediaTime()
+      let remaining = self.cadence.until - CACurrentMediaTime()
       if remaining > 0 { self.endHandoff.schedule(deadline:.now()+remaining) }
       else { self.finishHandoff() }
     }
@@ -384,9 +446,16 @@ final class DesktopController: NSObject {
       d.reconnect()
       d.protectFrames(spaceChanged:true)
     }
-    watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in
-      d.evaluateFocus(activation:true)
-      d.protectFrames()
+    watch(NSWorkspace.didActivateApplicationNotification,ws) { d,note in
+      // Resolve exclusions first. The notification already identifies
+      // the new owner, even while the old process is being torn down.
+      if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+         !app.isTerminated, let id = app.bundleIdentifier, !id.isEmpty {
+        d.focusChanged(to:id,activation:true)
+      } else {
+        d.evaluateFocus(activation:true)
+      }
+      d.protectFrames(activation:true)
     }
     watch(NSWorkspace.didLaunchApplicationNotification,ws) { d,note in
         guard !d.testing, d.model.config.launchReaction && !d.paused,
@@ -503,7 +572,7 @@ final class DesktopController: NSObject {
     guard let token = handoff else { return }
     endHandoff.schedule(deadline:.distantFuture)
     handoff = nil
-    handoffUntil = -Double.infinity
+    cadence = DesktopHandoff()
     ProcessInfo.processInfo.endActivity(token)
     updateClockRate()
   }
@@ -511,26 +580,32 @@ final class DesktopController: NSObject {
   // App activation can lead the actual Space change by several frames.
   // A stationary pointer and an always-visible page produce no input or
   // visibility event. Cover both edges without flooding the WebKit queue.
-  private func protectFrames(spaceChanged: Bool = false) {
+  private func protectFrames(spaceChanged: Bool = false, activation: Bool = false) {
     guard !paused, web.isReady, panel.isVisible else { return }
     let now = CACurrentMediaTime()
     // A Space notification may immediately follow activation. Coalesce
     // WebKit messages, but keep native pacing through the subsequent
     // window close and focus transfer. Never shorten a pending deadline.
-    if now-lastFrameGuard >= 0.1 {
-      lastFrameGuard = now
-      web.send("window.muciSpaceChanged()")
+    let plan = cadence.begin(at:now,space:spaceChanged,activation:activation,
+                             nativeSleep:activation && sleepMarks.isAnimating)
+    // Even when the page notification coalesces with activation, extend
+    // the sleeping body's frame deadline through the native handoff.
+    var request = plan.request ? "window.muciSpaceChanged();" : ""
+    if spaceChanged && displayHz >= 90 {
+      request += "window.muciProtectSleep?.(2500);"
     }
-    let until = now + (spaceChanged ? 2.5 : 0.85)
-    guard until > handoffUntil else { return }
-    handoffUntil = until
+    if !request.isEmpty { web.send(request) }
+    if plan.extended { scheduleHandoff(at:now) }
+  }
+
+  private func scheduleHandoff(at now:Double) {
     if handoff == nil {
       handoff = ProcessInfo.processInfo.beginActivity(
           options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],
-          reason:"Keep the desktop animation responsive during a Space change")
+          reason:"Maintain frame pacing across desktop and sleep transitions")
       updateClockRate()
     }
-    endHandoff.schedule(deadline:.now() + (until-now))
+    endHandoff.schedule(deadline:.now() + (cadence.until-now))
   }
 
   private func reconnect() {
@@ -573,7 +648,6 @@ final class DesktopController: NSObject {
     cancelLoginCheck()
     stopMotion()
     finishHandoff()
-    lastFrameGuard = -Double.infinity
     visibilityCheck?.cancel()
     visibilityCheck = nil
     timer?.isPaused = true
@@ -614,13 +688,15 @@ final class DesktopController: NSObject {
     overlaySpace = nil
   }
 
-  @objc private func refresh(_ clock: CADisplayLink) {
-    if let ticket = restTicket, CACurrentMediaTime() - restPaint >= 0.005 {
-      restTicket = nil
-      if awaitingFrames && displayHz >= 90 {
-        web.send("window.muciRestPulse?.(\(ticket))")
-      }
+  private func sendRestPulse() {
+    guard let ticket = pulse.take(at:CACurrentMediaTime()) else { return }
+    if awaitingFrames && displayHz >= 90 {
+      web.send("window.muciRestPulse?.(\(ticket))")
     }
+  }
+
+  @objc private func refresh(_ clock: CADisplayLink) {
+    if pulse.ticket != nil { sendRestPulse() }
     spin.observe()
     spin.display(web,now:CACurrentMediaTime())
     flushWheel()
@@ -716,16 +792,21 @@ final class DesktopController: NSObject {
     guard web.isReady, !paused, loginCheck == nil else { return }
     updatePointer(force: !action.isEmpty && model.config.avoidText)
     let p = eventPoint ?? NSEvent.mouseLocation
-    let left = leftPressed ?? (NSEvent.pressedMouseButtons & 1 != 0)
+    // Reading button state may synchronize with the foreground window.
+    // A stationary pet with no gesture or toy has no use for that read.
+    let needsInput = remap || p != previous || !action.isEmpty || gesture.pressed
+    guard needsInput || toyVisible else { return }
+    let buttons = toyVisible || leftPressed == nil ? NSEvent.pressedMouseButtons : 0
+    let left = leftPressed ?? (buttons & 1 != 0)
     // Resume hit testing on button-up even if the pointer has not moved.
     if toyVisible {
-      let pressing = left || NSEvent.pressedMouseButtons > 1
+      let pressing = left || buttons > 1
       for handle in handles where handle.isVisible {
         let pass = ToyHitArea.passesThrough(p, in:handle.frame, pressed:pressing)
         if handle.ignoresMouseEvents != pass { handle.ignoresMouseEvents = pass }
       }
     }
-    guard remap || p != previous || !action.isEmpty || gesture.pressed else { return }
+    guard needsInput else { return }
     let cached = remap ? nil : screen
     guard let frame = cached.flatMap({ ScreenMap.contains(p,in:$0) ? $0 : nil }) ??
       ScreenMap.frame(for:p,in:NSScreen.screens.map(\.frame)) else { return }
@@ -833,7 +914,7 @@ final class DesktopController: NSObject {
   private var motionTarget: CGPoint?
 
   private func stopMotion() {
-    restTicket = nil
+    pulse.cancel()
     frameCheck.schedule(deadline:.distantFuture)
     spin.stop(web)
     sleepMarks.stop()
@@ -965,13 +1046,22 @@ final class DesktopController: NSObject {
         mark.accept(info, at:point, in:screen, view:web.superview)
         if !mark.visible { arrow.release() }
       }
-    } else if info == "pace" || info.hasPrefix("rest-pace ") {
-      restTicket = info == "pace" ? nil : UInt64(info.dropFirst(10))
-      restPaint = CACurrentMediaTime()
+    } else if info == "prepare-sleep" {
+      // During lie-down WebKit is the only visible animation until the
+      // marks fade in. A Space switch can precede the activation notice.
+      // Protect this short interval once; never renew on every frame.
+      guard displayHz >= 90, awaitingFrames else { return }
+      let now = CACurrentMediaTime()
+      if cadence.extend(to:now+2.1) { scheduleHandoff(at:now) }
+    } else if info == "pace" || info.hasPrefix("rest-pace ") || info.hasPrefix("sleep-pace ") {
+      let asleep = info.hasPrefix("sleep-pace ")
+      let ticket = info == "pace" ? nil : UInt64(info.dropFirst(asleep ? 11 : 10))
+      pulse.arm(ticket,at:CACurrentMediaTime(),phase:asleep ? .asleep : .transition)
       // muciRecoverFrame rejects calls before 20 ms. Keep the first
       // eligible deadline close to that bound during a focus transition.
       let urgent = protectingHandoff && displayHz >= 90
-      frameCheck.schedule(deadline:.now() + .microseconds(urgent ? 20500 : 22000),
+      let deadline = urgent ? (ticket == nil ? 0.0205 : pulse.deadline) : 0.022
+      frameCheck.schedule(deadline:.now() + deadline,
                           leeway:.microseconds(urgent ? 200 : 1000))
     } else if info.hasPrefix("sleep ") {
       sleepMarks.update(info,in:overText ? nil : web.superview,hz:displayHz)

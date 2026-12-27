@@ -44,6 +44,28 @@ class CaptureTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside capture"):
             spin_stalls(logs, main, stream(50, *[frame(t+50, t) for t in range(0, 901, 10)]))
 
+    def test_exit_gap_uses_real_trailing_samples_from_each_clock(self):
+        cues = ["1100 begin", "1200 end"]
+        a = stream(1000, *[frame(i) for i in range(0, 321, 10)])
+        b = stream(950, *[frame(i) for i in range(50, 251, 10)],
+                   "260 status 260 1", frame(275.91875), *[frame(i) for i in range(280, 381, 10)])
+        for left, right, key in [(a, b, "witness"), (b, a, "primary")]:
+            row = action_summary(left, right, cues, check_exit=True)
+            self.assertEqual(row[key+"_image_gap"]["ms"], 10)
+            self.assertAlmostEqual(row[key+"_exit_gap"]["ms"], 25.91875)
+        short = stream(950, *[frame(i) for i in range(50, 350, 10)])
+        with self.assertRaisesRegex(ValueError, "witness.*exit window"):
+            action_summary(a, short, cues, check_exit=True)
+        self.assertNotIn("primary_exit_gap", action_summary(a, short, cues))
+
+    def test_exit_gap_includes_intervals_crossing_both_edges(self):
+        cues = ["20 begin", "200 end"]
+        for start in [90, 290]:
+            t = [i for i in range(0, 351, 10) if not start < i < start + 40]
+            a = stream(0, *[frame(i) for i in t])
+            row = action_summary(a, a, cues, check_exit=True)
+            self.assertEqual(row["primary_exit_gap"]["ms"], 40)
+
     def test_missing_samples_are_not_a_hold(self):
         # Reproduce the old 109 ms gap, where log records arrived 1.3 ms apart.
         old = stream(0, frame(3934, 1, 110.5), frame(4043, 2, 2.8), frame(4051, 2))

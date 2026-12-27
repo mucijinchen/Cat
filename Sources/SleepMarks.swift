@@ -5,6 +5,13 @@ import AppKit
 // WebKit is between two sleep poses. The body and sound stay on the live rig.
 final class SleepMarks {
     private let group = CALayer()
+    // During a focus-only handoff the compositor already has every
+    // future pose of the three marks. A missing layer must still recover.
+    var isAnimating: Bool {
+        group.superlayer != nil && glyphs.allSatisfy {
+            $0.superlayer === group && $0.animationKeys()?.contains("rise") == true
+        }
+    }
     private var duration = 0.0
     private var rate = 0
 
@@ -80,31 +87,42 @@ final class SleepMarks {
         }
     }
 
-    private static let frames = (0..<count).map { i -> (NSValue,NSValue,NSValue,Double) in
+    private static let frames = (0..<count).map { i -> (NSValue,NSValue,Double) in
         let t = Double(i)/Double(count-1), p = mark(t)
         let rect = CGRect(x:Double(i)/Double(count),y:0,width:1/Double(count),height:1)
         let pos = CGPoint(x:17+17*t+2.2*sin(7*t),y:44-30*t)
         let scale = (2.4+3*t)/4
         var matrix = CATransform3DMakeRotation(-0.14+0.1*sin(6*t),0,0,1)
         matrix = CATransform3DScale(matrix,scale,scale,1)
-        return (NSValue(rect:rect),NSValue(point:pos),NSValue(caTransform3D:matrix),p.2)
+        // The layer stays at the origin. Add translation after rotating
+        // and scaling so it stays in parent coordinates. Core Animation
+        // can interpolate the entire pose with one track per mark.
+        matrix.m41 = pos.x
+        matrix.m42 = pos.y
+        return (NSValue(rect:rect),NSValue(caTransform3D:matrix),p.2)
     }
 
-    private func start(phase:Double, now:Double) {
+    // Build the immutable keyframe values with the atlas, before a
+    // Space change can coincide with the first lie-down. The timings
+    // remain local to each controller and can change between displays.
+    private let tracks: [CAKeyframeAnimation] = {
         func keys(_ name:String, _ values:[Any]) -> CAKeyframeAnimation {
             let a = CAKeyframeAnimation(keyPath:name)
             a.values = values
-            a.duration = duration
             if name == "contentsRect" { a.calculationMode = .discrete }
             return a
         }
-        let cycle = CAAnimationGroup()
-        cycle.animations = [
-            keys("contentsRect",Self.frames.map { $0.0 }),
-            keys("position",Self.frames.map { $0.1 }),
-            keys("transform",Self.frames.map { $0.2 }),
-            keys("opacity",Self.frames.map { $0.3 })
+        return [
+            keys("contentsRect",SleepMarks.frames.map { $0.0 }),
+            keys("transform",SleepMarks.frames.map { $0.1 }),
+            keys("opacity",SleepMarks.frames.map { $0.2 })
         ]
+    }()
+
+    private func start(phase:Double, now:Double) {
+        let cycle = CAAnimationGroup()
+        for track in tracks where track.duration != duration { track.duration = duration }
+        cycle.animations = tracks
         cycle.duration = duration
         cycle.repeatCount = .infinity
         let hz = Float(rate)
@@ -135,9 +153,7 @@ final class SleepMarks {
         let transform = CGAffineTransform(scaleX:scale,y:flip ? scale : -scale)
         let fps = min(120,max(hz,60))
         let opacity:Float = fade > 0 ? 1 : alpha
-        let restart = attach || duration != period || rate != fps || glyphs.contains {
-            $0.superlayer !== group || $0.animationKeys()?.contains("rise") != true
-        }
+        let restart = attach || duration != period || rate != fps || !isAnimating
         // WebKit repeats the anchor as a liveness check. Avoid opening
         // a transaction or copying keyframes when the scene is unchanged.
         guard restart || group.position != position || group.affineTransform() != transform ||

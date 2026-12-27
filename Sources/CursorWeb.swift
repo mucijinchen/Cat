@@ -164,13 +164,29 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         // A Mac display can refresh twice between WebKit callbacks.
         // Match a native pulse to exactly one painted rest pose. Discard
         // late replies if RAF, a timeout or a new controller won the race.
-        let restTicket = 0, restPaint = 0;
+        let restTicket = 0, restPaint = 0, sleepPaceUntil = 0;
+        // Cover the same interval as the native display link. A foreground
+        // process can exit after the ordinary 850 ms page guard has expired.
+        window.muciProtectSleep = ms => {
+            if (!window.muciNativeSleep || !(window.muciDisplayHz >= 90) || !cat ||
+                sceneSuspended || document.hidden !== false || !recoverUntil ||
+                !(ms > 0 && ms <= 2500) ||
+                (cat.state !== 'sleep' && !restTransition(cat.state))) return;
+            sleepPaceUntil = Math.max(sleepPaceUntil,performance.now()+ms);
+            recoverUntil = Math.max(recoverUntil,sleepPaceUntil);
+        };
+        const paceRest = () => restTransition(cat.state) ||
+            (cat.state === 'sleep' && performance.now() < sleepPaceUntil);
+        let preparingSleep = false;
         window.muciReport = value => {
             if (value === 'pace' && window.muciNativeSleep) {
+                const lying = window.muciDisplayHz >= 90 && cat?.state === 'lieDown';
+                if (lying && !preparingSleep) window.muciReport('prepare-sleep');
+                preparingSleep = lying;
                 ++restTicket;
-                if (window.muciDisplayHz >= 90 && cat && restTransition(cat.state)) {
+                if (window.muciDisplayHz >= 90 && cat && paceRest()) {
                     restPaint = performance.now();
-                    value = 'rest-pace ' + restTicket;
+                    value = (cat.state === 'sleep' ? 'sleep-pace ' : 'rest-pace ') + restTicket;
                 }
             }
             window.webkit.messageHandlers.status.postMessage({
@@ -178,11 +194,11 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
             });
         };
         window.muciRestPulse = ticket => {
-            if (ticket !== restTicket || !cat || !restTransition(cat.state) ||
+            if (ticket !== restTicket || !cat || !paceRest() ||
                 sceneSuspended || document.hidden !== false || last == null ||
                 recoveryTimer === null || nap != null || window.muciDisplayHz < 90) return;
             const now = performance.now();
-            if (now - Math.max(last,restPaint) < 6) return;
+            if (now - Math.max(last,restPaint) < (cat.state === 'sleep' ? 1000/60 : 6)) return;
             clearTimeout(recoveryTimer);
             recoveryTimer = null;
             cancelAnimationFrame(frame);

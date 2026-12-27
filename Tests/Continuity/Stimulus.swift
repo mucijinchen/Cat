@@ -223,8 +223,12 @@ if stationary {
     // Let AppKit release the window and transfer focus normally. A raw
     // exit while this helper owns the Space stalls other display clients.
     // Preserve the end cue before teardown and all trailing samples.
+    // Opt-in regression mode reproduces the original foreground helper's
+    // exit(0), without asking AppKit to release its window in advance.
+    let abrupt = ProcessInfo.processInfo.environment["CONTINUITY_ABRUPT_EXIT"] == "1"
     func finish() {
         log("end")
+        if abrupt { exit(0) }
         window.close()
         app.terminate(nil)
     }

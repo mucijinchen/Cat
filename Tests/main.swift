@@ -109,6 +109,41 @@ check(highRates.allSatisfy { rate in
 do {
     let host = NSView(frame:NSRect(x:0,y:0,width:800,height:600))
     host.wantsLayer = true
+    var pulse = RestPulse()
+    pulse.arm(17,at:0,phase:.transition)
+    check(pulse.take(at:0.0055) == nil && pulse.take(at:0.007) == 17 &&
+          pulse.take(at:0.008) == nil, "唤醒时显示回调与计时器只接手同一个请求一次")
+    pulse.arm(18,at:1,phase:.asleep)
+    check(pulse.take(at:1.0166) == nil && pulse.take(at:1+pulse.deadline) == 18,
+          "原生睡眠符号独立播放时给身体保留正常绘制时间")
+    pulse.arm(181,at:1.1,phase:.asleep)
+    pulse.arm(182,at:1.1+1.0/60,phase:.asleep)
+    check(pulse.take(at:1.118) == nil && pulse.take(at:1.135) == 182,
+          "正常的 60 Hz 呼吸帧先完成，旧期限不会抢走下一帧")
+    pulse.arm(19,at:2,phase:.asleep)
+    pulse.arm(20,at:2.01,phase:.transition)
+    check(pulse.take(at:2.014) == nil && pulse.take(at:2.018) == 20,
+          "首次唤醒覆盖旧睡眠期限，晚到的回调不能取走新请求")
+    pulse.arm(21,at:3,phase:.transition)
+    pulse.cancel()
+    check(pulse.take(at:3.016) == nil, "暂停后撤销绘制请求")
+    var handoff = DesktopHandoff()
+    check(handoff.begin(at:0,space:true,activation:false,nativeSleep:true).request,
+          "真实桌面切换立即保护绘制")
+    let exit = handoff.begin(at:1.23,space:false,activation:true,nativeSleep:true)
+    check(!exit.request && !exit.extended && handoff.until == 2.5,
+          "前台进程退出时不打断已受保护的睡眠动画")
+    check(handoff.begin(at:1.24,space:true,activation:false,nativeSleep:true).request,
+          "退出后的真实空间切换仍能立即接管")
+    check(handoff.begin(at:1.5,space:false,activation:true,nativeSleep:false).request,
+          "唤醒或缺失原生动画时保留网页恢复")
+    check(handoff.begin(at:4.0,space:false,activation:true,nativeSleep:true).request,
+          "保护期结束后的新焦点恢复绘制检查")
+    var resting = DesktopHandoff()
+    check(resting.extend(to:2.1) && !resting.extend(to:1) && resting.until == 2.1,
+          "趴下动画只提前保护一次，不缩短现有保护期")
+    check(resting.begin(at:0.1,space:true,activation:false,nativeSleep:false).request &&
+          resting.until == 2.6,"提前保护不吞掉真实切屏，也不提前结束保护")
     let sleep = SleepMarks()
     let begin = SleepMarks.mark(0), middle = SleepMarks.mark(0.5), end = SleepMarks.mark(1)
     check(begin.2==0 && middle.2==1 && end.2==0 && begin.1==1.5 && end.1==2.2,
@@ -129,11 +164,24 @@ do {
     let strokes = group?.sublayers ?? []
     let animations = strokes.compactMap { $0.animation(forKey:"rise") as? CAAnimationGroup }
     check(animations.count == 3 && animations.allSatisfy {
-        $0.duration == 3.6 && $0.animations?.count == 4 && $0.preferredFrameRateRange.preferred == 120
+        $0.duration == 3.6 && $0.animations?.count == 3 && $0.preferredFrameRateRange.preferred == 120
     },"三个睡眠符号与描边使用真实睡眠周期")
     check(animations.count == 3 && abs(animations[0].beginTime-animations[1].beginTime-1.2)<0.0001,
           "三个睡眠符号相隔三分之一个周期")
     let sequence = animations.first?.animations?.first as? CAKeyframeAnimation
+    let motion = animations.first?.animations?.compactMap { $0 as? CAKeyframeAnimation }
+        .first { $0.keyPath == "transform" }
+    let poses = motion?.values as? [NSValue] ?? []
+    check(poses.count == 61 && strokes.allSatisfy { $0.position == .zero } &&
+          poses.enumerated().allSatisfy { i, value in
+        let t = Double(i)/60
+        let a = value.caTransform3DValue
+        let original = SleepMarks.mark(t).0.boundingBox
+        let angle = -0.14+0.1*sin(6*t)
+        return abs(a.m41-original.midX) < 0.0001 && abs(a.m42-original.midY) < 0.0001 &&
+               abs(a.m11-cos(angle)*(2.4+3*t)/4) < 0.0001 &&
+               abs(a.m12-sin(angle)*(2.4+3*t)/4) < 0.0001
+    },"合并位移后逐帧核对三个睡眠符号的中心、倾角及缩放")
     let rects = sequence?.values as? [NSValue] ?? []
     let atlas = strokes[0].contents as! CGImage
     let tiles = rects.compactMap { value -> CGImage? in
@@ -171,16 +219,23 @@ do {
     sleep.update("sleep 320 204 0.7 0.26 3.6 0.9 0",in:host,hz:120)
     check(group?.position.x == 320 && group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,
           "头部移动不重置原生睡眠动作")
+    check(sleep.isAnimating,"三个符号同时运行时才可省略重复恢复")
     strokes.last?.removeAnimation(forKey:"rise")
+    check(!sleep.isAnimating,"单个符号失去动画时保留恢复请求")
     sleep.update("sleep 320 204 0.7 0.27 3.6 0.9 0",in:host,hz:120)
     check(strokes.allSatisfy { $0.animation(forKey:"rise") != nil },
           "非首个睡眠符号丢失后能与完整周期重新同步")
     sleep.update("sleep 320 204 0.7 0.28 3.6 1 0",in:host,hz:60)
     check(group?.sublayers?.first?.animation(forKey:"rise")?.preferredFrameRateRange.preferred == 60,
           "低电量模式跟随显示刷新率")
+    sleep.update("sleep 320 204 0.7 0.4 4.1 1 0",in:host,hz:60)
+    let revised = strokes.first?.animation(forKey:"rise") as? CAAnimationGroup
+    check(revised?.duration == 4.1 && revised?.animations?.allSatisfy { $0.duration == 4.1 } == true,
+          "复用的睡眠轨道跟随新的动作周期")
     sleep.update("sleep off",in:host,hz:60)
     check(group?.superlayer == nil && group?.sublayers?.isEmpty != false,
           "醒来后移除全部睡眠符号")
+    check(!sleep.isAnimating,"退出睡眠立即恢复正常调度")
     check(strokes.allSatisfy { $0.animationKeys()?.isEmpty != false && $0.superlayer == nil },
           "唤醒时清除所有离屏动画")
     sleep.update("sleep 320 204 0.7 0.2 3.6 1 0",in:host,hz:120)

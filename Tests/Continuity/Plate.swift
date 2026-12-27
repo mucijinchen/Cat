@@ -59,13 +59,29 @@ func readDelayUS(presentation:Double, now:Double) -> UInt32 {
 
 // Only non-image aggregate timing and a changing sequence number leave this process.
 final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
-    let queue=DispatchQueue(label:"plate.video",qos:.userInteractive)
+    // Only delivery is display-critical. Scanning already submitted
+    // pixels should not displace the app or the next presentation.
+    let queue=DispatchQueue(label:"plate.video",qos:.userInitiated)
     // The ScreenCaptureKit delivery queue must stay free while the GPU
     // finishes writing the cropped IOSurface. Read it in order on video.
     let delivery=DispatchQueue(label:"plate.delivery",qos:.userInteractive)
     // Leave room in the eight-surface pool for capture while validating
     // pixels. A consumer falling behind must fail the entire trial.
     private let slots=DispatchSemaphore(value:4)
+    // A display callback can arrive before its display timestamp. Reading
+    // that IOSurface immediately forces a CPU/GPU sync while the paired
+    // window is still being composited. Defer just this lock by one
+    // callback, keeping the real timestamps, order and four-slot bound.
+    // Only the serial delivery queue owns this pending sample.
+    private var pending: (CMSampleBuffer,SCStreamOutputType,Double)?
+    private func submitPending() {
+        guard let (buffer,type,arrival)=pending else {return}
+        pending=nil
+        queue.async { [self] in
+            defer {slots.signal()}
+            receive(buffer,type,arrival)
+        }
+    }
     let rect:CGRect
     private var serial=0,signature: UInt64=0
     private var lastReference = -1, reference = 0
@@ -99,14 +115,14 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func stream(_ stream:SCStream, didOutputSampleBuffer sampleBuffer:CMSampleBuffer, of type:SCStreamOutputType) {
         let arrival=ms()
+        submitPending()
         guard slots.wait(timeout:.now()) == .success else {
             queue.async { [self] in fail("plate surface backlog") }
             return
         }
-        queue.async { [self] in
-            defer {slots.signal()}
-            receive(sampleBuffer,type,arrival)
-        }
+        pending=(sampleBuffer,type,arrival)
+        let timestamp=(sampleBuffer.presentationTimeStamp.seconds-start)*1000
+        if !timestamp.isFinite || arrival>=timestamp { submitPending() }
     }
     private func receive(_ sampleBuffer:CMSampleBuffer,_ type:SCStreamOutputType,_ arrival:Double) {
         guard !requestedStop else {return}
@@ -176,7 +192,8 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         if rows.count>=3 && serial==3 && rows[rows.count-2].serial<3 {log("pixels ready")}
     }
     func end()->String? {
-        delivery.sync {}
+        // stopCapture has completed. A last frame has no successor.
+        delivery.sync {submitPending()}
         return queue.sync {
             requestedStop=true
             analysis.sync {}
