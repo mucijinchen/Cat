@@ -271,10 +271,11 @@ Task { @MainActor in
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         // Match the bounded display reader only when both are running.
-        // Eight surfaces then cover a 116 ms delivery burst. Keep full
-        // native cadence for all ordinary window measurements.
+        // At a 12 ms minimum, eight surfaces cover 96 ms or more, with
+        // margin for the measured queueing burst. Keep native cadence
+        // for all ordinary window measurements.
         let paired=independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"]=="1"
-        config.minimumFrameInterval = paired ? CMTime(value:1,timescale:60) : .zero
+        config.minimumFrameInterval = paired ? CMTime(value:12,timescale:1000) : .zero
         config.backgroundColor = CGColor.clear
         config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
         let sampler = Sampler(pipeline:true)
