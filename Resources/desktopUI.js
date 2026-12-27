@@ -242,6 +242,9 @@
         // Preserve both the original deadlines and the decoded byte cap.
         const room = () => {
             if (sent >= budget) return false;
+            // Give WebKit a chance to commit the first pose before
+            // spending another display tick exporting the next two.
+            if (first && spin.hz>60 && spin.start<nativeTailUntil && sent>=2 && performance.now()-now>=4) return false;
             const lead = spin.lastQueued-elapsed;
             if (!sent || lead < .10) return true;
             const refill = spin.small && sent < 3 && lead < .35;

@@ -157,7 +157,7 @@ run_case() (
                 if [[ -f "$log.log" ]]; then cp "$log.log" "$dest/"; fi
             done
             if [[ -f cat.log ]]; then
-                grep -E '(^sample spin-layer | sample continuity )' cat.log > "$dest/cat.log" || true
+                grep -E '(^sample spin-layer |^sample continuity window-clock | sample continuity )' cat.log > "$dest/cat.log" || true
             fi
         fi
     }
@@ -192,7 +192,13 @@ run_case() (
     if [[ "$mode" == reference ]]; then
         "$work/Reference.app/Contents/MacOS/Reference" > cat.log 2>&1 & catpid=$!
     else
-        ./Cat.app/Contents/MacOS/Cat --measure --measure-layer -OpenedStudio.v1 YES -AutoUpdateCheck NO \
+        set -- --measure --measure-layer
+        if [[ "$plate" == 1 ]]; then
+            local clock="$mode"
+            if (( warmup )); then clock=corner; fi
+            set -- "$@" --measure-window-clock "$clock"
+        fi
+        ./Cat.app/Contents/MacOS/Cat "$@" -OpenedStudio.v1 YES -AutoUpdateCheck NO \
             -MuciCat.Settings.v1 test > cat.log 2>&1 & catpid=$!
     fi
     wait_for cat.log "sample continuity active $mode" "$catpid"
@@ -221,7 +227,7 @@ run_case() (
         # The activation-only runner has no trailing capture to wait for.
         # Allow the closing window's focus notification to reach Cat.
         sleep 1
-        bash "$here/verify-activation.sh" "$1" --await-draws
+        bash "$here/verify-activation.sh" "$scenario" --await-draws
         kill -0 "$catpid"
         echo "AppKit transitions verified (no screen metrics)"
         exit 0
@@ -235,6 +241,7 @@ run_case() (
         # Discover only the target ID. A single client owns the two
         # independent streams. Only the plate process calls startCapture.
         local target
+        wait_for cat.log "sample continuity window-clock $clock" "$catpid"
         target=$("$work/SamplerB" window "$catpid" "$duration" "$mode" --discover)
         [[ "$target" =~ ^[0-9]+$ ]] || exit 1
         set -- "$mode" "$duration" "$catpid" "$target"

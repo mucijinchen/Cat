@@ -509,6 +509,38 @@ console.log('PASS isolated spin playback, bounded catch-up, cancellation and Web
     assert.equal(d.nativeAfter(25),null);
 }
 console.log('PASS detached spin entry and native fallback through the last pose');
+// A cold clip keeps its normal 50 ms batch. A second spin requested
+// during the native-to-WebKit handoff can split expensive exports.
+for (const hz of [60,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=hz;
+    const real=d.w.performance.now;
+    let cost=0;
+    d.w.performance.now=()=>real()+cost;
+    d.canvas.toDataURL=()=>{cost+=3;return 'data:image/png;base64,AA=='};
+    d.input(320,240); d.tick();
+    d.run("cat.trigger('spinFall')");
+    d.tick();
+    assert.equal(cost,hz===120?12:9);
+    cost=0;
+    for(let i=0;i<235 && d.run('cat.state')==='spinFall';i++) {
+        d.tick(); cost=0;
+    }
+    assert.notEqual(d.run('cat.state'),'spinFall');
+    assert.ok(d.deadline()<=(hz===120?8:21));
+    d.messages.length=0;
+    d.run("cat.trigger('spinFall')");
+    d.tick(8);
+    assert.equal(cost,hz===120?6:9);
+    cost=0;
+    d.tick(12);
+    const stamps=d.messages.filter(m=>/^spin [0-9]/.test(m)).map(m=>+m.split(' ')[1]);
+    assert.deepEqual(stamps.slice(0,4),[0,1/60,2/60,3/60]);
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS bounded repeated-spin handoff and original deadlines');
 
 
 // Inspect encoded poses, not just their timestamps. The original clip's

@@ -44,6 +44,19 @@ check(CatRelease.publicTag(URL(string:"https://github.com/mucijinchen/Cat/releas
 for bad in ["https://example.com/mucijinchen/Cat/releases/tag/v2.0.0","https://github.com/mucijinchen/Cat/releases/tag/v1.9.2-beta","https://github.com/mucijinchen/Other/releases/tag/v2.0.0"] {
     check(CatRelease.publicTag(URL(string:bad))==nil,"忽略非目标发布页")
 }
+for flipped in [true,false] {
+    for mode in ["corner","run","spin"] {
+        let size = CGSize(width:1512,height:982)
+        let centre = DesktopController.testClockCentre(mode,size:size,flipped:flipped)
+        let lower: CGFloat = mode == "corner" ? 354.0 : (mode == "run" ? 747.0 : 635.0)
+        let y = flipped ? centre?.y : centre.map { size.height-$0.y }
+        let x: CGFloat = mode == "corner" ? 1302.0 : 756.0
+        check(centre?.x==x && y==lower+8,"窗口独立参照线在取样框之外且位于底板内")
+    }
+}
+check(DesktopController.testClockCentre("none",size:CGSize(width:1600,height:900),flipped:false) == nil &&
+      DesktopController.testClockCentre("corner",size:CGSize(width:280,height:300),flipped:true) == nil,
+      "无效测试类型与过小窗口不添加参照线")
 check(ScreenMap.spinRate(peak:60,lowPower:false) == 60 &&
       ScreenMap.spinRate(peak:90,lowPower:false) == 90 &&
       ScreenMap.spinRate(peak:144,lowPower:false) == 120 &&

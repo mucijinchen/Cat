@@ -829,6 +829,45 @@ final class DesktopController: NSObject {
     motionTarget = target
   }
 
+  // Only the explicit measurement mode can drive this small reference.
+  // The clock runs outside BOTH crops in the spare 16 pt of the matte.
+  // WindowServer can send idle notifications while a pose is stationary.
+  // A fresh buffer can still contain an identical or a missing pet, both
+  // of which must remain visible to the independent pixel checks.
+  static func testClockCentre(_ mode:String, size:CGSize, flipped:Bool) -> CGPoint? {
+    let corner = mode == "corner"
+    guard corner || mode == "spin" || mode == "run" else { return nil }
+    let x = corner ? size.width - 210 : size.width / 2
+    let y = (corner ? 210 : size.height / 2) + (mode == "run" ? 256 : 144) + 8
+    guard x >= 90, x + 90 <= size.width, y >= 8, y + 8 <= size.height else { return nil }
+    return CGPoint(x:x,y:flipped ? y : size.height-y)
+  }
+  private func installTestClock() {
+    let args = CommandLine.arguments
+    guard probe, args.contains("--measure-layer"),
+          let i = args.firstIndex(of:"--measure-window-clock"), i+1 < args.count,
+          let host = web.superview, let parent = host.layer,
+          parent.sublayers?.contains(where:{ $0.name=="Cat.test.clock" }) != true,
+          let point = Self.testClockCentre(args[i+1],size:host.bounds.size,flipped:host.isFlipped)
+    else { return }
+    let tick = CALayer()
+    tick.name = "Cat.test.clock"
+    tick.bounds = CGRect(x:0,y:0,width:10,height:4)
+    tick.position = point
+    tick.backgroundColor = NSColor.white.cgColor
+    parent.addSublayer(tick)
+    let motion = CABasicAnimation(keyPath:"position.x")
+    motion.fromValue = point.x-80
+    motion.toValue = point.x+80
+    motion.duration = 0.8
+    motion.repeatCount = .infinity
+    motion.timingFunction = CAMediaTimingFunction(name:.linear)
+    motion.preferredFrameRateRange = CAFrameRateRange(minimum:60,maximum:120,preferred:120)
+    tick.add(motion,forKey:"test.tick")
+    print("sample continuity window-clock",args[i+1])
+    fflush(stdout)
+  }
+
   private func received(_ info:String) {
     guard !paused, web.isReady else { return }
     if info == "cursor live" {
@@ -851,6 +890,7 @@ final class DesktopController: NSObject {
       fps = info
       onReading("Cat · " + info.replacingOccurrences(of:"worstMs",with:"最长帧间隔 (ms)"))
     } else if info == "drawn" {
+      if probe { installTestClock() }
       updateFrameWatch()
       drawn = true
       if rendererError != nil {

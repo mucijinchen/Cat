@@ -98,7 +98,11 @@ function nextFrame(now, recovered) {
         frame = requestAnimationFrame(tick);
         return;
     }
-    const budget = needsFastFrame(now,cat.state) ? 21 : 32;
+    // The last native pose and the first live pose use different
+    // surfaces. On a fast Mac, cover the handoff for a few ticks only.
+    const tail = now < nativeTailUntil || (window.muciDisplayHz >= 90 && spinClock &&
+        window.desktopSpin?.active() && spinClock.live >= CatClips.clips.spinFall.duration-.05);
+    const budget = tail ? 8 : needsFastFrame(now,cat.state) ? 21 : 32;
     frame = requestAnimationFrame(t => {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;
@@ -147,7 +151,7 @@ window.addEventListener?.('resize',syncPointerBounds);
 // The live action clock belongs to the desktop controller, independently
 // of whether the Mac can pre-render poses. WebView2, temporary occlusion,
 // settings changes and an unavailable preview must follow the same sound.
-let spinClock;
+let spinClock, nativeTailUntil = -Infinity;
 function spinAge(elapsed,entry) {
     return elapsed + entry*Math.max(0,1-elapsed/.15);
 }
@@ -175,8 +179,12 @@ function stepCat(dt,now) {
     const p = cat.update(dt,now);
     // The state callback has just started the sound. The controller
     // already advanced by dt, even on a late first display callback.
-    if (p.state !== 'spinFall') spinClock = null;
-    else if (before !== p.state && window.muciDesktop) {
+    if (p.state !== 'spinFall') {
+        if (spinClock && window.desktopSpin?.active() && window.muciDisplayHz>=90) {
+            nativeTailUntil = performance.now()+25;
+        }
+        spinClock = null;
+    } else if (before !== p.state && window.muciDesktop) {
         spinClock = {start:performance.now(),entry:dt,live:dt};
         window.desktopSpin?.begin(spinClock.start,p,dt);
     }
@@ -409,6 +417,7 @@ function input(x,y,coat,scale,action,dx,dy) {
     }
 }
 function stopCat(keepBusy=false) {
+    nativeTailUntil = -Infinity;
     spinClock = null;
     window.desktopSpin?.stop();
     if (recoveryTimer !== null) clearTimeout(recoveryTimer);
