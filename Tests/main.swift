@@ -134,10 +134,34 @@ do {
     check(animations.count == 3 && abs(animations[0].beginTime-animations[1].beginTime-1.2)<0.0001,
           "三个睡眠符号相隔三分之一个周期")
     let sequence = animations.first?.animations?.first as? CAKeyframeAnimation
-    let tiles = sequence?.values as? [CGImage] ?? []
-    check(tiles.count == 61 && sequence?.calculationMode == .discrete &&
+    let rects = sequence?.values as? [NSValue] ?? []
+    let atlas = strokes[0].contents as! CGImage
+    let tiles = rects.compactMap { value -> CGImage? in
+        let box = value.rectValue
+        return atlas.cropping(to:CGRect(x:(box.minX*CGFloat(atlas.width)).rounded(),y:0,
+                                      width:(box.width*CGFloat(atlas.width)).rounded(),height:64))
+    }
+    check(tiles.count == 61 && atlas.width == 3904 && atlas.height == 64 &&
+          strokes.allSatisfy { ($0.contents as AnyObject?) === atlas } &&
+          sequence?.keyPath == "contentsRect" && sequence?.calculationMode == .discrete &&
           tiles.allSatisfy { $0.width == 64 && $0.height == 64 },
           "睡眠符号共享小纹理，描边和笔画一次合成")
+    // Sample in layer-local coordinates before the host flips canvas Y.
+    // The diagonal must join (+3.2,-4) to (-3.2,+4), not its mirror.
+    func hasInk(_ glyph:CGImage, x:CGFloat, y:CGFloat) -> Bool {
+        var rgba = [UInt8](repeating:0,count:4)
+        rgba.withUnsafeMutableBytes { bytes in
+            let one = CGContext(data:bytes.baseAddress,width:1,height:1,bitsPerComponent:8,
+                                bytesPerRow:4,space:CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+            one.draw(glyph,in:CGRect(x:0.5-32-4*x,y:0.5-32-4*y,width:64,height:64))
+        }
+        return rgba[3]>200 && rgba[0]<100
+    }
+    check(!tiles.isEmpty && tiles.allSatisfy {
+        hasInk($0,x:1.6,y:-2) && hasInk($0,x:-1.6,y:2) &&
+        !hasInk($0,x:1.6,y:2) && !hasInk($0,x:-1.6,y:-2)
+    },"睡眠 Z 的斜线与原始笔画一致，防止纹理二次翻转")
     let anchor = animations.first?.beginTime
     sleep.update("sleep 320 204 0.7 0.26 3.6 0.9 0",in:host,hz:120)
     check(group?.position.x == 320 && group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,

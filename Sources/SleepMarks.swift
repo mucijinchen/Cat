@@ -31,13 +31,33 @@ final class SleepMarks {
     // Composite each outline and its ink together once. The render server
     // then moves three small textures instead of tessellating six animated
     // paths on every refresh. Only the ratio of line width to size varies.
-    static func tile(_ t: Double) -> CGImage {
-        let side = 64
-        let c = CGContext(data:nil,width:side,height:side,bitsPerComponent:8,bytesPerRow:side*4,
+    // A single strip avoids sending a sequence of separate images to
+    // WindowServer at the same moment a Space transition is starting.
+    private static let count = 61
+    private static let atlas: CGImage = {
+        let width = count*64
+        let c = CGContext(data:nil,width:width,height:64,bitsPerComponent:8,bytesPerRow:width*4,
                           space:CGColorSpace(name:CGColorSpace.sRGB)!,
                           bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-        c.translateBy(x:32,y:32)
-        c.scaleBy(x:4,y:-4)
+        for i in 0..<count {
+            c.saveGState()
+            c.translateBy(x:CGFloat(i*64+32),y:32)
+            drawTile(c,Double(i)/Double(count-1))
+            c.restoreGState()
+        }
+        return c.makeImage()!
+    }()
+
+    init() {
+        // Prepare before the first live gesture, never in a frame callback.
+        _ = Self.atlas
+        _ = Self.frames
+    }
+
+    private static func drawTile(_ c:CGContext,_ t:Double) {
+        // The containing layer already converts the canvas Y axis.
+        // Draw these points in the same local coordinates as the path.
+        c.scaleBy(x:4,y:4)
         c.setLineJoin(.round)
         c.setLineCap(.round)
         let size = 2.4+3*t
@@ -52,16 +72,16 @@ final class SleepMarks {
             c.addLine(to:CGPoint(x:3.2,y:4))
             c.strokePath()
         }
-        return c.makeImage()!
     }
 
-    private static let frames = (0...60).map { i -> (CGImage,NSValue,NSValue,Double) in
-        let t = Double(i)/60, p = mark(t)
+    private static let frames = (0..<count).map { i -> (NSValue,NSValue,NSValue,Double) in
+        let t = Double(i)/Double(count-1), p = mark(t)
+        let rect = CGRect(x:Double(i)/Double(count),y:0,width:1/Double(count),height:1)
         let pos = CGPoint(x:17+17*t+2.2*sin(7*t),y:44-30*t)
         let scale = (2.4+3*t)/4
         var matrix = CATransform3DMakeRotation(-0.14+0.1*sin(6*t),0,0,1)
         matrix = CATransform3DScale(matrix,scale,scale,1)
-        return (tile(t),NSValue(point:pos),NSValue(caTransform3D:matrix),p.2)
+        return (NSValue(rect:rect),NSValue(point:pos),NSValue(caTransform3D:matrix),p.2)
     }
 
     private func start(phase:Double, now:Double) {
@@ -70,12 +90,12 @@ final class SleepMarks {
             let a = CAKeyframeAnimation(keyPath:name)
             a.values = values
             a.duration = duration
-            if name == "contents" { a.calculationMode = .discrete }
+            if name == "contentsRect" { a.calculationMode = .discrete }
             return a
         }
         let cycle = CAAnimationGroup()
         cycle.animations = [
-            keys("contents",Self.frames.map { $0.0 }),
+            keys("contentsRect",Self.frames.map { $0.0 }),
             keys("position",Self.frames.map { $0.1 }),
             keys("transform",Self.frames.map { $0.2 }),
             keys("opacity",Self.frames.map { $0.3 })
@@ -88,7 +108,8 @@ final class SleepMarks {
             let glyph = CALayer()
             glyph.bounds = CGRect(x:0,y:0,width:16,height:16)
             glyph.contentsScale = 4
-            glyph.contents = Self.frames[0].0
+            glyph.contents = Self.atlas
+            glyph.contentsRect = Self.frames[0].0.rectValue
             glyph.opacity = 0
             group.addSublayer(glyph)
             cycle.beginTime = glyph.convertTime(now,from:nil) - (phase+Double(i)/3)*duration
