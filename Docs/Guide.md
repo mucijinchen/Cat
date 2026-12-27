@@ -16,7 +16,7 @@
 2. 推出磁盘映像，从「应用程序」打开 Cat。也可下载 [Mac ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.zip)，解压后将 Cat 移到「应用程序」。
 3. 点击菜单栏猫脸，选择「试玩场」「选择宠物」或「设置」。要暂时隐藏宠物，选择「暂停并恢复系统指针」。
 
-Mac 版使用本地临时签名，未经 Apple 公证。如果系统阻止打开，请先[核对下载文件](#校验下载文件)，并阅读 [Apple 的说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。仅在确认来源可信后，再到「系统设置 → 隐私与安全性」查看 Cat 对应的选项。
+Mac 版使用本地临时签名，未经 Apple 公证。如果系统阻止打开，请参阅 [Apple 的说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。仅在确认来源可信后，再到「系统设置 → 隐私与安全性」查看 Cat 对应的选项。
 
 ### Windows
 
@@ -26,7 +26,7 @@ Mac 版使用本地临时签名，未经 Apple 公证。如果系统阻止打开
 - **便携版**　下载 [Windows ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip)，完整解压到新目录，打开其中的 `Cat` 文件夹，运行 `Cat.exe`。请保留旁边的 `WebView2Loader.dll` 和 `web` 文件夹。
 - **托盘操作**　左击任务栏通知区域的猫脸打开试玩场，右击可以换宠物、暂停、打开设置或退出。
 
-安装包和应用均未签名，Windows 可能提示未知发布者。请确认下载来源并[核对文件](#校验下载文件)。如提示缺少 WebView2，请安装 [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。运行 Cat 无需 Node.js。
+安装包和应用均未签名，Windows 可能提示未知发布者。如提示缺少 WebView2，请安装 [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。运行 Cat 无需 Node.js。
 
 ## 和宠物互动
 
@@ -105,24 +105,6 @@ open -a Cat --args -CatUseAppKitSpaces YES
 ```
 
 Windows 渲染异常时，请从托盘菜单选择「重新加载出错的页面」。如缺少运行时或无法启动，参见 [Windows 排查指南](../Windows/README.md)。
-
-### 校验下载文件
-
-在下载目录中运行对应命令。若使用 ZIP，请把文件名换成实际下载的压缩包名。将结果与**同一版本**的 `SHA256SUMS.txt` 中同名文件的值逐字核对。不一致时请勿运行。
-
-[最新校验清单](https://github.com/mucijinchen/Cat/releases/latest/download/SHA256SUMS.txt) · [查找旧版本清单](https://github.com/mucijinchen/Cat/releases)
-
-**Mac 终端**
-
-```sh
-shasum -a 256 Cat.dmg
-```
-
-**Windows PowerShell**
-
-```powershell
-Get-FileHash .\Cat-Windows-x64-Setup.exe -Algorithm SHA256
-```
 
 ## 更新与隐私
 

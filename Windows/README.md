@@ -13,7 +13,7 @@ Cat 会跟着鼠标走，滚动时翻身，停下来就打盹。支持 Windows 1
 | 安装版 | 运行 `Cat-Windows-x64-Setup.exe`。向导会为当前用户安装，可选桌面快捷方式。完成后从开始菜单打开 Cat。 |
 | 便携版 | 将整个 ZIP 解压到新文件夹，打开 `Cat` 目录，运行 `Cat.exe`。保留旁边的 `WebView2Loader.dll` 和 `web` 文件夹。 |
 
-安装包与应用均未签名。若系统提示未知发布者，请先确认来源，并对照[对应版本](https://github.com/mucijinchen/Cat/releases)的 `SHA256SUMS.txt` 校验文件。提示缺少 WebView2 时，请安装 [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+安装包与应用均未签名，Windows 可能提示未知发布者。提示缺少 WebView2 时，请安装 [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 ## 使用
 
@@ -68,7 +68,7 @@ Cat 用 Windows Raw Input 接收鼠标事件，不安装全局鼠标钩子，也
 
 ## 构建和验证
 
-从项目根目录执行。需要 Zig 0.14.1、Node.js 24、Python 3 和 curl。将 zig 加入 PATH 或设置 ZIG 为编译器的绝对路径。首次构建需联网下载微软 WebView2 SDK 1.0.3537.50，构建脚本校验 SDK 和原版动画文件。
+从项目根目录执行。需要 Zig 0.14.1、Node.js 24、Python 3 和 curl。将 zig 加入 PATH 或设置 ZIG 为编译器的绝对路径。首次构建需联网下载微软 WebView2 SDK 1.0.3537.50。
 
 ```sh
 node Windows/test.cjs
@@ -103,4 +103,4 @@ Get-Content .\selfcheck.txt
 
 输出为 `dist/Cat-Windows-x64-Setup.exe`。安装目录为 `%LOCALAPPDATA%\Programs\Cat`。安装程序不写入开机启动项，桌面快捷方式可选。
 
-[GitHub Actions](https://github.com/mucijinchen/Cat/actions/workflows/windows-test.yml) 在临时 Windows 环境编译并验证便携版，校验 Inno Setup 编译器后用刚刚测试的 ZIP 生成安装包。安装、自检、运行时阻止覆盖、重装修复、卸载及偏好保留测试通过后，工作流提供同一提交的安装包和便携版。
+[GitHub Actions](https://github.com/mucijinchen/Cat/actions/workflows/windows-test.yml) 在临时 Windows 环境编译并验证便携版，再用通过测试的 ZIP 生成安装包。安装、自检、运行时阻止覆盖、重装修复、卸载及偏好保留测试通过后，工作流提供同一提交的安装包和便携版。

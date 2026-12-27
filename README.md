@@ -8,7 +8,7 @@
 
 [![下载 macOS 版 DMG](Docs/Assets/download-mac.svg)](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.dmg "下载 Cat.dmg") [![下载 Windows 版 EXE](Docs/Assets/download-windows.svg)](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64-Setup.exe "下载 Windows x64 安装包")
 
-[安装指南](Docs/Guide.md) · [所有版本](https://github.com/mucijinchen/Cat/releases) · [文件校验](Docs/Guide.md#校验下载文件) · [English](Docs/English.md)
+[安装指南](Docs/Guide.md) · [所有版本](https://github.com/mucijinchen/Cat/releases) · [English](Docs/English.md)
 
 ![黑猫散步、橘猫翻滚、暹罗猫打盹](Docs/Screenshots/demo.gif)
 

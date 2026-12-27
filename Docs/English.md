@@ -8,7 +8,7 @@ Move your pointer and a little cat trots after it. Scroll to make it roll. Stop 
 
 [![Download the macOS disk image](Assets/download-mac.svg)](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.dmg) [![Download the Windows x64 installer](Assets/download-windows.svg)](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64-Setup.exe)
 
-[简体中文](../README.md) · [All releases](https://github.com/mucijinchen/Cat/releases) · [SHA-256 checksums](https://github.com/mucijinchen/Cat/releases/latest/download/SHA256SUMS.txt)
+[简体中文](../README.md) · [All releases](https://github.com/mucijinchen/Cat/releases)
 
 ![A black cat walking, a tabby rolling and a Siamese cat asleep](Screenshots/demo.gif)
 
@@ -24,7 +24,7 @@ Cat has **12 pets and 66 looks**, including cats, dogs, spiders, a rabbit and a 
 2. Quit any running copy. Open the disk image, drag **Cat** to **Applications**, eject the image and launch Cat from **Applications**.
 3. Click the cat in the menu bar and choose **试玩场** to open the playground. If you move the app to another folder, turn off **登录时自动启动** in the old copy first. Turn it back on in the new one.
 
-The Mac build is ad hoc signed and has not been notarized by Apple. If macOS blocks it, check your download against the SHA-256 file for the same release and review [Apple’s guidance](https://support.apple.com/guide/mac-help/mh40616/mac).
+The Mac build is ad hoc signed and has not been notarized by Apple. If macOS blocks it, see [Apple’s guidance](https://support.apple.com/guide/mac-help/mh40616/mac).
 
 ### Windows
 
@@ -32,7 +32,7 @@ The Mac build is ad hoc signed and has not been notarized by Apple. If macOS blo
 2. For a [portable copy](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip), extract the entire archive into a new folder. Run `Cat.exe` inside **Cat** and keep `WebView2Loader.dll` and the `web` folder alongside it. If prompted, install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 3. Click the cat in the system tray to open the playground. Right-click for settings, pause or quit. Closing the panel leaves the pet running.
 
-The Windows app and installer are unsigned. Check the download source and the checksum for your version. To uninstall, quit Cat and remove it under **Settings → Apps**. Your pet preferences are kept.
+The Windows app and installer are unsigned. To uninstall, quit Cat and remove it under **Settings → Apps**. Your pet preferences are kept.
 
 ## Menu guide
 
