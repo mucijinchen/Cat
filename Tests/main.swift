@@ -128,11 +128,16 @@ do {
     let group = host.layer?.sublayers?.first
     let strokes = group?.sublayers ?? []
     let animations = strokes.compactMap { $0.animation(forKey:"rise") as? CAAnimationGroup }
-    check(animations.count == 6 && animations.allSatisfy {
-        $0.duration == 3.6 && $0.animations?.count == 3 && $0.preferredFrameRateRange.preferred == 120
+    check(animations.count == 3 && animations.allSatisfy {
+        $0.duration == 3.6 && $0.animations?.count == 4 && $0.preferredFrameRateRange.preferred == 120
     },"三个睡眠符号与描边使用真实睡眠周期")
-    check(animations.count == 6 && abs(animations[0].beginTime-animations[2].beginTime-1.2)<0.0001,
+    check(animations.count == 3 && abs(animations[0].beginTime-animations[1].beginTime-1.2)<0.0001,
           "三个睡眠符号相隔三分之一个周期")
+    let sequence = animations.first?.animations?.first as? CAKeyframeAnimation
+    let tiles = sequence?.values as? [CGImage] ?? []
+    check(tiles.count == 61 && sequence?.calculationMode == .discrete &&
+          tiles.allSatisfy { $0.width == 64 && $0.height == 64 },
+          "睡眠符号共享小纹理，描边和笔画一次合成")
     let anchor = animations.first?.beginTime
     sleep.update("sleep 320 204 0.7 0.26 3.6 0.9 0",in:host,hz:120)
     check(group?.position.x == 320 && group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,

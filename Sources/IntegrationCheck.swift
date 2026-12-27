@@ -489,7 +489,7 @@ extension CatApp {
             await wait(4.0)
             w.send("audit.phase='睡眠'")
             // The web canvas now paints just the sleeping body. Sample
-            // actual interpolated paths of the three native marks and
+            // actual interpolated positions of the three marks with
             // their outlines, not the clock or a count of CA messages.
             var priorMarks = [CGPoint](), changes = 0
             let startSleep = CACurrentMediaTime()
@@ -497,13 +497,12 @@ extension CatApp {
                 await wait(0.025)
                 let groups = w.superview?.layer?.sublayers ?? []
                 let paths = groups.flatMap { $0.sublayers ?? [] }.compactMap { layer -> CGPoint? in
-                    guard let stroke = layer as? CAShapeLayer,
-                          stroke.animation(forKey:"rise") != nil,
-                          let live = stroke.presentation() else { return nil }
-                    return live.path?.currentPoint
+                    guard layer.animation(forKey:"rise") != nil,
+                          let live = layer.presentation(), live.contents != nil else { return nil }
+                    return live.position
                 }
-                if paths.count == 6 {
-                    if priorMarks.count == 6 && paths != priorMarks { changes += 1 }
+                if paths.count == 3 {
+                    if priorMarks.count == 3 && paths != priorMarks { changes += 1 }
                     priorMarks = paths
                 }
             }
