@@ -123,6 +123,7 @@
         let url;
         try { url = image.toDataURL(); } catch { return false; }
         if (!url.startsWith('data:image/png;base64,')) return false;
+        spin.lastQueued = seconds;
         report(['spin',seconds,p.originX,p.originY,ratio,url.slice(url.indexOf(',')+1)].join(' '));
         return true;
     }
@@ -143,10 +144,12 @@
         }
         // A long suspension can exceed the native watchdog. Re-arm the
         // same timeline so the rest of the clip does not lose playback.
-        const resume = now-spin.last >= 250;
+        const elapsed = (now-spin.start)/1000;
+        // A long WebKit interruption need not tear down poses the
+        // compositor is still playing. Re-arm only an exhausted timeline.
+        const resume = now-spin.last >= 250 && elapsed >= (spin.lastQueued ?? 0);
         if (resume) anchorSpin(now);
         spin.last = now;
-        const elapsed = (now-spin.start)/1000;
         const length = CatClips.clips.spinFall.duration;
         if (!spin.preview || (!spin.windup && elapsed < 0.2) || elapsed >= length) {
             if (!sendPose(canvas,elapsed,p)) stopSpin();
@@ -155,8 +158,17 @@
         // Protect the first 200 ms with the mirrored poses. The rest of
         // the clip is deterministic and can use the high-refresh grid.
         const hz = spin.hz;
-        const ahead = spin.windup ? .05+elapsed*.75 : (elapsed-.2)*.75;
-        const limit = Math.min(length-.001,elapsed+Math.min(.18,ahead));
+        // Several late callbacks can follow a Space transition. Refill
+        // gradually and retain original deadlines. Large canvases keep
+        // a shorter horizon to cap both memory and encoding work.
+        // RGBA rows can have alignment padding. Leave a slot for the
+        // frame arriving between display ticks. The native queue checks
+        // the exact decoded byte count independently.
+        const bytes = Math.ceil(canvas.width/16)*64*canvas.height;
+        const count = Math.max(1,Math.floor(48*1024*1024/bytes)-1);
+        const horizon = Math.min(.4,count/hz);
+        const ahead = spin.windup ? .05+elapsed*.55 : (elapsed-.2)*.75;
+        const limit = Math.min(length-.001,elapsed+Math.min(horizon,ahead));
         const buffer = spin.buffer;
         if (buffer.width !== canvas.width) buffer.width = canvas.width;
         if (buffer.height !== canvas.height) buffer.height = canvas.height;
@@ -183,8 +195,10 @@
         }
         // WebKit can deliver 60 callbacks/s on a 120 Hz screen. Keep
         // startup at 60 Hz to cover the first 50 ms in one small batch.
-        // A larger canvas costs more per PNG, so refill it more gradually.
-        const budget = !spin.small ? 2 : hz > 60 ? 4 : 3;
+        // Larger bitmaps normally take at most two PNGs per callback.
+        // Restore one more if consecutive interruptions drain the queue.
+        const low = elapsed>.4 && spin.lastQueued-elapsed < .10;
+        const budget = spin.small ? (hz>60 ? 4 : 3) : (low ? 3 : 2);
         while (spin.windup && spin.index < spin.windup.length &&
                 (spin.index+1)/60 <= limit && sent < budget) {
             const pose = spin.windup[spin.index++];

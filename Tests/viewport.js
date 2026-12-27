@@ -581,7 +581,7 @@ for (const rate of [60,120]) {
     const end=d.run('performance.now()')-start;
     assert.ok(end>=3560 && end<=3610);
     assert.equal(d.run('fallCalls'),1);
-    assert.ok(ahead>=160 && ahead<=181);
+    assert.ok(ahead>=380 && ahead<=400.01);
     assert.ok(lastSent<3.6 && lastSent>3.58);
     assert.equal(d.w.desktopSpin.active(),false);
 }
@@ -617,8 +617,10 @@ for (const [peak,raf,scale,hz] of [[120,60,.64,120],[120,120,.64,120],
             ms=152;
         }
         current=d.tick(ms);
-        assert.ok(phases.length-before<=(scale>1?2:hz>60?4:3));
-        assert.ok(phases.at(-1)*1000-age()<=180.01 && age()<3650);
+        const low=age()>400 && phases[before-1]*1000-age()<100.01;
+        const budget=scale>1?(low?3:2):(hz>60?4:3);
+        assert.ok(phases.length-before<=budget);
+        assert.ok(phases.at(-1)*1000-age()<=400.01 && age()<3650);
     }
     for(const msg of d.messages) if(/^spin [0-9]/.test(msg)) stamps.push(Number(msg.split(' ')[1]));
     assert.equal(stamps.length,phases.length);
@@ -637,6 +639,63 @@ for (const [peak,raf,scale,hz] of [[120,60,.64,120],[120,120,.64,120],
     assert.equal(d.w.desktopSpin.active(),false);
 }
 console.log('PASS independent 60/90/120 Hz spin poses, size budget, display change and bounded refill');
+// Intervals recorded during a desktop change overlapping the deliberate
+// 152 ms interruption. A single blocked callback is not the worst case.
+for (const hz of [60,90,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=hz;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.input(400,300);d.tick();
+    d.run("let hits=0;sound.change=s=>{if(s==='spinFall')hits++};cat.trigger('spinFall')");
+    let p=d.tick();
+    const start=d.run('performance.now()');
+    const age=()=>d.run('performance.now()')-start;
+    const ahead=()=>Number(d.messages.filter(m=>/^spin [0-9]/.test(m)).at(-1).split(' ')[1])*1000-age();
+    while(age()<1270)p=d.tick();
+    for(const ms of [19,16,16,18,19,20,16,16,20,18,26,24,31,39,24,16,34,184,
+                     36,88,20,26,52,30,42,112,22,76,39,21,21,21,23,21]) {
+        assert.ok(ahead()>ms,[hz,ms,ahead()].join('/'));
+        p=d.tick(ms);
+        if(age()<3200)assert.ok(Math.abs(p.pose.eyes.phase*3600/(6*Math.PI)-age())<.01);
+    }
+    while(age()<2860) p=d.tick();
+    assert.ok(ahead()>330);
+    d.hide();
+    p=d.showAfter(320);
+    assert.equal(d.messages.filter(m=>m.startsWith('spin begin ')).length,1);
+    assert.equal(d.run('hits'),1);
+    assert.ok(p.state==='spinFall' && ahead()>0);
+    const stamps=d.messages.filter(m=>/^spin [0-9]/.test(m)).map(m=>Number(m.split(' ')[1]));
+    assert.ok(stamps.every((t,i)=>!i || (t>stamps[i-1] && t-stamps[i-1]<.026)));
+    d.w.muciStop();
+    assert.equal(d.w.desktopSpin.active(),false);
+}
+console.log('PASS burst of late callbacks during a Space change and 320 ms hidden with scheduled poses');
+// The largest animals use more backing pixels than a standard cat.
+for (const [coat,scale] of [['black',1.4],['mainecoon',1.54],['tarantula',1.68]]) {
+    const d=desktop();
+    d.w.document.hidden=false;d.w.muciDisplayHz=120;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.w.input(400,300,coat,scale,'',0,0);d.tick();
+    d.run("cat.trigger('spinFall')");d.tick();
+    const start=d.run('performance.now()');
+    const age=()=>d.run('performance.now()')-start;
+    const frames=()=>d.messages.filter(m=>/^spin [0-9]/.test(m)).map(m=>Number(m.split(' ')[1])*1000);
+    const bytes=Math.ceil(d.canvas.width/16)*64*d.canvas.height;
+    while(age()<1580)d.tick();
+    for(const ms of [184,36,88,20,26,52,30,42,112,22,76,39,21,21,21,23,21]) {
+        const before=frames();
+        assert.ok(before.at(-1)-age()>ms,[coat,ms,before.at(-1)-age()].join('/'));
+        const count=before.filter(t=>t>age()).length;
+        assert.ok(count*bytes<=48*1024*1024);
+        d.tick(ms);
+        assert.ok(frames().length-before.length<=3);
+    }
+    const times=frames();
+    assert.ok(times.every((t,i)=>!i || (t>times[i-1] && t-times[i-1]<17)));
+}
+console.log('PASS largest 2x pets retain queued poses within 48 MiB through a burst of late frames');
 // The original clip's eye phase is an independent probe of simulated
 // time. A hidden view, a disabled preview or a settings edit must not lose
 // clip time, queue a second sound, or feed live gestures to the preview.

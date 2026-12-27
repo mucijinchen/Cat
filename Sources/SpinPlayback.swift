@@ -116,8 +116,9 @@ final class SpinPlayback {
         frames.append(Frame(time:time,size:size,image:image))
         // Keep the next due frame even if an oversized preview would
         // exceed our maximum decoded footprint. Drop farthest predictions.
-        // 180 ms of 120 Hz motion needs 22 images plus handoff room.
-        while frames.count > 24 || frames.reduce(0, { $0 + $1.image.bytesPerRow * $1.image.height }) > 48*1024*1024 {
+        // 400 ms at 120 Hz needs 48 images plus handoff room. The
+        // decoded byte cap still takes precedence for large surfaces.
+        while frames.count > 52 || frames.reduce(0, { $0 + $1.image.bytesPerRow * $1.image.height }) > 48*1024*1024 {
             frames.removeLast()
         }
         display(web,now:clock())
@@ -125,14 +126,25 @@ final class SpinPlayback {
 
     func display(_ web:NSView,now:Double) {
         guard start != nil else { return }
-        if now-lastArrival > 0.30 { stop(web); return }
+        // After a missed heartbeat, finish real queued poses before
+        // restoring WebKit. Explicit stops still remove the layer at once.
+        let silence = now - lastArrival
+        if silence > 0.50 || (silence > 0.30 && now > (frames.last?.time ?? lastShown) + 0.02) {
+            stop(web)
+            return
+        }
         guard let host = web.superview?.layer, let layer = web.layer else { return }
         let index = frames.lastIndex(where: { $0.time <= now })
         // The final one or two poses extend a previous batch by less than
         // 35 ms. Send them before the batch expires, even if no new pose is
         // due on this tick. A delayed UI callback must not strand the tail.
-        let extending = scheduledUntil > 0 && scheduledUntil - now < 0.10 &&
-            (frames.last?.time ?? 0) > scheduledUntil
+        let tail = frames.last?.time ?? 0
+        // Use a longer refill deadline while enough poses are ready.
+        // Do not shorten it to 100 ms just because WebKit has stopped
+        // supplying images and the buffered span is shrinking.
+        let refill = tail - now > 0.20 ? 0.20 : 0.10
+        let extending = scheduledUntil > 0 && scheduledUntil - now < refill &&
+            tail > scheduledUntil
         // A new batch can arrive between display ticks. Schedule it even
         // when the due model frame has not changed yet.
         let ready = (frames.last?.time ?? now) - now > 0.020

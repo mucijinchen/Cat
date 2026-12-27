@@ -159,6 +159,23 @@ do {
           (11...21).allSatisfy { i in times.contains { abs($0-Double(i)/120)<1e-6 } },
           "高刷合成器按原时间收到完整预绘队列，末帧不被截断")
     spin.stop(web)
+    for cancel in [false,true] {
+        spin.accept("spin begin 0 1000500 120",in:web)
+        for i in 0...48 { spin.accept("spin \(Double(i)/120) 10 20 1 \(png)",in:web) }
+        spin.display(web,now:now+progress+0.17)
+        let batch = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
+        let offset: Double = (batch?.beginTime ?? 0) - now - progress
+        let duration: Double = batch?.duration ?? 0
+        let tail: Double = offset + (batch?.keyTimes?.last?.doubleValue ?? 0) * duration
+        check(abs(tail-0.4) < 0.00001, "提前交给系统的末帧保持原始显示时间")
+        spin.display(web,now:now+progress+0.32)
+        check(surface?.superlayer != nil && web.layer?.opacity == 0,
+              "短暂失去网页回调时继续播放已有姿势")
+        if cancel { spin.stop(web) }
+        else { spin.display(web,now:now+progress+0.45) }
+        check(surface?.superlayer == nil && surface?.contents == nil && web.layer?.opacity == 1,
+              cancel ? "明确取消时立即卸下未播放的姿势" : "预绘耗尽后自动回退并释放图像")
+    }
     for anchor in ["spin begin nan 1000500","spin begin -1 1000500","spin begin 1 inf",
                    "spin begin 0 1000500 0","spin begin 0 1000500 121","spin begin 0 1000500 nan"] {
         spin.accept(anchor,in:web)
