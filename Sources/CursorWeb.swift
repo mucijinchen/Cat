@@ -102,8 +102,8 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { extra == "classic" ? super.hitTest(point) : nil }
+    override var acceptsFirstResponder: Bool { extra == "classic" }
 
     fileprivate func receive(_ body: Any) {
         // Upstream sends 'ready' before the last declarations in desktop.js.
@@ -206,6 +206,7 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         let current = generation
         let surface: String
         switch extra {
+        case "classic": surface = "typeof window.muciClassic?.configure === 'function'"
         case "play": surface = "typeof window.muciPlay?.configure === 'function' && typeof window.muciPlay?.visible === 'function'"
         case "sheet": surface = "typeof muciSheet === 'function' && typeof muciOverview === 'function'"
         default: surface = "typeof desktopOptions === 'function' && typeof muciStop === 'function' && typeof pinBall === 'function'"
@@ -259,6 +260,7 @@ private struct RendererOptions: Encodable {
     let sensitivity: CGFloat
     let petting, reduced, debug, outlineBlack: Bool
     let off: [String]
+    let replaceArrow: Bool
     let mark: CursorMark
     let ink: [String:String]
     let stripes: [String:CatStripe]
@@ -292,7 +294,7 @@ extension CatConfig {
             audio: soundEnabled && volume > 0, volume: volume, test: test, rest: rest,
             speed: speed, distance: distance, chase: chase, sensitivity: sensitivity,
             petting: petting, reduced: reduced, debug: debug, outlineBlack: outlineBlack,
-            off: disabledActions, mark: mark, ink: ink, stripes: stripes
+            off: disabledActions, replaceArrow: replaceArrow, mark: mark, ink: ink, stripes: stripes
         ))
     }
 }

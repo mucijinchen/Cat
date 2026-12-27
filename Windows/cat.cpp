@@ -262,13 +262,52 @@ void sample(PCWSTR action,int dx,int dy){
   (p.x-r.left)*96.0/dpi,(p.y-r.top)*96.0/dpi,action,dx,dy,(int)change,viewport);
  desk.send(m);
 }
-// Inspect only the shared Windows wait cursors. Never install, hide or move a
-// cursor. A shape change need not produce a mouse-motion event.
+// Inspect only the shared Windows shapes. Avoid altering the cursor
+// scheme or sending input. Use Magnification only when explicitly enabled.
+struct CursorLease {
+ using Init=BOOL(WINAPI*)();
+ using Show=BOOL(WINAPI*)(BOOL);
+ HMODULE api=nullptr;
+ Init finish=nullptr;
+ Show show=nullptr;
+ bool tried=false,hidden=false;
+ ULONGLONG deadline=0;
+ void update(bool eligible){
+  if(!eligible||GetTickCount64()>=deadline){
+   if(hidden&&show(TRUE))hidden=false;
+   return;
+  }
+  if(!tried){
+   tried=true;
+   api=LoadLibraryExW(L"Magnification.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+   if(!api)return;
+   auto start=(Init)GetProcAddress(api,"MagInitialize");
+   auto end=(Init)GetProcAddress(api,"MagUninitialize");
+   auto apply=(Show)GetProcAddress(api,"MagShowSystemCursor");
+   if(start&&end&&apply&&start()){show=apply;finish=end;}
+  }
+  if(show&&!hidden)hidden=show(FALSE)!=FALSE;
+ }
+ void release(){deadline=0;update(false);}
+ void stop(){
+  release();
+  if(finish)finish();
+  if(api)FreeLibrary(api);
+ }
+} arrow;
+bool cursorText=false;
 void sampleBusy(){
- if(testing||!active||locked||!desk.ready)return;
+ if(testing||!active||locked||!desk.ready){arrow.release();return;}
  CURSORINFO info{};info.cbSize=sizeof(info);
- bool busy=GetCursorInfo(&info)&&info.flags==CURSOR_SHOWING&&info.hCursor&&
-   (info.hCursor==LoadCursorW(nullptr,IDC_WAIT)||info.hCursor==LoadCursorW(nullptr,IDC_APPSTARTING));
+ bool known=GetCursorInfo(&info)&&info.hCursor&&(info.flags==CURSOR_SHOWING||(arrow.hidden&&!info.flags));
+ bool busy=known&&(info.hCursor==LoadCursorW(nullptr,IDC_WAIT)||info.hCursor==LoadCursorW(nullptr,IDC_APPSTARTING));
+ bool text=known&&info.hCursor==LoadCursorW(nullptr,IDC_IBEAM);
+ arrow.update(known&&!paused&&!menuOpen&&!dialogOpen&&IsWindowVisible(desk.h)&&
+              info.hCursor==LoadCursorW(nullptr,IDC_ARROW));
+ if(text!=cursorText){
+  cursorText=text;
+  desk.send(text?L"{\"textCursor\":true}":L"{\"textCursor\":false}");
+ }
  if(busy==cursorBusy)return;
  cursorBusy=busy;
  desk.send(busy?L"{\"busy\":true}":L"{\"busy\":false}");
@@ -309,7 +348,8 @@ bool passive(){
 }
 void setActive(bool on){
  if(active==on)return;
- active=on;cursorBusy=false;
+ active=on;cursorBusy=false;cursorText=false;
+ if(!on)arrow.release();
  leftButton={};
  if(on&&!passive()){PostQuitMessage(1);return;}
  if(!on)ShowWindow(desk.h,SW_HIDE);
@@ -432,6 +472,11 @@ void message(bool main,PCWSTR s){
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(!enabled||paused)for(auto& channel:channels)channel.stop();
    setActive(on);
+  }else if(!lstrcmpW(s,L"cursor:true")&&!testing&&active&&!locked&&!paused){
+   arrow.deadline=GetTickCount64()+600;
+   sampleBusy();
+  }else if(!lstrcmpW(s,L"cursor:false")){
+   arrow.release();
   }else if(!wcsncmp(s,L"fps:",4)){
    StringCchPrintfW(tray.szTip,128,L"Cat · %.96s",s+4);
    if(trayPresent)updateIcon(false);
@@ -439,8 +484,8 @@ void message(bool main,PCWSTR s){
   else if(!lstrcmpW(s,L"available")||!lstrcmpW(s,L"newer")||!lstrcmpW(s,L"current")||!lstrcmpW(s,L"offline"))
    PostMessageW(desk.h,INFO,*s,0);
  }else{
-  if(!wcsncmp(s,L"settings:",9)&&wcslen(s)<400){
-   wchar_t m[450];StringCchPrintfW(m,450,L"{\"settings\":%s}",s+9);desk.send(m);
+  if(!wcsncmp(s,L"settings:",9)&&wcslen(s)<4096){
+   wchar_t m[4140];StringCchPrintfW(m,4140,L"{\"settings\":%s}",s+9);desk.send(m);
   }else if(!wcsncmp(s,L"markPreview:",12)&&wcslen(s)<48){
    wchar_t m[80];StringCchPrintfW(m,80,L"{\"markPreview\":%s}",s+12);desk.send(m);
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
@@ -885,6 +930,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ arrow.stop();
  if(stopSignal)SetEvent(stopSignal);
  ShowWindow(desk.h,SW_HIDE);
  for(auto& channel:channels)channel.stop();

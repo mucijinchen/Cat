@@ -407,9 +407,9 @@ Task { @MainActor in
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Before the plate is delivering images there is only one producer.
-        // Throttling this window early can skip updates between idle packets.
-        // Keep the original stream, reader and PTS across the handoff.
+        // Do not change producers or reconfigure the filter at handoff.
+        // A 12 ms floor skips a whole 120 Hz refresh just before or after
+        // a compositor transition. Drain each available window surface.
         config.minimumFrameInterval = .zero
         config.capturesAudio = false
         config.backgroundColor = CGColor.clear
@@ -421,29 +421,19 @@ Task { @MainActor in
         var handoff: DispatchSourceSignal?
         var bounded = false
         if paired {
-            // The driver signals once the paired plate has real, changing
-            // pixels. Only then reserve queue headroom for two readers.
+            // The driver signals after three changing plate samples.
+            // Only mark that event. Keep the same clock and all original
+            // PTSs, including the interval that straddles this handoff.
             signal(SIGUSR1, SIG_IGN)
             let ready = DispatchSource.makeSignalSource(signal:SIGUSR1, queue:.main)
             ready.setEventHandler {
-                Task { @MainActor in
-                    guard config.minimumFrameInterval == .zero else { return }
-                    config.minimumFrameInterval = CMTime(value:12, timescale:1000)
-                    do {
-                        try await stream.updateConfiguration(config)
-                        // Keep observing the same display clock. Once both
-                        // readers have images, match the app and the rim's
-                        // adaptive refresh range during costly transitions.
-                        // Do not force a 120 Hz floor on the whole desktop.
-                        link?.preferredFrameRateRange = CAFrameRateRange(
-                            minimum:min(hz,60),maximum:hz,preferred:hz)
-                        bounded = true
-                        report("paired interval-ms=12")
-                    } catch {
-                        report("STOP cannot pace paired capture")
-                        exit(3)
-                    }
-                }
+                guard !bounded else { report("STOP duplicate plate handoff"); exit(3) }
+                // Stop forcing 120 Hz system-wide once both image streams run.
+                // Request the same adaptive range as the desktop app.
+                link?.preferredFrameRateRange = CAFrameRateRange(
+                    minimum:min(hz,60),maximum:hz,preferred:hz)
+                bounded = true
+                report("paired interval-ms=0")
             }
             ready.resume()
             handoff = ready

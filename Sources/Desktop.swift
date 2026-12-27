@@ -1,6 +1,6 @@
 // CatCursor main.swift (MIT, 2026 CatCursor contributors). See Vendor/CatCursor.
 // Cat hosts the upstream desktop controller, leaving its status menu to App.swift.
-// System pointer remains in place. No cursor-hide calls or private frame-rate switches.
+// Default to a visible system arrow. Explicit replacement requires a live marker.
 import Cocoa
 import WebKit
 
@@ -214,6 +214,37 @@ final class DesktopController: NSObject {
   var dragging: Bool { gesture.dragging }
   private var longPress: Bool { gesture.holding }
   let mark = CursorMarker()
+  private let arrow = PointerLease()
+  private var overText = false, cursorBusy = false
+  private var nextShapeCheck = 0.0
+  private var shape = PointerShape.other
+  private let probe = CommandLine.arguments.contains("--measure")
+
+  private func updatePointer(force: Bool = false) {
+    let c = model.config, now = CACurrentMediaTime()
+    guard !testing, !probe, !paused, web.isReady, loginCheck == nil else {
+        arrow.release()
+        return
+    }
+    let replace = c.mark != .system && c.replaceArrow
+    if force || now >= nextShapeCheck {
+        nextShapeCheck = now + ((c.avoidText || replace) ? 1.0/30 : 0.1)
+        shape = (c.busyCursor || c.avoidText || replace) ? PointerShape.classify(.currentSystem) : .other
+        let text = c.avoidText && shape == .text && !gesture.pressed && !toyVisible
+        if text != overText {
+            overText = text
+            if text { arrow.release(); mark.clear() }
+            web.send("muciText(\(text))")
+        }
+        let busy = c.busyCursor && shape == .busy
+        if busy != cursorBusy {
+            cursorBusy = busy
+            web.send("muciBusy(\(busy))")
+        }
+    }
+    arrow.update(now, eligible: replace && drawn && shape == .arrow && !overText &&
+        mark.visible && panel.isVisible && panel.occlusionState.contains(.visible) && panel.isOnActiveSpace)
+  }
   private var timer: CADisplayLink?
   private var overlaySpace: OverlaySpace?
   private var visibilityCheck: DispatchWorkItem?
@@ -232,7 +263,7 @@ final class DesktopController: NSObject {
   private var sleeping: Bool { power.sleeping }
   private var locked = false, excluded = false, running = false
   private var confirmed = false
-  private var paused: Bool { !running || model.paused || sleeping || locked || excluded || model.insideLab }
+  private var paused: Bool { !running || model.paused || sleeping || locked || excluded || model.insideLab || model.picking }
   private var coat: String { model.config.choice }
   private var scale: Double { model.config.cursorScale }
   private let testing = CommandLine.arguments.contains("--self-check")
@@ -328,7 +359,7 @@ final class DesktopController: NSObject {
         d.updateFrameWatch()
         // The panel can return before WebKit reports visibility, without
         // a foreground app change (e.g. closing the launcher).
-        if window.occlusionState.contains(.visible) { d.protectFrames() }
+        if window.occlusionState.contains(.visible) { d.protectFrames() } else { d.arrow.release() }
     }
     watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in
       d.reconnect()
@@ -364,6 +395,8 @@ final class DesktopController: NSObject {
   private func syncOptions() {
     flushWheel()
     if model.config.mark == .system { mark.clear() }
+    if model.config.mark == .system || !model.config.replaceArrow { arrow.release() }
+    nextShapeCheck = 0
     if !model.config.enabled(.drag) && gesture.pressed && !gesture.onToy { cancelGesture() }
     if configuredCoat != coat || configuredScale != scale {
       if configuredCoat != coat || gesture.onToy { cancelGesture() }
@@ -484,6 +517,10 @@ final class DesktopController: NSObject {
   }
 
   func restore() {
+    arrow.release()
+    overText = false
+    cursorBusy = false
+    nextShapeCheck = 0
     cancelLoginCheck()
     stopMotion()
     lastFrameGuard = -Double.infinity
@@ -621,6 +658,7 @@ final class DesktopController: NSObject {
     leftPressed: Bool? = nil, downWindow: NSWindow? = nil, remap: Bool = false
   ) {
     guard web.isReady, !paused, loginCheck == nil else { return }
+    updatePointer(force: !action.isEmpty && model.config.avoidText)
     let p = eventPoint ?? NSEvent.mouseLocation
     let left = leftPressed ?? (NSEvent.pressedMouseButtons & 1 != 0)
     // Resume hit testing on button-up even if the pointer has not moved.
@@ -640,6 +678,7 @@ final class DesktopController: NSObject {
     if switched {
       flushWheel()
       stopMotion()
+      arrow.release()
       mark.clear()
       let movingAcrossDisplays = screen != nil && screen != frame
       screen = frame
@@ -657,14 +696,14 @@ final class DesktopController: NSObject {
       displayHz = spinRate(on:target)
       let dpr = target?.backingScaleFactor ?? panel.backingScaleFactor
       backingScale = dpr
-      if movingAcrossDisplays { prepare = "muciStop(); " }
+      if movingAcrossDisplays { prepare = "muciStop(); muciText(\(overText)); muciBusy(\(cursorBusy)); " }
       else if remap { prepare = "muciHideMark(); if(cat && lastMove) input(lastMove.x,lastMove.y,CatRig.coat,window.muciScale,'cancel',0,0); " }
       prepare += "window.muciDisplayHz=\(displayHz); window.muciExpectedViewport=" + ScreenMap.viewport(for:frame,backingScale:dpr) + "; "
     }
     if gesture.pressed && (action == "left" || action == "auxiliary") { cancelGesture() }
     let hit = action == "left" ? target(at:p,window:downWindow) : .pointer
     let wasDragging = gesture.dragging
-    let commands = gesture.commands(action, at:p, down:left, now:CACurrentMediaTime(),
+    let commands = gesture.commands(overText ? "" : action, at:p, down:left, now:CACurrentMediaTime(),
                                     hit:hit, allowDrag:model.config.enabled(.drag),
                                     temporary:model.config.dragBall && !toyVisible)
     guard switched || p != previous || !commands.isEmpty else { return }
@@ -792,9 +831,15 @@ final class DesktopController: NSObject {
 
   private func received(_ info:String) {
     guard !paused, web.isReady else { return }
-    if info.hasPrefix("mark ") {
-      if model.config.mark == .system || info == "mark off" { mark.clear() }
-      else if let screen, let point = previous { mark.accept(info, at:point, in:screen, view:web.superview) }
+    if info == "cursor live" {
+      if !testing && !probe && model.config.replaceArrow && mark.visible { arrow.renew(CACurrentMediaTime()) }
+    } else if info == "cursor off" { arrow.release() }
+    else if info.hasPrefix("mark ") {
+      if model.config.mark == .system || overText || info == "mark off" { arrow.release(); mark.clear() }
+      else if let screen, let point = previous {
+        mark.accept(info, at:point, in:screen, view:web.superview)
+        if !mark.visible { arrow.release() }
+      }
     } else if info == "pace" {
       frameCheck.schedule(deadline:.now() + .milliseconds(22),leeway:.milliseconds(1))
     } else if info.hasPrefix("spin ") {

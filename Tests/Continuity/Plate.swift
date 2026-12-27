@@ -50,6 +50,9 @@ private let ticksToMS:Double = {
 // Only non-image aggregate timing and a changing sequence number leave this process.
 final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
     let queue=DispatchQueue(label:"plate.video",qos:.userInteractive)
+    // The ScreenCaptureKit delivery queue must stay free while the GPU
+    // finishes writing the cropped IOSurface. Read it in order on video.
+    let delivery=DispatchQueue(label:"plate.delivery",qos:.userInteractive)
     let rect:CGRect
     private var serial=0,signature: UInt64=0
     private var lastReference = -1, reference = 0
@@ -76,8 +79,11 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async { [weak self] in self?.fail("display capture interrupted") }
     }
     func stream(_ stream:SCStream, didOutputSampleBuffer sampleBuffer:CMSampleBuffer, of type:SCStreamOutputType) {
-        guard !requestedStop else {return}
         let arrival=ms()
+        queue.async { [self] in receive(sampleBuffer,type,arrival) }
+    }
+    private func receive(_ sampleBuffer:CMSampleBuffer,_ type:SCStreamOutputType,_ arrival:Double) {
+        guard !requestedStop else {return}
         guard type == .screen, sampleBuffer.isValid,
               let info=(CMSampleBufferGetSampleAttachmentsArray(sampleBuffer,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]])?.first,
               let status=info[.status] as? Int else {fail("invalid screen packet");return}
@@ -129,7 +135,8 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         if rows.count>=3 && serial==3 && rows[rows.count-2].serial<3 {log("pixels ready")}
     }
     func end()->String? {
-        queue.sync {
+        delivery.sync {}
+        return queue.sync {
             requestedStop=true
             for r in rows {
                 print(r.arrived,"reference",r.t,r.reference)
@@ -436,9 +443,9 @@ DispatchQueue.main.async {
             // An exact 1/60 s minimum can reject the second refresh
             // when a 120 Hz display timestamps it fractionally early.
             // Leave 1.67 ms of margin below 1/60 second. Using a
-            // different period from the 12 ms independent reader also
-            // keeps the two queues from staying in lockstep. At 15 ms,
-            // eight surfaces cover 120 ms. Exercise the 116 ms stall.
+            // dedicated delivery queue prevents synchronizing the plate
+            // with the unthrottled window. Retain room for the 116 ms
+            // reader stall at the 60 Hz plate cadence.
             config.minimumFrameInterval=CMTime(value:15,timescale:1000)
             config.capturesAudio=false
             config.showsCursor=false
@@ -448,7 +455,7 @@ DispatchQueue.main.async {
                 finish("invalid display crop");return
             }
             let stream=SCStream(filter:filter,configuration:config,delegate:inputReader)
-            try stream.addStreamOutput(inputReader,type:.screen,sampleHandlerQueue:inputReader.queue)
+            try stream.addStreamOutput(inputReader,type:.screen,sampleHandlerQueue:inputReader.delivery)
             // Finish display discovery and register the output while
             // the window reader is still preparing. Do not start capture
             // until the panel has settled and the same pet is delivering

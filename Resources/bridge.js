@@ -63,6 +63,7 @@
     }
     // Preview a coat even when the desktop is paused or displaying a different
     // species. Render into an independent surface and cache only the last PNG.
+    window.muciPaintMark = paintMark;
     let previewKey, previewPNG;
     window.muciMarkPreview = (coat,baseScale,mark,colour,dpr) => {
         if (typeof PawPrints === 'undefined' || !Object.hasOwn(CatRig.COATS,coat)
@@ -82,8 +83,25 @@
         return previewPNG;
     };
     let mark = 'system', colour, layer, key, pressTime = -Infinity;
+    // Renew a short lease only after a complete marker, never merely
+    // because a preference is set. Native hosts restore the arrow on expiry.
+    let takeover = false, pulseAt = -Infinity;
+    function pulse(now) {
+        if (!takeover || now-pulseAt < 150 || document.hidden === true) return;
+        pulseAt = now;
+        if (window.muciNativeMarker) muciPostStatus('cursor live');
+        else window.catHost?.send('cursor',true);
+    }
+    function release() {
+        if (pulseAt === -Infinity) return;
+        pulseAt = -Infinity;
+        if (window.muciNativeMarker) muciPostStatus('cursor off');
+        else window.catHost?.send('cursor',false);
+    }
+    document.addEventListener?.('visibilitychange', () => { if (document.hidden) release(); });
     window.muciPressed = t => { pressTime = t; };
     window.muciHideMark = () => {
+        release();
         if (layer) layer.hidden = true;
         if (window.muciNativeMarker && key) {
             muciPostStatus('mark off');
@@ -117,11 +135,12 @@
             }
             key = tag;
         }
-        if (window.muciNativeMarker) { layer.hidden = true; return; }
+        if (window.muciNativeMarker) { layer.hidden = true; pulse(now); return; }
         const left = (Math.round(p.hotspot.x*d)-m)/d;
         const top = (Math.round(p.hotspot.y*d)-m)/d;
         layer.style.transform = 'translate3d('+left+'px,'+top+'px,0)';
         layer.hidden = false;
+        pulse(now);
     };
     const create = CatController.create;
     CatController.create = options => {
@@ -150,6 +169,8 @@
         // final frame. A second, early trigger changes the transition pose.
         window.muciStripes(options.stripes);
         mark = ['paw','dot'].includes(options.mark) ? options.mark : 'system';
+        takeover = options.replaceArrow === true && mark !== 'system' && !options.test && !!window.muciDesktop;
+        if (!takeover) release();
         colour = ink(options.ink?.[mark]);
         if (mark === 'system') window.muciHideMark();
         sound.set(!!options.audio,options.volume,!!options.test);

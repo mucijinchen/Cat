@@ -76,6 +76,8 @@ bool IsIconic(int){return minimized;}
 int GetForegroundWindow(){return foreground;}
 WaveChannel channels[2];
 bool owner[2];
+struct Lease{void release(){}} arrow;
+bool cursorText=false;
 ''' + section('void inside(bool value){','WPARAM pendingInfo;') + \
     section('void sample(PCWSTR action,int dx,int dy){', '// Inspect only the shared Windows') + \
     section('void setActive(bool on){', 'void sessionChanged()') + r'''

@@ -73,6 +73,9 @@ struct CatConfig: Codable, Equatable {
     var dragBall = false
     private(set) var off: [String] = []
     var mark = CursorMark.system
+    var replaceArrow = false
+    var avoidText = false
+    var busyCursor = true
     var ink: [String:String] = [:]
     var stripes: [String:CatStripe] = [:]
     var last: [String:String] = [:]
@@ -159,6 +162,9 @@ extension CatConfig {
             if let action = item.action { setEnabled(false, for: action) }
         }
         mark = read(.mark, mark)
+        replaceArrow = read(.replaceArrow, replaceArrow)
+        avoidText = read(.avoidText, avoidText)
+        busyCursor = read(.busyCursor, busyCursor)
         // Decode individual colour entries so one bad swatch can't reset other pets.
         func entries(_ key: CodingKeys) -> KeyedDecodingContainer<PreferenceKey>? {
             try? fields.nestedContainer(keyedBy: PreferenceKey.self, forKey: key)

@@ -13,6 +13,7 @@
      const [x,y,a,dx,dy]=m.input;
      input(x,y,state.coat,state.scale,a,dx,dy);
    }
+   if('textCursor' in m)window.muciText(m.textCursor);
    if('busy' in m)window.muciBusy(m.busy);
    if('toy' in m)pinBall(m.toy);
    if('voice' in m)window.muciMeow(m.voice,m.preview===true);

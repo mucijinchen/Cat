@@ -43,9 +43,9 @@ for(const row of read('Vendor/Original/SHA256.txt').trim().split('\n')){
 }
 copy('Vendor/CatCursor/Resources/yarn.js',path.join(target,'yarn.js'));
 copy('Vendor/CatCursor/LICENSE',path.join(root,'CatCursor-LICENSE.txt'));
-for(const n of ['desktop','mixer','paws','bridge','desktopUI','play','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
+for(const n of ['desktop','mixer','paws','bridge','desktopUI','play','classic','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
 const html=read('Resources/index.html').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
-for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','scene']}))
+for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','classic','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));

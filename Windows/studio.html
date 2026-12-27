@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:"><title>Cat</title><link rel="stylesheet" href="studio.css"></head>
 <body>
 <header><div class="brand"><img src="icon.png" alt="">Cat</div>
-<nav><button data-tab="play">试玩场</button><button data-tab="sheet">动作图鉴</button><button data-tab="joints">动作原理</button><button data-tab="settings">设置</button></nav>
+<nav><button data-tab="play">试玩场</button><button data-tab="sheet">动作图鉴</button><button data-tab="joints">动作原理</button><button data-tab="settings">设置</button><button data-tab="classic">经典</button></nav>
 <div class="choose"><select id="pets" aria-label="宠物"></select><select id="coat" aria-label="外观"></select><button id="pause" title="暂停桌面互动">Ⅱ</button></div></header>
 <main>
 <div id="saveWarning" role="status" hidden><span id="saveIssue"></span> <button id="retrySave">重试保存</button></div>
@@ -37,7 +37,7 @@
 <div title="浅色背景"><img id="markLight" alt="浅色背景实尺寸标记"></div>
 <div title="深色背景"><img id="markDark" alt="深色背景实尺寸标记"></div>
 </div></div></div>
-<small>保留系统指针，不影响点击。爪印和圆点分别记住颜色。</small></article>
+<div id="pointerOptions"></div><small>在「经典」中按色值取色或导入旧偏好。替换仅对爪印和圆点生效，不支持时保留箭头。</small></article>
 <article id="stripes" hidden><h2>短毛猫条纹</h2>
 <label><span>显示条纹</span><input id="stripeOn" type="checkbox"></label>
 <div class="colorRow"><label><span id="stripeLabel">条纹颜色</span><input type="color" id="stripeInk" list="stripePresets"></label>

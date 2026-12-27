@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 import WebKit
 
 enum Page: Int, CaseIterable {
-    case playground, sheet, mechanism, settings
-    var title: String { ["试玩场","动作图鉴","动作原理","设置"][rawValue] }
+    case playground, sheet, mechanism, settings, classic
+    var title: String { ["试玩场","动作图鉴","动作原理","设置","经典"][rawValue] }
 }
 
 final class AppModel: ObservableObject {
@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     weak var lab: LabCanvas?
     weak var labWindow: NSWindow?
     weak var desktop: DesktopController?
+    var picking = false { didSet { desktop?.refresh() } }
     var insideLab = false { didSet { if oldValue != insideLab { desktop?.refresh() } } }
     @Published var page: Page = .playground
     @Published var autoPaused = false {
@@ -269,7 +270,12 @@ private struct MarkControls: View {
             Text(current == nil ? "等待标记预览" : "实际大小 · 浅色和深色背景")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        Text("标记叠加在指针点击位置，不隐藏桌面系统指针。")
+        if model.config.mark != .system {
+            Toggle("用标记替换普通箭头", isOn:$model.config.replaceArrow)
+        }
+        Toggle("输入文字时让开", isOn:$model.config.avoidText)
+        Toggle("跟随系统忙碌光标", isOn:$model.config.busyCursor)
+        Text("在「经典」中按色值取色或导入旧偏好。系统不支持替换时保留箭头。")
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -457,6 +463,7 @@ struct StudioView: View {
                 case .sheet: SheetPage(model:model)
                 case .mechanism: MechanismPage(model:model)
                 case .settings: PreferencesPage(model:model)
+                case .classic: ClassicPage(model:model)
                 }
             }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)

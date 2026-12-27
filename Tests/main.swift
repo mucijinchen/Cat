@@ -408,5 +408,27 @@ if let store = UserDefaults(suiteName:testSuite) {
           reopened.config.outlineBlack && store.data(forKey:key+".recovery") == damaged,
           "设置 · 编辑后重新加载并保留原始备份")
 } else { check(false, "创建独立测试偏好失败") }
+do {
+    var hides=0, shows=0
+    let lease=PointerLease(hide:{hides+=1;return true},show:{shows+=1;return true})
+    lease.update(1,eligible:true)
+    check(!lease.hidden && hides==0,"未收到有效标记时保留箭头")
+    lease.renew(1);lease.update(1.1,eligible:true);lease.renew(1.2);lease.update(1.4,eligible:true)
+    check(lease.hidden && hides==1,"更新绘制反馈不会叠加隐藏计数")
+    lease.update(1.81,eligible:true);lease.release()
+    check(!lease.hidden && shows==1,"中断反馈后恢复一次箭头")
+    lease.renew(2);lease.update(2.1,eligible:true);lease.update(2.11,eligible:false)
+    check(!lease.hidden && shows==2,"切出普通箭头立即恢复")
+    var c=CatConfig()
+    c.distance=32;c.dragBall=true;c.excluded=["keep":"保留"]
+    c.classicEdit(##"{"coat":"cat-grey","mark":"dot","size":62.5,"off":["purr","meow"],"ink":{"paw":"#abcdef"},"audio":false,"avoidText":true,"distance":5,"excluded":{}}"##)
+    check(c.choice=="cat-grey" && c.size==62.5 && c.mark == .dot && c.avoidText && !c.replaceArrow &&
+        c.disabledActions==["purr","meow"] && !c.soundEnabled && c.ink["paw"]=="#abcdef","原版偏好更新指定字段")
+    check(c.excluded==["keep":"保留"] && c.distance==32 && c.dragBall,"原版偏好保留桌面扩展")
+    c.classicEdit(#"{"replaceArrow":true,"ink":{"paw":null},"off":[]}"#)
+    check(c.replaceArrow && c.ink["paw"]==nil && c.disabledActions.isEmpty,"经典模式开启与清空颜色")
+    let recovered=try! JSONDecoder().decode(CatConfig.self,from:JSONEncoder().encode(c))
+    check(c==recovered,"经典模式跨启动保留")
+}
 print("Swift",count-failed,"/",count)
 exit(failed == 0 ? 0 : 1)

@@ -65,6 +65,9 @@ let args = CommandLine.arguments
 if args.contains("--no-relaunch") { exit(2) }
 var armingSignal: DispatchSourceSignal?
 let stationary = args.count == 1
+// Keep the disposable surface opaque and independent of tab restoration
+// and split view. Use the real native transition (including Dock effects).
+NSWindow.allowsAutomaticWindowTabbing = false
 let window = NSWindow(contentRect:NSRect(x:64,y:120,width:420,height:220),
     styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
 window.title = stationary ? "Cat · Desktop A" : "Cat · Desktop B"
@@ -74,7 +77,13 @@ window.appearance = NSAppearance(named:.darkAqua)
 window.backgroundColor = NSColor(white:0.09,alpha:1)
 window.isOpaque = true
 window.isReleasedWhenClosed = false
-window.collectionBehavior = [.fullScreenPrimary]
+window.isRestorable = false
+window.tabbingMode = .disallowed
+window.hasShadow = false
+window.collectionBehavior = [.fullScreenPrimary,.fullScreenDisallowsTiling]
+window.contentView?.wantsLayer = true
+window.contentView?.layer?.isOpaque = true
+window.contentView?.layer?.backgroundColor = window.backgroundColor.cgColor
 if !stationary { window.center() }
 func later(_ t:Double, _ action:@escaping ()->Void) {
     DispatchQueue.main.asyncAfter(deadline:.now()+t,execute:action)

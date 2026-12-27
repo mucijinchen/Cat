@@ -88,7 +88,11 @@ shasum -a 256 ~/Downloads/Cat.zip
 
 可选 **12 种宠物、66 种外观**。在窗口右上角切换，或从 Windows 托盘、Mac 菜单栏打开「选择宠物」。桌面和试玩场会同步切换。
 
-每种宠物能记住上次毛色，短毛猫可以单独调整条纹。设置中可选系统指针、爪印或圆点。后两种会在系统指针位置添加标记，保留系统指针。点击、拖动、滚动、猛摇、轻摇、休息和音量反应可以分别开关。
+在「经典」里把指针停在卡片上预览动作，点地面让宠物伸爪。可按猫、狗、蜘蛛和小宠挑选外观。选择「原版默认」会切换到黑猫、爪印替代箭头、文字避让和静音。已有用户的默认设置保持不变。系统不支持替换时仍会显示箭头。打开「输入文字时让开」后，宠物在标准文本光标处淡出，离开时追上指针。桌面毛线球显示期间优先保留拖拽。
+
+经典页可以输入三位或六位十六进制颜色、RGB 三个分量或用吸管取色。原版设置可粘贴 cat-cursor 的 JSON 导入。Mac 还能点击「读取本机原版偏好」，从原版 WebKit 本地存储读取该项。确认后才会应用，不改登录、跟随和应用暂停规则。导入不会开启箭头替换。暂停仅在当前会话有效。
+
+每种宠物能记住上次毛色，短毛猫可以单独调整条纹。设置中可选系统指针、爪印或圆点。后两种默认叠加标记，也能选择用标记替换普通箭头。暂停、切换到其他类型的系统指针或标记停止绘制时，Cat 会恢复系统指针。点击、拖动、滚动、猛摇、轻摇、休息和音量反应可以分别开关。
 
 | 操作 | 宠物反应 |
 | --- | --- |
@@ -130,6 +134,8 @@ shasum -a 256 ~/Downloads/Cat.zip
 - 更新请求不上传指针轨迹或设置。发现新版时由你选择是否打开发布页，应用不会自动下载安装。关闭自动检查后仍可离线使用宠物。
 
 ## English
+
+The 经典 tab adds hover demos, editable RGB and hex colours, a Cat Cursor preferences importer and an optional classic preset. Arrow replacement and text cursor avoidance are opt-in.
 
 Cat remembers a coat for each animal. Settings include seven independent reactions, per-coat stripes and optional pointer markers. New profiles grip on a regular drag. Upgrades retain the previous temporary yarn ball behavior, which you can turn off in Settings.
 

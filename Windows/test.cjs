@@ -91,7 +91,7 @@ console.log('Native bridge replay, settings, micro-movement, scrolling, lock, to
   document:{addEventListener:(k,f)=>events[k]=f},
   sound:{set:on=>desktop.on=on,preview:()=>played.push(['purr',desktop.on,desktop.level])},
   desktopOptions:s=>{desktop.on=s.audio;desktop.level=s.volume},
-  muciBusy(){},muciMeow(v){desktop.cat?.meow(v)},
+  muciText(){},muciBusy(){},muciMeow(v){desktop.cat?.meow(v)},
   muciStop(){desktop.cat=null},input(){desktop.cat={meow:v=>played.push([v,desktop.on,desktop.level])}}};
  desktop.window=desktop.top=desktop;vm.createContext(desktop);
  for(const file of ['host','desktop-client'])vm.runInContext(fs.readFileSync('Windows/'+file+'.js','utf8'),desktop);

@@ -182,6 +182,27 @@ function stepCat(dt,now) {
     }
     return p;
 }
+// Text avoidance is independent of suspension. Keep tracking the pointer
+// under the fade so leaving a text region never restarts the controller.
+let readingText = false, hiddenSince, catchingUp = false;
+window.muciText = value => {
+    if (readingText === !!value) return;
+    readingText = !!value;
+    const now = performance.now();
+    if (readingText) {
+        pendingGrip = false;
+        hiddenSince = now;
+        sound.reset();
+        window.desktopSpin?.stop();
+        window.muciHideMark?.();
+    } else {
+        catchingUp = now-hiddenSince >= 120;
+        hiddenSince = undefined;
+    }
+    canvas.style.transition = 'opacity 120ms linear';
+    canvas.style.opacity = readingText ? '0' : '1';
+    wakeFrame();
+};
 function tick(now,recovered = false) {
     if (sceneSuspended || !cat) return;
     if (innerWidth <= 0 || innerHeight <= 0 || awaitingViewport(now) || !syncViewport()) {
@@ -206,6 +227,13 @@ function tick(now,recovered = false) {
             started = frameCount = worst = 0;
         }
     }
+    if (catchingUp && !held && !yarn && cat.state !== 'spinFall') {
+        try {
+            // Bound recovery and suppress synthetic footfalls. No future
+            // input timestamps, even if the pointer crossed a large display.
+            for (let i=0; i<80 && cat.update(.05,now).away>8; i++) {}
+        } finally { catchingUp = false; }
+    } else catchingUp = false;
     // Match the supplied overlay's first visible pose and animation clock.
     let p;
     if (last === null) {
@@ -238,10 +266,10 @@ function tick(now,recovered = false) {
         if (!p) p = stepCat(dt,now);
     }
     finally { tune.wakePx=wake; }
-    sound.frame(p.state);
+    sound.frame(readingText ? '' : p.state);
     paintCat(p);
     drawYarn(p,dt,now);
-    window.muciMark?.(now,p,ratio,scaleGoal);
+    if (!readingText) window.muciMark?.(now,p,ratio,scaleGoal);
     window.desktopMotion?.(p,now);
     if (!reported) {
         reported = true;
@@ -288,6 +316,7 @@ function tryGrip() {
     pendingGrip = !held && window.muciAction?.('drag') !== false && !cat.grab({height:2,dy:0});
 }
 window.muciMeow = (level, manual=false) => {
+    if (readingText && !manual) return;
     if (!manual && window.muciAction?.('meow') === false) return;
     wakeFrame();
     if (level !== -1) {
@@ -325,9 +354,9 @@ function input(x,y,coat,scale,action,dx,dy) {
         viewportWidth = expected?.width || innerWidth;
         viewportHeight = expected?.height || innerHeight;
         if (viewportWidth>0 && viewportHeight>0) cat.setBounds(viewportWidth,viewportHeight);
-        cat.on('hit',h=>sound.paw(h.side));
-        cat.on('state',s=>sound.change(s.state,s.prev));
-        cat.on('meow',m=>{if (!visualOnly) sound.meow(m.loud,automaticCall);});
+        cat.on('hit',h=>!readingText && !catchingUp && sound.paw(h.side));
+        cat.on('state',s=>!readingText && !catchingUp && sound.change(s.state,s.prev));
+        cat.on('meow',m=>{if (!visualOnly && !readingText && !catchingUp) sound.meow(m.loud,automaticCall);});
         frameCount = started = worst = 0;
         last = null;
         // The first frame after showing/reattaching the panel is just as
@@ -356,6 +385,7 @@ function input(x,y,coat,scale,action,dx,dy) {
         cat.pointerMove(x,y,now);
         lastMove = {x,y};
     }
+    if (readingText && !['drop','release','cancel'].includes(action)) return;
     if (action==='hold') { tryGrip(); return; }
     if (action==='release' || action==='cancel' || action==='left' ||
         action==='drag' || action==='dragTail') pendingGrip = false;
@@ -388,6 +418,13 @@ function stopCat(keepBusy=false) {
     if (nap != null) clearTimeout(nap);
     nap = null;
     if (!keepBusy) {
+        if (readingText) {
+            readingText = false;
+            canvas.style.transition = '';
+            canvas.style.opacity = '1';
+        }
+        hiddenSince = undefined;
+        catchingUp = false;
         busy = false;
         waitingFor = null;
         window.muciExpectedViewport = null;

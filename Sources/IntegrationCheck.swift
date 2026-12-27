@@ -596,6 +596,13 @@ extension CatApp {
                 await wait(0.38)
                 await test(surface,pixels,page.title+" 猫咪画布有实际像素")
                 await saveCanvas(surface,page.title)
+                if page == .classic {
+                    await test(surface,"document.querySelectorAll('#moves button').length===6 && document.querySelectorAll('#pets button').length===3 && muciClassic.colour('28, 127, 196')==='#1c7fc4'", "经典试玩、悬停卡片和 RGB 色值")
+                    surface.send("document.querySelector('#groups button:nth-child(3)').click(); document.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'))")
+                    await wait(0.25)
+                    await test(surface,"document.querySelector('#groups button:nth-child(3)').getAttribute('aria-pressed')==='true' && "+pixels,"经典蜘蛛组和摇晃预览")
+                    continue
+                }
                 check(surface.hitTest(.zero) == nil,"画布事件透传给原生控件")
                 if page == .sheet {
                     await test(surface,"typeof muciSheet==='function' && canvas.width>600 && CatClips.names.length===16","图鉴实际加载全部 16 个动作")

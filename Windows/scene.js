@@ -1,5 +1,19 @@
 (()=>{
  const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage({...data,route:location.search},'*');
+ if(page==='classic'){
+   let models;
+   const notify=edit=>post({edit});
+   addEventListener('message',e=>{
+     if(e.source!==parent)return;
+     const m=e.data;
+     if('blocked' in m)muciClassic.suspend(m.blocked);
+     if(m.animals)models=m.animals;
+     if(m.state&&models)muciClassic.configure(m.state,models,notify);
+   });
+   muciClassic.interact=inside=>post({inside});
+   post({loaded:page});
+   return;
+ }
  const clips=CatClips.names.map(n=>CatClips.clips[n]);
  let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,capture=null;
  let blocked=false,buttonMask=0;

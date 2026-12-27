@@ -347,7 +347,7 @@ async function combined(){
  }
  await check('Windows screen dimensions reach the first input, even after a stop',()=>{
    const app=run(),seen=[];
-   Object.assign(app.c,{muciStop(){app.c.muciExpectedViewport=null},muciBusy(){},sound:{set(){}},desktopOptions(){},
+   Object.assign(app.c,{muciStop(){app.c.muciExpectedViewport=null},muciText(){},muciBusy(){},sound:{set(){}},desktopOptions(){},
      input(){seen.push(app.c.muciExpectedViewport)}});
    load('desktop-client',app.c);
    for(let i=0;i<20;i++){

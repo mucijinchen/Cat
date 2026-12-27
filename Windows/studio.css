@@ -45,3 +45,6 @@ input[type=color]:enabled{cursor:pointer}
 .markSamples div{position:relative;flex:1;height:74px;overflow:hidden;border-radius:10px;background:#f2f2f0}
 .markSamples div+div{background:#28282b}
 .markSamples img{position:absolute;display:block}
+
+[data-page=classic] #top,[data-page=classic] .play{display:none}
+[data-page=classic] #stage{background:transparent}

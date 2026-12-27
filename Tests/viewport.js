@@ -944,3 +944,33 @@ for (const hz of [60,120]) {
     assert.deepEqual(d.pending(),[false,false]);
 }
 console.log('PASS rapid excluded-app returns keep the original clip clock without replaying sound');
+
+for(const win of [true,false]) {
+    const d=desktop(win);
+    d.run(read('Resources/classic.js'));
+    const {migrate,colour}=d.w.muciClassic;
+    assert.equal(colour('#18c'),'#1188cc');
+    assert.equal(colour('rgb(28, 127, 196)'),'#1c7fc4');
+    assert.equal(colour('28,127,196'),'#1c7fc4');
+    for(const bad of ['1,256,0','12','-1,0,0','fff;','',null])assert.equal(colour(bad),null);
+    assert.equal(migrate('{"coat":"unknown"}'),null);
+    assert.equal(migrate('{bad'),null);
+    const prefs=migrate(JSON.stringify({coat:'black',size:1.4,last:{dog:'orange',rabbit:'rabbit-white'},
+        ink:{paw:'#abc'},sound:false,off:['unknown','purr'],replaceArrow:true,paused:true,launch:true}));
+    assert.deepEqual(JSON.parse(JSON.stringify(prefs)),{coat:'black',size:105,ink:{paw:'#aabbcc'},
+        audio:false,off:['purr'],last:{cat:'black',rabbit:'rabbit-white'},stripes:{}});
+    d.w.desktopOptions({mark:'system',avoidText:true});
+    d.input(55,80);d.tick();
+    d.w.muciText(true);
+    assert.equal(d.canvas.style.opacity,'0');
+    assert.match(d.canvas.style.transition,/120ms/);
+    d.input(675,390,.64,'left');d.input(675,390,.64,'hold');d.input(675,390,.64,'scroll');
+    for(let i=0;i<8;i++)assert(!/paw|roll|stretch/.test(d.tick().state));
+    d.w.muciText(false);
+    assert.equal(d.canvas.style.opacity,'1');
+    const p=d.tick();
+    assert.ok(p.away<=8,'catch up before fade in '+p.away);
+    d.w.muciText(true);d.w.muciStop();
+    assert.equal(d.canvas.style.opacity,'1');
+}
+console.log('PASS Mac and Windows text avoidance, recovery, colour parsing and scoped preference import');

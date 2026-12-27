@@ -106,6 +106,9 @@ for(const [id,title] of Object.entries({
  controls.push(()=>{input.checked=!state.off.includes(id)});
  $('reactions').append(label);
 }
+option('pointerOptions','avoidText','输入文字时让开');
+option('pointerOptions','busyCursor','跟随系统忙碌光标');
+option('pointerOptions','replaceArrow','用标记替换普通箭头');
 $('enableAll').onclick=()=>save({off:[]});
 $('mark').onchange=e=>save({mark:e.target.value});
 function markInk(ink){if(state.mark!=='system')save({ink:{[state.mark]:ink}})}
@@ -157,7 +160,7 @@ function update(m){
  $('volumeState').textContent=state.off.includes('meow')?'已关闭音量键反应，仍可手动试听。':
    !m.volumeOK?'未连接音量通知。可在试玩场点击「喵叫」。':
    !state.audio||!state.volume?'系统音量变化时只做动作，不发声。':'系统音量变化时触发叫声。';
- $('mouseState').textContent=m.mouse?'桌面层穿透点击，保留系统指针。':'全局鼠标事件不可用，桌面仍可跟随指针。';
+ $('mouseState').textContent=m.mouse?'桌面层穿透点击。':'全局鼠标事件不可用，桌面仍可跟随指针。';
  message({state,blocked});
 }
 catHost.receive(m=>{
@@ -173,9 +176,10 @@ window.addEventListener('message',e=>{
  if(e.source!==scene.contentWindow||page==='settings')return;
  const m=e.data;
  if(!route||!m||m.route!==route)return;
+ if(page==='classic' && m.edit && !blocked){save(m.edit);return}
  if(m.loaded && m.loaded===page && m.route===route){
   window.clearTimeout?.(loadTimer);
-  sceneReady(true);message({state,blocked,index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked});
+  sceneReady(true);message({state,animals,blocked,index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked});
   return;
  }
  if(m.sceneFailed){

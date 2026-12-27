@@ -140,6 +140,17 @@
       message({index:15,bone:true,rate:.25,step:1});await wait(200);await until(pixels);
      }
     }
+    changePage('classic');
+    await until(()=>ready&&scene.contentDocument?.querySelectorAll('#moves button').length===6&&pixels());
+    const classic=scene.contentDocument, dashboard=scene.contentWindow.muciClassic;
+    if(dashboard.colour('#18c')!=='#1188cc'||dashboard.colour('28,127,196')!=='#1c7fc4')throw Error('Classic inks');
+    classic.querySelector('#groups button:nth-child(3)').click();
+    classic.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'));
+    await until(()=>classic.querySelector('#moves button:nth-child(4)').getAttribute('aria-pressed')==='true');
+    classic.querySelector('#pets button').click();
+    await until(()=>state.coat==='jumping'&&pixels());
+    save({coat:'black'});await until(()=>state.coat==='black');
+    log('Classic preview, species, inks OK');
     changePage('settings');await until(()=>$('settings').offsetWidth>0);
     // Exercise the actual settings -> native -> overlay -> panel round trip.
     // Test preferences are isolated, so the user's choice never changes.

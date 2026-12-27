@@ -45,7 +45,7 @@
     // supply poses, never the live camera, pointer or action clock.
     let spin = null;
     function canPlay() {
-        return !reduced && !marker && !held && !pinned && !yarn && scaleNow === scaleGoal &&
+        return !readingText && !reduced && !marker && !held && !pinned && !yarn && scaleNow === scaleGoal &&
             document.hidden === false && !!canvas.toDataURL;
     }
     function stopSpin() {

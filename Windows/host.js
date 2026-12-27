@@ -12,7 +12,14 @@
  const animals=window.CatModels,{clean,tracker}=window.CatConfig;
  let cfg=clean({},animals),initialized=false,active=false,inside=false,locked=false,toy=false,hardware={},last,holdTimer;
  let audibleVolume=cfg.volume;
- let busy=false;
+ let busy=false,textCursor=false;
+ const avoid=()=>cfg.avoidText && textCursor && !toy && !motion.pressed();
+ function syncCursor(){
+   if(last){
+     if(busy)receive({busy:busy&&cfg.busyCursor});
+     if(textCursor)receive({textCursor:avoid()});
+   }
+ }
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
  reducedMotion.addEventListener?.('change',()=>{if(initialized)publish()});
  let saveIssue='',pendingUpdate,lastChecked=0,lastShown='';
@@ -61,11 +68,11 @@
       ((!cfg.audio||!cfg.volume)&&waiting.message.voice!==-1)||
       ('voice'in waiting.message&&!waiting.message.preview&&cfg.off.includes('meow'))))discardSound();
    if(!active){
-     clearTimeout(holdTimer);motion.clear();last=null;busy=false;
+     clearTimeout(holdTimer);motion.clear();last=null;busy=false;textCursor=false;
      if(was)receive({stop:true});
    }else{
      receive({state:{...state,audio:!!last&&cfg.audio&&cfg.volume>0}});
-     if(last)receive({input:[last.x,last.y,'',0,0]});
+     if(last){syncCursor();receive({input:[last.x,last.y,'',0,0]})}
    }
    post('flags:'+Number(active)+Number(cfg.audio&&cfg.volume>0)+Number(cfg.paused)+Number(toy)+':'+cfg.coat);
    const coat=typeof CatRig==='undefined'?null:CatRig.COATS[cfg.coat];
@@ -116,6 +123,7 @@
    // Merge small edits here, against the latest state. Rapid toggles and colour
    // changes must not overwrite another row from an older studio snapshot.
    const edit={...cfg,...v};
+   if(v.last)edit.last={...cfg.last,...v.last};
    if(v.ink)edit.ink={...cfg.ink,...v.ink};
    if(v.stripes){
      edit.stripes={...cfg.stripes};
@@ -256,7 +264,11 @@
    }
    if(typeof m.busy==='boolean'&&active&&busy!==m.busy){
      busy=m.busy;
-     if(last)receive({busy});
+     if(last)receive({busy:busy&&cfg.busyCursor});
+   }
+   if(typeof m.textCursor==='boolean'&&active&&textCursor!==m.textCursor){
+     textCursor=m.textCursor;
+     if(last)receive({textCursor:avoid()});
    }
    if(m.point&&active){
      const [x,y,a,dx,dy]=m.point;
@@ -270,14 +282,14 @@
        discardSound();
        if(Date.now()<expires)desktopSound(message);
      }
-     motion.step(last,a,dx,dy);
+
+     motion.step(last,avoid()?'':a,dx,dy);
      if(a==='left'){
        clearTimeout(holdTimer);
        if(!motion.onToy()&&cfg.off.includes('drag'))motion.clear();
        else holdTimer=setTimeout(()=>{if(last&&motion.pressed())motion.step(last)},230);
      }
-     if(a==='up')clearTimeout(holdTimer);
-     if(fresh&&busy)receive({busy:true});
+     if(a==='up'){clearTimeout(holdTimer);if(textCursor)receive({textCursor:avoid()})}
      if(fresh&&toy)receive({toy});
    }
  });
