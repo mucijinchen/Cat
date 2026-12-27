@@ -270,10 +270,11 @@ Task { @MainActor in
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // A 25 ms throttle leaves less than two refreshes of margin
-        // on ProMotion. Request all real window frames, keep headroom
-        // for the asynchronous reader and never synthesize missing PTS.
-        config.minimumFrameInterval = .zero
+        // Match the bounded display reader only when both are running.
+        // Eight surfaces then cover a 116 ms delivery burst. Keep full
+        // native cadence for all ordinary window measurements.
+        let paired=independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"]=="1"
+        config.minimumFrameInterval = paired ? CMTime(value:1,timescale:60) : .zero
         config.backgroundColor = CGColor.clear
         config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
         let sampler = Sampler(pipeline:true)

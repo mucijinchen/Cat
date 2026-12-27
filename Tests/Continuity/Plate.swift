@@ -3,7 +3,7 @@
 // Require a single display, our opaque panel, and the scripted Cat window.
 // Drop invalid pixels immediately. Store no images, audio or input events.
 import AppKit
-import AVFoundation
+import ScreenCaptureKit
 import CoreGraphics
 import QuartzCore
 import CoreMedia
@@ -12,6 +12,7 @@ let args=CommandLine.arguments
 let test=args.count==2 && args[1]=="--check"
 let name=args.count>1 ? args[1] : ""
 let demo=name=="control"
+let exerciseReader=demo && args.count==4 && args.last=="--stall-reader"
 let designated=CGMainDisplayID()
 let start=CACurrentMediaTime()
 let wall=Date.timeIntervalSinceReferenceDate+Date.timeIntervalBetween1970AndReferenceDate
@@ -27,62 +28,81 @@ struct Record {
     let reference: Int
 }
 
+// AppKit uses a bottom-left origin. A display sourceRect is in logical
+// screen points from the top left. Reject any implicit full-screen crop,
+// flipped bounds outside the screen, or a plate without an opaque margin.
+func crop(_ rect:CGRect, display:CGRect, cover:CGRect)->CGRect? {
+    guard display.origin == .zero, display.contains(cover), rect.integral == rect,
+          rect.width>=128, rect.height>=128, rect.width<=896, rect.height<=512,
+          cover.insetBy(dx:15,dy:15).contains(rect) else {return nil}
+    let output=CGRect(x:rect.minX,y:display.height-rect.maxY,width:rect.width,height:rect.height)
+    guard output != display, display.contains(output) else {return nil}
+    return output
+}
+
+private let ticksToMS:Double = {
+    var info=mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return Double(info.numer)/Double(info.denom)/1e6
+}()
+
 // Only non-image aggregate timing and a changing sequence number leave this process.
-final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
     let queue=DispatchQueue(label:"plate.video",qos:.userInteractive)
-    let session=AVCaptureSession()
-    let out=AVCaptureVideoDataOutput()
     let rect:CGRect
     private var serial=0,signature: UInt64=0
     private var lastReference = -1, reference = 0
     private var rows=[Record]()
     private var requestedStop=false
+    private var idle=[(Double,Double)]()
     private var dropped=0
+    private let delays:[UInt32]=[44,56,67,85,116]
+    private var delayed=0
+    private var failure:String?
     var stop:((String)->Void)?
-    init(_ r:CGRect) {rect=r;super.init()}
-    func startInput(hz:Int32,backing:CGFloat)->Bool {
-        guard CGPreflightScreenCaptureAccess(),let input=AVCaptureScreenInput(displayID:designated) else { return false }
-        input.cropRect=rect
-        input.capturesMouseClicks=false
-        input.capturesCursor=false
-        input.minFrameDuration=CMTime(value:1,timescale:hz)
-        // Crop before resampling. Half a pixel per point is sufficient
-        // for the 4 pt sweep and leaves the sampled area unchanged.
-        guard backing==1 || backing==2 else {return false}
-        input.scaleFactor=0.5/backing
-        guard input.cropRect==rect,!input.capturesCursor,!input.capturesMouseClicks,session.canAddInput(input) else {return false}
-        session.addInput(input)
-        out.alwaysDiscardsLateVideoFrames=false
-        out.videoSettings=[kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_32BGRA]
-        out.setSampleBufferDelegate(self,queue:queue)
-        guard session.canAddOutput(out) else {return false}
-        session.addOutput(out)
-        guard session.inputs.count==1 && session.outputs.count==1 && input.cropRect==rect else {return false}
+    init(_ r:CGRect) {
+        rect=r
         rows.reserveCapacity(4200)
-        return true
+        super.init()
     }
     func fail(_ msg:String) {
         guard !requestedStop else {return}
         requestedStop=true
+        failure=msg
         DispatchQueue.main.async { [weak self] in self?.stop?(msg) }
     }
-    func captureOutput(_ output:AVCaptureOutput, didDrop sampleBuffer:CMSampleBuffer, from connection:AVCaptureConnection){
-        dropped+=1
+    func stream(_ stream:SCStream,didStopWithError error:Error) {
+        queue.async { [weak self] in self?.fail("display capture interrupted") }
     }
-    func captureOutput(_ output:AVCaptureOutput, didOutput sampleBuffer:CMSampleBuffer, from connection:AVCaptureConnection) {
+    func stream(_ stream:SCStream, didOutputSampleBuffer sampleBuffer:CMSampleBuffer, of type:SCStreamOutputType) {
         guard !requestedStop else {return}
         let arrival=ms()
-        guard let b=sampleBuffer.imageBuffer,sampleBuffer.isValid,sampleBuffer.presentationTimeStamp.isNumeric,
+        guard type == .screen, sampleBuffer.isValid,
+              let info=(CMSampleBufferGetSampleAttachmentsArray(sampleBuffer,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]])?.first,
+              let status=info[.status] as? Int else {fail("invalid screen packet");return}
+        if status==SCFrameStatus.idle.rawValue {
+            let pts=(sampleBuffer.presentationTimeStamp.seconds-start)*1000
+            guard pts.isFinite else {fail("invalid idle packet");return}
+            idle.append((arrival,pts))
+            return
+        }
+        guard status==SCFrameStatus.complete.rawValue || status==SCFrameStatus.started.rawValue,
+              let b=sampleBuffer.imageBuffer,sampleBuffer.presentationTimeStamp.isNumeric,
               CVPixelBufferGetPixelFormatType(b)==kCVPixelFormatType_32BGRA,
-              let clock=session.synchronizationClock else {fail("invalid timing or format");return}
-        let stamp=CMSyncConvertTime(sampleBuffer.presentationTimeStamp,from:clock,to:CMClockGetHostTimeClock())
-        let t=(stamp.seconds-start)*1000
-        guard stamp.isNumeric,t.isFinite,t>0,t>=(rows.last?.t ?? 0),abs(arrival-t)<250 else {
-            fail("non-monotonic or stale time");return
+              let stamp=info[.displayTime] as? NSNumber else {
+            dropped+=1
+            fail("blank or incomplete display packet");return
+        }
+        // Use the actual compositor timestamp, not an AV session clock
+        // or callback arrival. Reject a mismatch with the packet's PTS.
+        let t=stamp.doubleValue*ticksToMS-start*1000
+        let pts=(sampleBuffer.presentationTimeStamp.seconds-start)*1000
+        guard t.isFinite,abs(pts-t)<0.01,t>(rows.last?.t ?? 0),abs(arrival-t)<250 else {
+            fail("non-monotonic, mismatched or stale time");return
         }
         let w=CVPixelBufferGetWidth(b),h=CVPixelBufferGetHeight(b)
         let factor=Double(w)/rect.width
-        guard Int(rect.height*factor)==h,[0.5,1.0,2.0].contains(factor) else {
+        guard factor==0.5, Int(rect.height*factor)==h else {
             fail("unexpected output size "+String(w)+"x"+String(h));return
         }
         guard CVPixelBufferLockBaseAddress(b,.readOnly)==kCVReturnSuccess else {fail("lock");return}
@@ -95,17 +115,33 @@ final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if value.1 != signature || serial==0 {serial+=1;signature=value.1}
         if value.2 != lastReference {reference+=1;lastReference=value.2}
         rows.append(Record(t:t,arrived:arrival,finished:ms(),pixels:value.0,serial:serial,reference:reference))
+        // Optional synthetic control only. Do not perturb Cat or the
+        // actual full-screen test. Block the consumer, not the producer.
+        if exerciseReader, delayed<delays.count,
+           t-rows[0].t >= 550+800*Double(delayed) {
+            let delay=delays[delayed]
+            delayed+=1
+            log("reader stalled "+String(delay))
+            usleep(delay*1000)
+        }
         if rows.count==1 {log("format \(w)x\(h)")}
         if rows.count>=3 && serial==3 && rows[rows.count-2].serial<3 {log("pixels ready")}
     }
-    func end() {
+    func end()->String? {
         queue.sync {
             requestedStop=true
             for r in rows {
                 print(r.arrived,"reference",r.t,r.reference)
                 print(r.arrived,"frame",r.t,r.pixels,r.serial,r.arrived,r.finished)
             }
+            for (entry,pts) in idle {print(entry,"status",pts,SCFrameStatus.idle.rawValue)}
             log("total \(rows.count) different \(serial) dropped \(dropped)")
+            if exerciseReader && failure==nil {
+                let gap=zip(rows,rows.dropFirst()).map { $1.t-$0.t }.max()
+                guard delayed==delays.count, let gap, gap<=40 else {return "incomplete control or image gap above 40 ms"}
+                log("control max-gap-ms "+String(gap))
+            }
+            return failure
         }
     }
 }
@@ -171,6 +207,15 @@ func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,c
 }
 
 if test {
+    let frame=CGRect(x:0,y:0,width:1512,height:982)
+    let source=CGRect(x:1320,y:321,width:128,height:128)
+    let plate=source.insetBy(dx:-16,dy:-16)
+    precondition(crop(source,display:frame,cover:plate)==CGRect(x:1320,y:533,width:128,height:128))
+    precondition(crop(source,display:frame,cover:source)==nil)
+    precondition(crop(source,display:frame,cover:plate.offsetBy(dx:0,dy:4))==nil)
+    precondition(crop(frame,display:frame,cover:plate)==nil)
+    precondition(crop(source,display:frame.offsetBy(dx:1,dy:0),cover:plate)==nil)
+    precondition(crop(source.offsetBy(dx:0.5,dy:0),display:frame,cover:plate)==nil)
     for scale in [0.5,1.0,2.0] {
         func px(_ points:Int)->Int {Int(Double(points)*scale)}
         let w=px(128),h=w,border=px(20),gap=px(4)
@@ -204,8 +249,9 @@ if test {
 }
 guard ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1" else {log("STOP opt in required");exit(2)}
 let app=NSApplication.shared
-guard (demo ? args.count==3 : args.count==5), ["control","spin","run"].contains(name),
+guard (demo ? args.count==3 || exerciseReader : args.count==5), ["control","spin","run"].contains(name),
       let duration=Double(args[2]), (2...30).contains(duration),
+      (!exerciseReader || duration>=5),
       CGPreflightScreenCaptureAccess(), NSScreen.screens.count==1,
       let screen=NSScreen.main,screen.frame.origin == .zero,
       screen.frame.size==CGDisplayBounds(designated).size,
@@ -299,7 +345,7 @@ if demo {
 let placement = demo ? nil : OverlaySpace(level:9)
 if !demo && placement==nil {log("STOP no dedicated plane");exit(2)}
 let inputReader=PlateReader(rect)
-let av=DispatchQueue(label:"plate.session",qos:.userInitiated)
+var capture:SCStream?
 var stopping=false
 @MainActor func aligned()->Bool {
     guard panel.isVisible && panel.isOpaque && panel.alphaValue==1 && panel.frame == cover &&
@@ -308,25 +354,27 @@ var stopping=false
         CGDisplayIsAsleep(designated)==0 else {return false}
     return panel.frame.insetBy(dx:15,dy:15).contains(rect)
 }
-func finish(_ reason:String="") {
+@MainActor func finish(_ reason:String="") {
     if stopping {return}
     stopping=true
-    av.async {
-        inputReader.session.stopRunning()
-        inputReader.end()
-        DispatchQueue.main.async {
-            if !reason.isEmpty {log("STOP "+reason)}
-            panel.orderOut(nil)
-            log("end")
-            exit(reason.isEmpty ? 0 : 2)
+    Task { @MainActor in
+        var result=reason
+        if let stream=capture {
+            do { try await stream.stopCapture() }
+            catch { if result.isEmpty {result="cannot stop display stream"} }
         }
+        if let failure=inputReader.end() {result=failure}
+        if !result.isEmpty {log("STOP "+result)}
+        panel.orderOut(nil)
+        log("end")
+        exit(result.isEmpty ? 0 : 2)
     }
 }
 let stopSignal=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main)
 signal(SIGTERM,SIG_IGN)
-stopSignal.setEventHandler{finish("terminated")}
+stopSignal.setEventHandler{ MainActor.assumeIsolated {finish("terminated")} }
 stopSignal.resume()
-inputReader.stop={s in finish(s)}
+inputReader.stop={s in MainActor.assumeIsolated {finish(s)} }
 panel.orderFrontRegardless()
 placement?.include(panel)
 panel.displayIfNeeded()
@@ -338,20 +386,49 @@ let observers=[NSApplication.didChangeScreenParametersNotification,NSWindow.didM
 }
 let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],reason:"Check test plate timing")
 DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
-    guard aligned(), !stopping, inputReader.startInput(hz:Int32(max(30,min(120,screen.maximumFramesPerSecond))),backing:screen.backingScaleFactor) else {finish("setup or visible area");return}
-    log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1")
-    log("wall "+String(format:"%.4f",wall*1000))
-    if !demo && pairedWindow() != target {finish("pair changed");return}
-    let id=target.map(String.init) ?? "control"
-    log("started "+id+" "+String(Int(size.width))+"x"+String(Int(size.height))+" plate")
-    av.async {
-        inputReader.session.startRunning()
-        DispatchQueue.main.async {
-            guard inputReader.session.isRunning && aligned() else {finish("session");return}
+    Task { @MainActor in
+        do {
+            guard aligned(), !stopping, CGPreflightScreenCaptureAccess() else {finish("not ready");return}
+            let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+            guard !stopping, aligned(), content.displays.count==1, let display=content.displays.first,
+                  display.displayID==designated,display.frame==screenFrame,
+                  let region=crop(rect,display:display.frame,cover:panel.frame),
+                  demo || pairedWindow()==target else {finish("setup or visible area");return}
+            // The direct route measures the actual display composition inside
+            // the matte. It must not use a window filter or the pet's ID as
+            // an image source. Set and verify the crop before starting.
+            let filter=SCContentFilter(display:display,excludingWindows:[])
+            let config=SCStreamConfiguration()
+            config.sourceRect=region
+            config.captureResolution = .nominal
+            config.width=Int(region.width)/2
+            config.height=Int(region.height)/2
+            config.queueDepth=8
+            // The eight available surfaces span only about 67 ms at
+            // 120 Hz. At 60 samples/s they span 133 ms, covering the
+            // measured 116 ms delivery stall. Never synthesize frames.
+            config.minimumFrameInterval=CMTime(value:1,timescale:60)
+            config.capturesAudio=false
+            config.showsCursor=false
+            config.pixelFormat=kCVPixelFormatType_32BGRA
+            guard config.sourceRect==region, !config.capturesAudio, !config.showsCursor,
+                  config.width*2==Int(rect.width),config.height*2==Int(rect.height) else {
+                finish("invalid display crop");return
+            }
+            let stream=SCStream(filter:filter,configuration:config,delegate:inputReader)
+            try stream.addStreamOutput(inputReader,type:.screen,sampleHandlerQueue:inputReader.queue)
+            guard aligned(), !stopping else {finish("geometry changed");return}
+            capture=stream
+            log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1 clock=display limit=60")
+            log("wall "+String(format:"%.4f",wall*1000))
+            let id=target.map(String.init) ?? "control"
+            log("started "+id+" "+String(Int(size.width))+"x"+String(Int(size.height))+" plate")
+            try await stream.startCapture()
+            guard aligned(), !stopping else {finish("geometry changed");return}
             DispatchQueue.main.asyncAfter(deadline:.now()+duration){
                 finish(!demo && pairedWindow() != target ? "target changed" : "")
             }
-        }
+        } catch { finish("cannot start cropped display stream") }
     }
 }
 DispatchQueue.main.asyncAfter(deadline:.now()+duration+4){finish("timeout")}
