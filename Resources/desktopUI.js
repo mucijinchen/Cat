@@ -255,8 +255,9 @@
         report(['motion',x,y,vx,vy,smooth ? 1 : 0].join(' '));
     }
     // A window closing can briefly activate an excluded application.
-    // Stop input, sound and drawing immediately. Keep just the stationary
-    // controller for a short return to the same display, never its bitmap.
+    // Stop input, sound and drawing immediately. Keep the stationary
+    // controller and its monotonic clip clock for a short return to the
+    // same display, never a bitmap, animation queue or active voice.
     let parked = null;
     function forgetSpin() {
         if (parked) clearTimeout(parked.timeout);
@@ -268,6 +269,7 @@
         if (!saved || saved.until < performance.now() || saved.scale !== scale ||
             saved.width !== innerWidth || saved.height !== innerHeight) return;
         cat = saved.controller;
+        spinClock = saved.clock;
         last = performance.now();
         recoverUntil = last+200;
         nextFrame(last,false);
@@ -285,7 +287,7 @@
         cancelRetirement();
         forgetSpin();
         if (transient && cat?.state === 'spinFall' && !pinned && !held && !yarn && !reduced) {
-            parked = {controller:cat, scale:window.muciScale, width:innerWidth, height:innerHeight,
+            parked = {controller:cat, clock:spinClock, scale:window.muciScale, width:innerWidth, height:innerHeight,
                       until:performance.now()+100, timeout:null};
         }
         stopSpin();

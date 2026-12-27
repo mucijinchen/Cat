@@ -781,3 +781,45 @@ console.log('PASS desktop sound clock, hidden WebKit, unavailable preview, edits
     assert.notEqual(d.run('cat'),before);
 }
 console.log('PASS immediate exclusion, short focus return, expiry and explicit stop');
+// Losing focus to an excluded application stops sound and paint. A
+// transient return to the very same view must not pause the clip clock,
+// leak the prior image or replay the original state change.
+for (const hz of [60,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciScale=.64;
+    d.w.muciDisplayHz=hz;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.input(310,240);d.tick();
+    d.run("let hits=[],stops=0; sound.change=s=>{if(s==='spinFall')hits.push(performance.now())};sound.reset=()=>stops++;cat.trigger('spinFall')");
+    let p=d.tick();
+    const age=()=>d.run('performance.now()-hits[0]');
+    const check=()=>assert.ok(Math.abs(p.pose.eyes.phase*3600/(6*Math.PI)-age())<.01);
+    const controller=d.run('cat');
+    while (age()<1570) p=d.tick();
+    for (const delay of [5,50,96,99]) {
+        check();
+        d.w.muciStop(true);
+        assert.equal(d.run('spinClock'),null);
+        assert.equal(d.run('cat'),null);
+        assert.deepEqual(d.pending(),[false,true]);
+        const count=d.messages.length;
+        assert.equal(d.spaceAfter(delay),null);
+        assert.equal(d.messages.length,count);
+        d.input(310,240);
+        assert.equal(d.run('cat'),controller);
+        p=d.tick(1000/hz);
+        check();
+        const anchor=d.messages.slice(count).find(m=>m.startsWith('spin begin '));
+        assert.ok(Math.abs(Number(anchor.split(' ')[2])*1000-age())<.01);
+    }
+    while (age()<2260) p=d.tick();
+    check();
+    while (p.state==='spinFall' && age()<4000) p=d.tick();
+    assert.ok(Math.abs(age()-3600)<17);
+    assert.equal(d.run('hits.length'),1);
+    assert.equal(d.run('stops'),4);
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS rapid excluded-app returns keep the original clip clock without replaying sound');
