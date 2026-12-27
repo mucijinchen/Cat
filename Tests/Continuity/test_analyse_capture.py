@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from analyse_capture import layer_summary, action_summary, compare, draw_summary, main, parse, summary
+from analyse_capture import warmup_gap, layer_summary, action_summary, compare, draw_summary, main, parse, summary
 
 
 def frame(t, image=1, lag=1, scan=None):
@@ -252,6 +252,36 @@ class CaptureTest(unittest.TestCase):
                 self.assertAlmostEqual(result["witness"]["image_gap"]["ms"], max(first,last))
                 if result["errors"]:
                     self.assertIn("witness: full stream", result["errors"][0])
+
+    def test_cold_window_counts_first_gap_and_crossing_but_no_idle_or_clock_ticks(self):
+        plate = ["0 mode plate base=1060", "0 started 11",
+                 *(f"{t} frame {t} 20 {i+1} {t} {t+1}" for i,t in enumerate(range(0,101,10)))]
+        for early, crossing in [(30,30), (30.0004,20), (35.198875,20), (20,35.198875)]:
+            peer = ["0 mode window base=1000", "0 started 11", "105 paired interval-ms=12",
+                    frame(0), "12 status 12 1", "18 refresh 18 24", frame(early),
+                    frame(50), frame(70), frame(90), "100 status 100 1", frame(90+crossing),
+                    frame(144), frame(181)]
+            files = {"board": "\n".join(plate), "peer": "\n".join(peer)}
+            with self.subTest(early=early,crossing=crossing), \
+                 patch.object(sys, "argv", ["analyse_capture", "board", "peer", "--json",
+                                           "--max-stream-gap-ms","40","--max-warmup-gap-ms","30"]), \
+                 patch.object(Path, "read_text", lambda p: files[str(p)]), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), int(max(early,crossing)>30))
+                report = json.loads(stdout.getvalue())
+                self.assertAlmostEqual(report["witness"]["warmup_gap"]["ms"],max(early,crossing))
+                self.assertEqual(report["witness"]["image_gap"]["ms"],37)
+                self.assertLessEqual(report["combined"]["image_gap"]["ms"],10)
+
+    def test_warmup_needs_a_real_handoff_and_keeps_solo_tail(self):
+        board = parse(["0 mode plate base=1050", "0 frame 0 11 1 0 1", "50 frame 50 12 2 50 51"])
+        solo = ["0 mode window base=1000",frame(0),frame(30),frame(60),frame(90),frame(125.2)]
+        self.assertAlmostEqual(warmup_gap(parse(solo))["ms"],35.2)
+        for marker in ("", "49 paired interval-ms=12", "105 paired interval-ms=12"):
+            with self.assertRaises(ValueError):
+                warmup_gap(board,parse(solo+[marker]))
+        with self.assertRaises(ValueError):
+            parse(solo+["80 paired interval-ms=12"]*2)
 
     def test_reference_never_counts_as_a_pet_or_an_image(self):
         rows = ["0 mode plate base=1100 sweep=1"]

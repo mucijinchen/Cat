@@ -26,6 +26,44 @@ final class RefreshLog: NSObject {
     }
 }
 
+// During solo measurements the pet's last native keyframe may be the
+// last animation on the display. Keep the same independent compositor
+// workload as the plate rim during the switch back to WebKit. This
+// separate non-activating window is never in the SCWindow filter.
+@MainActor
+func soloReference(on screen: NSScreen) -> NSPanel {
+    let rect = CGRect(x:screen.frame.maxX-242, y:screen.frame.maxY-354, width:64, height:4)
+    let strip = NSPanel(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],
+                        backing:.buffered,defer:false)
+    strip.ignoresMouseEvents = true
+    strip.hasShadow = false
+    strip.hidesOnDeactivate = false
+    strip.isReleasedWhenClosed = false
+    strip.animationBehavior = .none
+    strip.level = .floating
+    strip.collectionBehavior = [.stationary,.ignoresCycle]
+    strip.backgroundColor = NSColor(srgbRed:0.46,green:0.19,blue:0.64,alpha:1)
+    let view = NSView(frame:CGRect(origin:.zero,size:rect.size))
+    strip.contentView = view
+    view.wantsLayer = true
+    let mark = CALayer()
+    mark.frame = CGRect(x:0,y:0,width:8,height:4)
+    mark.backgroundColor = NSColor.white.cgColor
+    view.layer!.addSublayer(mark)
+    let move = CABasicAnimation(keyPath:"position.x")
+    move.fromValue = 4
+    move.toValue = 60
+    move.duration = 0.4
+    move.autoreverses = true
+    move.repeatCount = .infinity
+    move.timingFunction = CAMediaTimingFunction(name:.linear)
+    let maximum = Float(max(1,screen.maximumFramesPerSecond))
+    move.preferredFrameRateRange = CAFrameRateRange(minimum:maximum,maximum:maximum,preferred:maximum)
+    mark.add(move,forKey:"solo.reference")
+    strip.orderFrontRegardless()
+    return strip
+}
+
 private let ticksToMS: Double = {
     var info = mach_timebase_info_data_t()
     mach_timebase_info(&info)
@@ -65,10 +103,12 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
     private let pipeline: Bool
     private var samples = [Reading]()
     private var primed = false
-    init(pipeline: Bool) {
+    private let alphaCheck: Bool
+    init(pipeline: Bool, alphaCheck: Bool = false) {
         self.pipeline = pipeline
+        self.alphaCheck = alphaCheck
         super.init()
-        samples.reserveCapacity(2400)
+        samples.reserveCapacity(alphaCheck ? 4 : 2400)
     }
     private func enqueue(_ job: Pending) {
         // With one prior frame and two reader slots, the stream always
@@ -121,6 +161,8 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         defer {samples.append(reading)}
         guard reading.status == SCFrameStatus.complete.rawValue || reading.status == SCFrameStatus.started.rawValue,
               let b = job.image else {return}
+        if alphaCheck && (CVPixelBufferGetWidth(b) != 16 || CVPixelBufferGetHeight(b) != 16
+                || CVPixelBufferGetPixelFormatType(b) != kCVPixelFormatType_32BGRA) { return }
         reading.begin = ms()
         guard CVPixelBufferLockBaseAddress(b,.readOnly)==kCVReturnSuccess else {return}
         reading.locked = ms()
@@ -146,10 +188,14 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         // A process can be running long before the capture service has
         // delivered a pixel. Keep all warm-up data, including any blanks.
         // Emit this one-shot notification off the sample queue.
-        if !primed && reading.opacity > 0 {
+        if !alphaCheck && !primed && reading.opacity > 0 {
             primed = true
             DispatchQueue.main.async { report("pixels ready") }
         }
+    }
+    func hasCornerResult() -> Bool {
+        precondition(alphaCheck && !pipeline)
+        return queue.sync { samples.contains { $0.status != SCFrameStatus.idle.rawValue } }
     }
     func finish() -> [Reading] {
         queue.sync {
@@ -163,6 +209,52 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         for r in finish() {r.write()}
         report("end")
     }
+}
+
+// The scripted overlay reserves the top left corner. Check that the
+// window filter preserves transparency before requesting any Cat pixels.
+// This one-shot test has separate records and cannot signal "pixels ready"
+// or contribute images to the continuity measurement.
+func validCorner(_ rows: [Reading]) -> Bool {
+    rows.contains { $0.end > 0 } && rows.allSatisfy {
+        if $0.status == SCFrameStatus.idle.rawValue { return $0.end == 0 }
+        return ($0.status == SCFrameStatus.complete.rawValue || $0.status == SCFrameStatus.started.rawValue)
+            && $0.end > 0 && $0.count == 0 && $0.alpha == 0
+    }
+}
+
+@MainActor func checkCorner(_ window: SCWindow) async throws {
+    let config = SCStreamConfiguration()
+    config.width = 16
+    config.height = 16
+    config.sourceRect = CGRect(x:0, y:0, width:16, height:16)
+    config.captureResolution = .nominal
+    config.showsCursor = false
+    config.capturesAudio = false
+    config.shouldBeOpaque = false
+    config.backgroundColor = CGColor.clear
+    config.ignoreShadowsSingleWindow = true
+    config.minimumFrameInterval = .zero
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    let probe = Sampler(pipeline:false, alphaCheck:true)
+    let stream = SCStream(filter:SCContentFilter(desktopIndependentWindow:window),
+                          configuration:config, delegate:probe)
+    try stream.addStreamOutput(probe, type:.screen, sampleHandlerQueue:probe.queue)
+    let begin = ms()
+    try await stream.startCapture()
+    // startCapture may finish before the first callback. Wait only for
+    // delivery, never for a subsequent frame to replace a failed read.
+    for _ in 0..<100 {
+        if probe.hasCornerResult() { break }
+        try await Task.sleep(nanoseconds:2_000_000)
+    }
+    try await stream.stopCapture()
+    let rows = probe.finish()
+    for row in rows {
+        print(row.entry,"corner",row.pts,row.status,row.count,row.end)
+    }
+    guard validCorner(rows) else { report("STOP invalid transparent corner"); exit(3) }
+    report("corner-verified "+String(window.windowID)+" "+String(ms()-begin))
 }
 
 // Exercise the real pixel reader without a window, capture access or a
@@ -204,6 +296,30 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--check-reader"]) {
             }
         }
     }
+    // The preflight uses a distinct size and must reject even alpha 1.
+    func cornerRead(_ size: Int, _ alpha: UInt32) -> Reading {
+        let probe = Sampler(pipeline:false, alphaCheck:true)
+        var image: CVPixelBuffer?
+        precondition(CVPixelBufferCreate(nil,size,size,kCVPixelFormatType_32BGRA,nil,&image)==kCVReturnSuccess)
+        let b = image!
+        precondition(CVPixelBufferLockBaseAddress(b,[]) == kCVReturnSuccess)
+        memset(CVPixelBufferGetBaseAddress(b)!,0,CVPixelBufferGetBytesPerRow(b)*size)
+        CVPixelBufferGetBaseAddress(b)!.storeBytes(of:alpha << 24,as:UInt32.self)
+        CVPixelBufferUnlockBaseAddress(b,[])
+        let now = ms()
+        probe.queue.sync { probe.ingest(Reading(entry:now,pts:now,status:complete),image:b) }
+        precondition(probe.hasCornerResult())
+        return probe.finish()[0]
+    }
+    let clear = cornerRead(16,0)
+    let packet = Reading(entry:2,pts:2,status:idle)
+    precondition(validCorner([clear,packet]))
+    precondition(!validCorner([]) && !validCorner([packet]))
+    for invalid in [Reading(entry:1,pts:1,status:complete),
+                    Reading(entry:1,pts:1,status:SCFrameStatus.blank.rawValue),
+                    cornerRead(16,1),cornerRead(16,255),cornerRead(32,0)] {
+        precondition(!validCorner([invalid,clear]))
+    }
     print("PASS 4096 direct and pipelined pixel records, including timestamps, idle packets, blanks and tail")
     exit(0)
 }
@@ -214,7 +330,9 @@ let listener = NSWorkspace.shared.notificationCenter.addObserver(
 // Capture must keep running when its test app loses foreground status.
 let activity = ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason:"Measure Cat window continuity")
 let args = CommandLine.arguments
-guard args.count == 5, ["spin","run","reference"].contains(args[4]), ["live", "window"].contains(args[1]), let pid = Int32(args[2]), let duration = Double(args[3]),
+let solo = args.count == 6 && args[5] == "--solo"
+let checkAlpha = args.count == 6 && (args[5] == "--check-alpha" || solo) && args[1] == "window" && args[4] != "reference"
+guard (args.count == 5 || checkAlpha), ["spin","run","reference"].contains(args[4]), ["live", "window"].contains(args[1]), let pid = Int32(args[2]), let duration = Double(args[3]),
       (1...60).contains(duration) else {exit(2)}
 let expectedBundle = args[4] == "reference" ? "local.march.CatReference" : "local.march.MuciCat"
 var capture: SCStream?
@@ -238,17 +356,36 @@ Task { @MainActor in
             target = try await locate()
         }
         guard let (window,display) = target else {report("STOP Cat overlay unavailable");exit(2)}
-        let independent = args[1] == "window"
-        let filter = independent ? SCContentFilter(desktopIndependentWindow:window)
-                                 : SCContentFilter(display:display,including:[window])
         let screen = NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
         }
+        let strip = solo ? screen.map { soloReference(on:$0) } : nil
+        let independent = args[1] == "window"
+        let paired = independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1"
+        if checkAlpha {
+            // Panel registration can reconfigure the compositor. Finish
+            // both setup operations before the first full-window request.
+            var waiting = paired
+            let ready = DispatchSource.makeSignalSource(signal:SIGUSR2, queue:.main)
+            signal(SIGUSR2,SIG_IGN)
+            ready.setEventHandler { MainActor.assumeIsolated { waiting = false } }
+            ready.resume()
+            report("target "+String(window.windowID))
+            try await checkCorner(window)
+            while waiting { try await Task.sleep(nanoseconds:5_000_000) }
+            ready.cancel()
+            if paired { report("plate registered") }
+        }
+        let filter = independent ? SCContentFilter(desktopIndependentWindow:window)
+                                 : SCContentFilter(display:display,including:[window])
         let cadence = RefreshLog()
-        // The independent window must not drive a second display link.
-        let link = independent ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
+        // The plate has a passive rim, no display link. Maintain one
+        // refresh clock across the last spin pose and the next clip. A
+        // live display observer already supplies its own clock.
+        let drive = solo || paired
+        let link = independent && !drive ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
         let hz = Float(max(1,screen?.maximumFramesPerSecond ?? 60))
-        link?.preferredFrameRateRange = CAFrameRateRange(minimum:min(hz,60),maximum:hz,preferred:hz)
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum:drive ? hz : min(hz,60),maximum:hz,preferred:hz)
         link?.add(to:.main,forMode:.common)
         defer { link?.invalidate() }
         let config = SCStreamConfiguration()
@@ -281,7 +418,6 @@ Task { @MainActor in
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream
         try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
-        let paired = independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1"
         var handoff: DispatchSourceSignal?
         var bounded = false
         if paired {
@@ -317,6 +453,7 @@ Task { @MainActor in
         sampler.write()
         if paired && !bounded { report("STOP missing plate handoff"); exit(3) }
         cadence.write()
+        strip?.orderOut(nil)
         ProcessInfo.processInfo.endActivity(activity)
         exit(0)
     } catch {report("STOP "+error.localizedDescription);exit(2)}

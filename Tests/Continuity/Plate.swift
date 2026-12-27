@@ -350,6 +350,11 @@ if !demo && placement==nil {log("STOP no dedicated plane");exit(2)}
 let inputReader=PlateReader(rect)
 var capture:SCStream?
 var stopping=false
+// Keep the guard visible until *both* observers drain. Removing it
+// while the independent window is still sampling can induce a surface
+// reconfiguration in the middle of the last measured second.
+let coordinated = !demo && ProcessInfo.processInfo.environment["CONTINUITY_ARM_PLATE"] == "1"
+var released = !coordinated
 @MainActor func aligned()->Bool {
     guard panel.isVisible && panel.isOpaque && panel.alphaValue==1 && panel.frame == cover &&
         NSScreen.screens.count==1 && NSScreen.main?.frame==screenFrame &&
@@ -367,6 +372,14 @@ var stopping=false
             catch { if result.isEmpty {result="cannot stop display stream"} }
         }
         if let failure=inputReader.end() {result=failure}
+        if coordinated && result.isEmpty {
+            log("plate drained")
+            let until = CACurrentMediaTime()+4
+            while !released && CACurrentMediaTime()<until {
+                try? await Task.sleep(nanoseconds:20_000_000)
+            }
+            if !released {result="missing window drain"}
+        }
         if !result.isEmpty {log("STOP "+result)}
         panel.orderOut(nil)
         log("end")
@@ -375,7 +388,7 @@ var stopping=false
 }
 let stopSignal=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main)
 signal(SIGTERM,SIG_IGN)
-stopSignal.setEventHandler{ MainActor.assumeIsolated {finish("terminated")} }
+stopSignal.setEventHandler{ MainActor.assumeIsolated {released=true;finish("terminated")} }
 stopSignal.resume()
 inputReader.stop={s in MainActor.assumeIsolated {finish(s)} }
 panel.orderFrontRegardless()
@@ -387,10 +400,24 @@ let observers=[NSApplication.didChangeScreenParametersNotification,NSWindow.didM
         MainActor.assumeIsolated { if !aligned(){finish("geometry changed")} }
     }
 }
+// Build the panel before the window reader starts measuring. The
+// parent releases the display filter only once the same Cat window has
+// delivered real pixels. Revalidate the geometry after waiting.
+var waitingForWindow = coordinated
+let drainSignal=DispatchSource.makeSignalSource(signal:SIGUSR2,queue:.main)
+signal(SIGUSR2,SIG_IGN)
+drainSignal.setEventHandler { MainActor.assumeIsolated {released=true} }
+drainSignal.resume()
+let windowSignal=DispatchSource.makeSignalSource(signal:SIGUSR1,queue:.main)
+signal(SIGUSR1,SIG_IGN)
+windowSignal.setEventHandler { MainActor.assumeIsolated {waitingForWindow=false} }
+windowSignal.resume()
+if waitingForWindow {log("plate armed")}
 let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],reason:"Check test plate timing")
 DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
     Task { @MainActor in
         do {
+            while waitingForWindow && !stopping {try await Task.sleep(nanoseconds:10_000_000)}
             guard aligned(), !stopping, CGPreflightScreenCaptureAccess() else {finish("not ready");return}
             let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
             guard !stopping, aligned(), content.displays.count==1, let display=content.displays.first,

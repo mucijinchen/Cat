@@ -110,10 +110,10 @@ fi
 
 wait_for() {
     local i
-    for i in {1..80}; do
+    for i in {1..160}; do
         if grep -q "$2" "$1"; then return 0; fi
         kill -0 "$3" 2>/dev/null || break
-        sleep 0.1
+        sleep 0.05
     done
     echo "Missing $2 in $1" >&2
     tail -n 5 "$1" >&2
@@ -147,6 +147,11 @@ run_case() (
             fi
         fi
     }
+    drain_observers() {
+        wait "$second"; second=
+        if [[ "$plate" == 1 ]]; then kill -USR2 "$first"; fi
+        if [[ -n "$first" ]]; then wait "$first"; first=; fi
+    }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
     if (( warmup )); then echo "Checking cold start $mode (plate=$plate)"
@@ -176,7 +181,15 @@ run_case() (
             -MuciCat.Settings.v1 test > cat.log 2>&1 & catpid=$!
     fi
     wait_for cat.log "sample continuity active $mode" "$catpid"
-    sleep 0.7
+    local alpha=0
+    if (( !activation )) && [[ "$mode" != reference && "$peer" == window ]]; then
+        # Overlap the old launch allowance with registration of the
+        # independent filter. Never delay the stimulus to retry a sample.
+        wait_for cat.log "sample continuity draws " "$catpid"
+        alpha=1
+    else
+        sleep 0.7
+    fi
     if (( activation )); then
         if [[ "$stimulus" == focus ]]; then "$work/Stimulus" --check-focus; fi
         "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" > cues.log 2>&1 & b=$!
@@ -206,16 +219,33 @@ run_case() (
     # the second executable can beat the first by hundreds of milliseconds.
     # Let the independent stream deliver foreground pixels before asking
     # WindowServer for a second stream, and keep the complete warm-up logs.
-    "$work/SamplerB" "$peer" "$catpid" "$((duration+2))" "$mode" > peer.log 2>&1 & second=$!
-    wait_for peer.log 'pixels ready' "$second"
-    sleep 0.12
-    wait_for peer.log ' started ' "$second"
+    set -- "$peer" "$catpid" "$((duration+2))" "$mode"
+    if (( warmup )) && [[ "$plate" == 0 ]]; then
+        set -- "$@" --solo
+    elif (( alpha )); then
+        set -- "$@" --check-alpha
+    fi
+    "$work/SamplerB" "$@" > peer.log 2>&1 & second=$!
     if [[ "$plate" == 1 ]]; then
+        # Launch the helper while the independent observer is checking
+        # the transparent corner. Its display stream stays disarmed.
         local target
-        target=$(awk '$2=="started" {print $3; exit}' peer.log)
+        wait_for peer.log ' target ' "$second"
+        target=$(awk '$2=="target" {print $3; exit}' peer.log)
         set -- "$mode" "$duration" "$catpid" "$target"
         if (( warmup )); then set -- "$@" --corner; fi
-        "$work/Plate" "$@" > main.log 2>&1 & first=$!
+        CONTINUITY_ARM_PLATE=1 "$work/Plate" "$@" > main.log 2>&1 & first=$!
+        wait_for main.log 'plate armed' "$first"
+        kill -USR2 "$second"
+    fi
+    if (( alpha )); then wait_for peer.log 'corner-verified' "$second"; fi
+    wait_for peer.log 'pixels ready' "$second"
+    wait_for peer.log ' started ' "$second"
+    sleep 0.12
+    if [[ "$plate" == 1 ]]; then
+        grep -q " plate registered" peer.log
+        grep -q " started $target " peer.log
+        kill -USR1 "$first"
         wait_for main.log 'pixels ready' "$first"
         kill -USR1 "$second"
         wait_for peer.log 'paired interval-ms=12' "$second"
@@ -224,12 +254,9 @@ run_case() (
         wait_for main.log 'pixels ready' "$first"
     fi
     if (( warmup )); then
+        drain_observers
         set -- peer.log
-        if [[ "$plate" == 1 ]]; then
-            wait "$first"; first=
-            set -- main.log peer.log
-        fi
-        wait "$second"; second=
+        if [[ "$plate" == 1 ]]; then set -- main.log peer.log; fi
         kill -0 "$catpid"
         local log
         for log in "$@"; do
@@ -237,7 +264,7 @@ run_case() (
             awk '$2=="frame" {if (!frames++) start=$3; end=$3}
                  END {exit end-start<2500}' "$log"
         done
-        python3 -B "$here/analyse_capture.py" "$@" --max-stream-gap-ms 40 --max-change-ms 90
+        python3 -B "$here/analyse_capture.py" "$@" --max-warmup-gap-ms 30 --max-stream-gap-ms 30 --max-change-ms 90
         exit 0
     fi
     # Protect the first activation against cold WebKit, signing and
@@ -259,8 +286,7 @@ run_case() (
     for pid in "$first" "$second" "$catpid"; do
         kill -0 "$pid" || { echo "Capture ended early" >&2; exit 1; }
     done
-    wait "$first"; first=
-    wait "$second"; second=
+    drain_observers
 
     bash "$here/verify-case.sh" "$scenario" "$PWD"
 )

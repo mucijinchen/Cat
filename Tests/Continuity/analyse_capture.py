@@ -35,6 +35,7 @@ class Stream:
     spaces: list = field(default_factory=list)
     reference: list = field(default_factory=list)
     sweep: bool = False
+    handoff: float = None
 
 
 def number(s):
@@ -64,6 +65,10 @@ def parse(lines):
                         data.base = number(part[5:])
             elif kind == "wall":
                 data.wall = number(parts[2])
+            elif kind == "paired":
+                if data.handoff is not None or parts[2:] != ["interval-ms=12"]:
+                    raise ValueError("invalid or duplicate plate handoff")
+                data.handoff = number(parts[0])
             elif kind == "started":
                 data.window = parts[2]
             elif kind == "SPACE":
@@ -224,6 +229,26 @@ def compare(primary, witness):
                 image_gap=largest(combined), unobserved=largest(sorted(combined+idle)))
 
 
+def warmup_gap(primary, witness=None):
+    """Use real image times, including both sides of the pacing change."""
+    if witness is None:
+        if primary.mode != "window" or primary.handoff is not None:
+            raise ValueError("expected a single unpaired test window")
+        return largest([f.pts for f in primary.frames])
+    if primary.mode != "plate" or witness.mode != "window" or witness.handoff is None:
+        raise ValueError("missing window and plate handoff")
+    if primary.base is None or witness.base is None:
+        raise ValueError("missing clock in paired warm-up")
+    times = [f.pts for f in witness.frames]
+    offset = primary.base-witness.base
+    if not (times[0] < primary.frames[0].pts+offset < witness.handoff
+            < primary.frames[-1].pts+offset and witness.handoff < times[-1]):
+        raise ValueError("handoff outside paired coverage")
+    # Include the first subsequent image even if the acknowledgement
+    # coincides with the rounded timestamp of the previous one.
+    return largest(times[:bisect_right(times, witness.handoff)+1])
+
+
 def action_summary(primary, witness, cues):
     """Keep real samples bracketing the stimulus, including any gap crossing its edges."""
     markers = [(row[1], number(row[0])) for row in map(str.split, cues)
@@ -313,6 +338,8 @@ def describe(name, row):
               f"duplicate_pts={row['duplicate_pts']} repeated={row['repeated_images']} "
               f"hold={row['hold_ms']} change_gap={row['change_gap_ms']} "
               f"delay({row['delay_basis']})={row['delay_ms']} scan={row['scan_ms']}")
+        if "warmup_gap" in row:
+            print(f"  startup through handoff or solo run={row['warmup_gap']['ms']:.6f} ms")
         if "reference_changes" in row:
             print(f"  rim changes={row['reference_changes']} max_interval={row['reference_gap_ms']:.6f}")
         lag = row["at_image_gap"]
@@ -344,6 +371,8 @@ def main():
     p.add_argument("--min-spaces", type=int, default=0)
     p.add_argument("--app-log", type=Path, help="compare app draw timestamps without filling image gaps")
     p.add_argument("--cues", type=Path, help="Stimulus log with monotonic begin/end markers")
+    p.add_argument("--max-warmup-gap-ms", type=number,
+                   help="limit the independent window through the plate handoff, or the entire solo check")
     p.add_argument("--max-stream-gap-ms", type=number,
                    help="limit each stream from its first to last image, including unpaired warm-up and tail")
     p.add_argument("--max-action-gap-ms", type=number, help="limit image gaps on each route overlapping the stimulus")
@@ -355,6 +384,8 @@ def main():
         p.error("--cues requires a witness capture")
     if args.max_action_gap_ms is not None and (not args.cues or args.max_action_gap_ms <= 0):
         p.error("--max-action-gap-ms requires --cues and a positive limit")
+    if args.max_warmup_gap_ms is not None and args.max_warmup_gap_ms <= 0:
+        p.error("--max-warmup-gap-ms must be positive")
     if args.max_stream_gap_ms is not None and args.max_stream_gap_ms <= 0:
         p.error("--max-stream-gap-ms must be positive")
     if args.split_ms <= 0:
@@ -368,6 +399,9 @@ def main():
             out["combined"] = compare(primary, witness)
             if args.cues:
                 out["action"] = action_summary(primary, witness, args.cues.read_text().splitlines())
+        if args.max_warmup_gap_ms is not None:
+            gap = warmup_gap(primary, witness if args.witness else None)
+            out["witness" if args.witness else "primary"]["warmup_gap"] = gap
         if args.app_log:
             lines = args.app_log.read_text().splitlines()
             gap = out.get("action", out.get("combined", out["primary"]))["image_gap"]
@@ -412,6 +446,10 @@ def main():
                 print(name, row)
             else:
                 describe(name, row)
+        if "warmup_gap" in row and row["warmup_gap"]["ms"] > args.max_warmup_gap_ms:
+            gap = row["warmup_gap"]
+            errors.append(f"{name}: window warm-up gap {gap['ms']:.6f} ms "
+                          f"exceeds {args.max_warmup_gap_ms:g} ms [{gap['start']},{gap['end']}]")
         if row.get("blank") or row.get("no_foreground"):
             errors.append(f"{name}: empty sample")
         if "reference_changes" in row and (row["reference_changes"] < 3 or

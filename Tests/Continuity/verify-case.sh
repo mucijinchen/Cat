@@ -34,6 +34,11 @@ elif [[ "${CONTINUITY_PLATE:-0}" == 1 ]]; then
     echo "Requested display plate evidence is missing" >&2; exit 1
 fi
 set -- --min-spaces "$spaces"
+# New paired recordings also enforce the cold-start limit. Old logs
+# without a pacing change still support their original full-run checks.
+if grep -q ' mode plate ' main.log && { [[ "${CONTINUITY_PLATE:-0}" == 1 ]] || grep -q ' paired ' peer.log; }; then
+    set -- "$@" --max-warmup-gap-ms 30
+fi
 if [[ "$mode" != reference ]]; then set -- "$@" --app-log cat.log; fi
 if [[ "$mode" == spin ]]; then set -- "$@" --require-layer; fi
 python3 -B "$here/analyse_capture.py" main.log peer.log "$@" \
