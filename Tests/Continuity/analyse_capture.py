@@ -66,7 +66,7 @@ def parse(lines):
             elif kind == "wall":
                 data.wall = number(parts[2])
             elif kind == "paired":
-                if data.handoff is not None or parts[2:] not in (["interval-ms=12"], ["interval-ms=8"]):
+                if data.handoff is not None or parts[2:] not in (["interval-ms=0"], ["interval-ms=12"], ["interval-ms=8"]):
                     raise ValueError("invalid or duplicate plate handoff")
                 data.handoff = number(parts[0])
             elif kind == "started":

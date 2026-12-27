@@ -274,7 +274,7 @@ run_case() (
         kill -USR1 "$first"
         wait_for main.log 'pixels ready' "$first"
         kill -USR2 "$first"
-        wait_for peer.log 'paired interval-ms=\(8\|12\)$' "$first"
+        wait_for peer.log 'paired interval-ms=0$' "$first"
     elif (( !warmup )); then
         "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
         wait_for main.log 'pixels ready' "$first"

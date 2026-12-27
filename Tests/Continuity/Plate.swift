@@ -47,12 +47,25 @@ private let ticksToMS:Double = {
     return Double(info.numer)/Double(info.denom)/1e6
 }()
 
+// A callback may be delivered while the compositor is still writing
+// its IOSurface. Never ask it to synchronise with an early CPU read.
+// Only the pixel reader waits, for at most one 120 Hz refresh. A late
+// packet proceeds immediately. Neither timestamp is adjusted.
+func readDelayUS(presentation:Double, now:Double) -> UInt32 {
+    let delay = presentation + 1 - now
+    guard delay.isFinite, delay > 0 else { return 0 }
+    return UInt32(min(delay * 1000, 8_000).rounded(.up))
+}
+
 // Only non-image aggregate timing and a changing sequence number leave this process.
 final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
     let queue=DispatchQueue(label:"plate.video",qos:.userInteractive)
     // The ScreenCaptureKit delivery queue must stay free while the GPU
     // finishes writing the cropped IOSurface. Read it in order on video.
     let delivery=DispatchQueue(label:"plate.delivery",qos:.userInteractive)
+    // Leave room in the eight-surface pool for capture while validating
+    // pixels. A consumer falling behind must fail the entire trial.
+    private let slots=DispatchSemaphore(value:4)
     let rect:CGRect
     private var serial=0,signature: UInt64=0
     private var lastReference = -1, reference = 0
@@ -86,7 +99,14 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func stream(_ stream:SCStream, didOutputSampleBuffer sampleBuffer:CMSampleBuffer, of type:SCStreamOutputType) {
         let arrival=ms()
-        queue.async { [self] in receive(sampleBuffer,type,arrival) }
+        guard slots.wait(timeout:.now()) == .success else {
+            queue.async { [self] in fail("plate surface backlog") }
+            return
+        }
+        queue.async { [self] in
+            defer {slots.signal()}
+            receive(sampleBuffer,type,arrival)
+        }
     }
     private func receive(_ sampleBuffer:CMSampleBuffer,_ type:SCStreamOutputType,_ arrival:Double) {
         guard !requestedStop else {return}
@@ -118,6 +138,8 @@ final class PlateReader:NSObject, SCStreamOutput, SCStreamDelegate {
         guard factor==0.5, Int(rect.height*factor)==h else {
             fail("unexpected output size "+String(w)+"x"+String(h));return
         }
+        let wait = readDelayUS(presentation:t, now:ms())
+        if wait > 0 {usleep(wait)}
         guard CVPixelBufferLockBaseAddress(b,.readOnly)==kCVReturnSuccess else {fail("lock");return}
         defer {CVPixelBufferUnlockBaseAddress(b,.readOnly)}
         guard let src=CVPixelBufferGetBaseAddress(b) else {fail("format");return}
@@ -236,6 +258,11 @@ func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,c
 }
 
 if test {
+    precondition(readDelayUS(presentation:10,now:7.5)==3500)
+    precondition(readDelayUS(presentation:10,now:11)==0)
+    precondition(readDelayUS(presentation:10,now:70)==0)
+    precondition(readDelayUS(presentation:10,now:0)==8000)
+    precondition(readDelayUS(presentation:.nan,now:0)==0)
     let frame=CGRect(x:0,y:0,width:1512,height:982)
     let source=CGRect(x:1320,y:321,width:128,height:128)
     let plate=source.insetBy(dx:-16,dy:-16)

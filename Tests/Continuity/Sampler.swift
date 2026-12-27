@@ -400,8 +400,8 @@ func observeWindow(_ window: SCWindow, display: SCDisplay, screen: NSScreen?,
     config.showsCursor = false
     config.shouldBeOpaque = false
     config.pixelFormat = kCVPixelFormatType_32BGRA
-    // Avoid a frame interval floor before both streams are active.
-    // Reconfigure the same window stream after the real handoff.
+    // Accept every image throughout the run. Changing the stream's
+    // interval during capture can skip a refresh beside an idle packet.
     config.minimumFrameInterval = .zero
     config.capturesAudio = false
     config.backgroundColor = CGColor.clear
@@ -411,29 +411,19 @@ func observeWindow(_ window: SCWindow, display: SCDisplay, screen: NSScreen?,
     let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
     try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
     var handoff: DispatchSourceSignal?
-    var bounded = false
+    var handedOff = false
     if paired {
-        // Both channels now see a moving surface. Only the app and
-        // the reference strip should request display refreshes. Stop
-        // driving the entire desktop from a measurement process.
+        // The handoff stops the startup-only refresh request. Keep the
+        // original stream and timebase, including its first and last image.
         signal(SIGUSR2, SIG_IGN)
         let ready = DispatchSource.makeSignalSource(signal:SIGUSR2, queue:.main)
         ready.setEventHandler {
-            Task { @MainActor in
-                guard config.minimumFrameInterval == .zero else {
-                    report("STOP duplicate plate handoff"); exit(3)
-                }
-                // A 12 ms floor can skip two display ticks around a
-                // single idle packet on a 120 Hz display.
-                let interval: Int64 = hz >= 120 ? 8 : 12
-                config.minimumFrameInterval = CMTime(value:interval,timescale:1000)
-                do {
-                    try await stream.updateConfiguration(config)
-                    link?.isPaused = true
-                    bounded = true
-                    report("paired interval-ms=\(interval)")
-                } catch { report("STOP cannot pace paired capture"); exit(3) }
+            guard !handedOff, config.minimumFrameInterval == .zero else {
+                report("STOP duplicate or invalid plate handoff"); exit(3)
             }
+            link?.isPaused = true
+            handedOff = true
+            report("paired interval-ms=0")
         }
         ready.resume()
         handoff = ready
@@ -448,7 +438,7 @@ func observeWindow(_ window: SCWindow, display: SCDisplay, screen: NSScreen?,
     try await stream.stopCapture()
     handoff?.cancel()
     sampler.write()
-    if paired && !bounded { report("STOP missing plate handoff"); exit(3) }
+    if paired && !handedOff { report("STOP missing plate handoff"); exit(3) }
     cadence.write()
     strip?.orderOut(nil)
 }

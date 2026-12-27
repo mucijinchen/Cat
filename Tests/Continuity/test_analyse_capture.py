@@ -177,6 +177,32 @@ class CaptureTest(unittest.TestCase):
                 self.assertEqual(layer["within_gap"], 2)
                 self.assertEqual(result["image_gap"]["ms"], gap)
 
+    def test_paired_capture_entry_and_exit_gaps(self):
+        # Rebased hardware timestamps. An overlap below 40 ms must not
+        # excuse either stream's failure. A status packet is not a frame.
+        cases = [
+            ([54.5039166, 79.5034166, 96.1698749, 158.6694166, 208.6689166],
+             [55.8008753, 80.2268333, 100.0000003, 190.1319583, 215.4156253],
+             62.4995417, 90.131958, 58.6694163),
+            ([66.6668753, 75.0002503, 83.3335003, 100.0000003, 141.6658753, 149.9994586, 166.6659169],
+             [63.5378326, 73.6816656, 87.0154997, 98.1282906, 139.7736656, 153.3093747, 166.2612076],
+             41.665875, 41.645375, 39.7736653),
+        ]
+        for live, peer, plate_gap, window_gap, joint in cases:
+            files = {"a": "\n".join(["0 mode live base=1000", "125 status 125 1", *map(frame, live)]),
+                     "b": "\n".join(["0 mode window base=980", *(frame(t+20) for t in peer)])}
+            with self.subTest(joint=joint), \
+                 patch.object(sys, "argv", ["analyse_capture", "a", "b", "--json",
+                                           "--max-stream-gap-ms", "40"]), \
+                 patch.object(Path, "read_text", lambda p: files[str(p)]), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), 1)
+                report = json.loads(stdout.getvalue())
+                for source, expected in (("primary", plate_gap), ("witness", window_gap), ("combined", joint)):
+                    self.assertAlmostEqual(report[source]["image_gap"]["ms"], expected, places=6)
+                for source in ("primary", "witness"):
+                    self.assertTrue(any(source + ": full stream" in msg for msg in report["errors"]))
+
     def test_action_gate_keeps_full_run_and_ignores_idle_as_pixels(self):
         files = {"cues": "1100 begin\n1240 end", "app": "desktopUI sample continuity draws 1900 2000 2250"}
         def check(gap, limit):
@@ -304,6 +330,7 @@ class CaptureTest(unittest.TestCase):
                 warmup_gap(board,parse(solo+[marker]))
         with self.assertRaises(ValueError):
             parse(solo+["80 paired interval-ms=12"]*2)
+        self.assertEqual(parse(solo+["80 paired interval-ms=0"]).handoff, 80)
         self.assertEqual(parse(solo+["80 paired interval-ms=8"]).handoff, 80)
         with self.assertRaises(ValueError):
             parse(solo+["80 paired interval-ms=20"])
