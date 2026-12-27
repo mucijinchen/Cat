@@ -97,6 +97,23 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
             """
             pageScripts.append(WKUserScript(source:guarded, injectionTime:.atDocumentEnd, forMainFrameOnly:true))
         }
+        if extra == "desktopUI" {
+            // Sample the real upper-body displacement from the pose being
+            // drawn. Report only a height, never a screen or pointer point.
+            let settleBridge = """
+            if (window.desktopMotion) {
+                const drawMotion = window.desktopMotion;
+                window.desktopMotion = (p,t) => {
+                    const placing = p.state === 'lieDown' && !readingText && !held && !yarn &&
+                        window.muciDisplayHz >= 90 && !(p.pose.fx?.zzz > .01);
+                    const height = placing ? p.scale * (p.pose.head?.y+p.pose.chest?.y)/2 : null;
+                    window.muciPoseHeight = Number.isFinite(height) ? height : null;
+                    drawMotion(p,t);
+                };
+            }
+            """
+            pageScripts.append(WKUserScript(source:settleBridge,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
+        }
         if CommandLine.arguments.contains("--measure"), extra != "sheet",
            let js = try? String(contentsOf:resources.appendingPathComponent("measure.js"),encoding:.utf8) {
             pageScripts.append(WKUserScript(source:js,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
@@ -186,7 +203,25 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
                 ++restTicket;
                 if (window.muciDisplayHz >= 90 && cat && paceRest()) {
                     restPaint = performance.now();
+                    // A foreground process can terminate between two live
+                    // lie-down poses. The next Swift pulse then has to wait
+                    // for both application queues. Arm the page's existing
+                    // deadline for the first display period as soon as
+                    // renderNext has installed it. No second timer or RAF.
+                    if (lying && typeof queueMicrotask === 'function') {
+                        const id = restTicket, owner = cat, painted = restPaint;
+                        queueMicrotask(() => {
+                            if (id !== restTicket || cat !== owner || cat.state !== 'lieDown' ||
+                                sceneSuspended || document.hidden !== false || last == null ||
+                                recoveryTimer === null || nap != null || window.muciDisplayHz < 90) return;
+                            const age = performance.now()-painted;
+                            if (age >= 6) return;
+                            clearTimeout(recoveryTimer);
+                            armFrameDeadline(Math.max(6,1000/window.muciDisplayHz-age));
+                        });
+                    }
                     value = (cat.state === 'sleep' ? 'sleep-pace ' : 'rest-pace ') + restTicket;
+                    if (lying && Number.isFinite(window.muciPoseHeight)) value += ' '+window.muciPoseHeight;
                 }
             }
             window.webkit.messageHandlers.status.postMessage({

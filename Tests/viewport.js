@@ -215,6 +215,62 @@ for (const hz of [60,90,120]) {
 }
 console.log('PASS Mac rest display pulses only at high refresh, stale replies and hidden page');
 
+// Block delivery of both Swift and RAF in the middle of a lie-down.
+// The Mac page owns one fallback. An old microtask must not postpone
+// its replacement or restart the scene on hide.
+for (const hz of [60,90,120]) {
+    const d=desktop();
+    const queue=[];
+    d.w.queueMicrotask=work=>queue.push(work);
+    d.w.document.hidden=false;
+    d.w.muciMeasuring=false;
+    d.w.muciDisplayHz=hz;
+    const source=read('Sources/CursorWeb.swift').split('let forwarding = """')[1].split('"""')[0];
+    d.run(source.replace('\\(extra == "desktopUI")','true').replace('\\(current)','1'));
+    d.input(400,300);
+    for(let i=0;i<220 && d.run('cat.state')!=='lieDown';i++)d.tick();
+    assert.equal(d.run('cat.state'),'lieDown');
+    if(hz===60) { assert.equal(queue.length,0);continue; }
+    assert.equal(queue.length,1);
+    d.tick(8);
+    const prior=d.deadline();
+    queue.shift()();
+    assert.equal(d.deadline(),prior);
+    queue.shift()();
+    assert.ok(d.deadline()>=6 && d.deadline()<=1000/hz);
+    const id=d.run('restTicket');
+    assert.equal(d.timeout().state,'lieDown');
+    assert.equal(d.alarmAfter(7,()=>d.w.muciRestPulse(id)),null);
+    queue.shift()();
+    assert.deepEqual(d.pending(),[true,true]);
+    d.tick(10);
+    d.hide();
+    queue.shift()();
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS Mac lie-down timer without RAF or Swift, stale pulses, hide and 60 Hz');
+
+// Report real descent only during the moving part of a lie-down.
+for (const hz of [60,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciMeasuring=false;
+    d.w.muciDisplayHz=hz;
+    const src=read('Sources/CursorWeb.swift');
+    const forwarding=src.split('let forwarding = """')[1].split('"""')[0];
+    d.run(forwarding.replace('\\(extra == "desktopUI")','true').replace('\\(current)','1'));
+    d.run(src.split('let settleBridge = """')[1].split('"""')[0]);
+    d.input(400,300);
+    for(let i=0;i<300;i++)d.tick();
+    const bodies=d.messages.map(m=>m.text).filter(s=>s?.startsWith('rest-pace ')&&s.split(' ').length===3).map(s=>+s.split(' ')[2]);
+    if (hz===60) assert.equal(bodies.length,0);
+    else assert.ok(bodies.length>25 && bodies.every(Number.isFinite) && Math.max(...bodies)-Math.min(...bodies)>5);
+    assert.equal(d.w.muciPoseHeight,null);
+    d.w.muciStop();
+}
+console.log('PASS Mac body descent only during lie-down at high refresh');
+
 // With the real bridge, sleep deadlines cover focus return even after
 // the 850 ms page alarm. They expire without extending a later nap.
 for (const hz of [60,90,120]) {

@@ -109,6 +109,25 @@ check(highRates.allSatisfy { rate in
 do {
     let host = NSView(frame:NSRect(x:0,y:0,width:800,height:600))
     host.wantsLayer = true
+    var descent = BodyDescent()
+    check(descent.correction(height:31,time:0,pixel:0.5) == nil &&
+          descent.correction(height:31,time:0.008,pixel:0.5) == nil &&
+          descent.correction(height:32,time:0.016,pixel:0.5) == nil,
+          "静止、起身和第一帧不添加位移")
+    check(descent.correction(height:30,time:0.024,pixel:0.5) == 0.5 &&
+          descent.correction(height:29,time:0.032,pixel:0.5) == 0.45,
+          "趴下仅平滑已发生的动作，最多移动一个物理像素")
+    check(descent.correction(height:26,time:0.14,pixel:0.5) == nil &&
+          descent.correction(height:nil,time:0.15,pixel:0.5) == nil &&
+          descent.correction(height:18,time:0.16,pixel:0.5) == nil,
+          "中断、丢失或停止后不连接过期姿势")
+    let ground = CATransform3DMakeTranslation(52,93,0)
+    check([-450.0,0.0,450.0].allSatisfy { pivot in
+        let a = BodyDescent.from(ground,pivot:pivot,delta:0.5/176)
+        return abs(pivot*a.m22+a.m42 - (pivot+93)) < 0.000001 &&
+            abs((pivot+176)*a.m22+a.m42 - (pivot+176+93.5)) < 0.000001 &&
+            a.m41 == 52 && a.m11 == 1
+    }, "趴下保持脚底不动，窗口锚点不改变原有平移或水平尺寸")
     var pulse = RestPulse()
     pulse.arm(17,at:0,phase:.transition)
     check(pulse.take(at:0.0055) == nil && pulse.take(at:0.007) == 17 &&

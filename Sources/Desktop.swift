@@ -101,6 +101,35 @@ struct RestPulse {
     mutating func cancel() { ticket = nil }
 }
 
+// Smooth only the measured descent between two consecutive poses. Keep
+// most of the pose change on the rig so the paws stay planted. The small
+// correction returns to zero and cannot alter the model or cursor target.
+struct BodyDescent {
+    private var previous: (height:Double, time:Double)?
+
+    // The live canvas is centred on the projected feet before the
+    // desktop translation. Pin that point even for a non-centred
+    // NSView layer anchor. Use the canvas half-extent as a conservative
+    // bound for the displacement of its top edge.
+    static func from(_ target:CATransform3D, pivot:Double, delta:Double) -> CATransform3D {
+        var result = target
+        result.m22 += delta
+        result.m42 -= delta*pivot
+        return result
+    }
+
+    mutating func correction(height:Double?, time:Double, pixel:Double) -> Double? {
+        guard let height, height.isFinite, (0...1000).contains(height) else {
+            previous = nil
+            return nil
+        }
+        defer { previous = (height,time) }
+        guard let last = previous, time >= last.time, time-last.time < 0.060,
+              height < last.height, last.height-height < 12 else { return nil }
+        return min(pixel,(last.height-height)*0.45)
+    }
+}
+
 // Only a real down starts a gesture. Display-link samples may advance or end
 // that gesture, never adopt a button already held when the overlay reappears.
 struct DesktopGesture {
@@ -308,6 +337,9 @@ final class DesktopController: NSObject {
   // A single display pulse can be outstanding. Never queue a burst of
   // catch-up frames while the renderer or the window is unavailable.
   private var pulse = RestPulse()
+  private var descent = BodyDescent()
+  private var smoothDescent = false
+  private static let descentKey = "Cat.lieDown"
   // Only keep the native deadline on the low-latency path while WebKit
   // is handing off between Spaces. One lease covers overlapping notices.
   private let endHandoff = DispatchSource.makeTimerSource(queue:.main)
@@ -481,6 +513,10 @@ final class DesktopController: NSObject {
   }
 
   private func syncOptions() {
+    // As with followStep, Reduce Motion must never predict a new
+    // position. Interpolate only the displacement already on screen.
+    smoothDescent = !model.config.debug
+    resetDescent()
     flushWheel()
     if model.config.mark == .system { mark.clear() }
     if model.config.mark == .system || !model.config.replaceArrow { arrow.release() }
@@ -593,6 +629,14 @@ final class DesktopController: NSObject {
     var request = plan.request ? "window.muciSpaceChanged();" : ""
     if spaceChanged && displayHz >= 90 {
       request += "window.muciProtectSleep?.(2500);"
+    }
+    // An activation within the same Space lease is already covered.
+    // Reading the foreground process's cursor during its teardown can
+    // require a synchronous trip to WindowServer. Defer only the next
+    // idle busy-cursor poll, never pointer input or text/arrow checks.
+    if activation && !plan.request && model.config.busyCursor &&
+       !model.config.avoidText && !model.config.replaceArrow && !gesture.pressed {
+      nextShapeCheck = max(nextShapeCheck,now+0.035)
     }
     if !request.isEmpty { web.send(request) }
     if plan.extended { scheduleHandoff(at:now) }
@@ -913,7 +957,41 @@ final class DesktopController: NSObject {
   private static let motionKey = "Cat.motion"
   private var motionTarget: CGPoint?
 
+  private func resetDescent() {
+    descent = BodyDescent()
+    web.layer?.removeAnimation(forKey:Self.descentKey)
+  }
+
+  private func easeDescent(_ height:Double?, at now:Double) {
+    guard let height, smoothDescent, displayHz >= 90,
+          !toyVisible, !gesture.pressed, !overText, let layer = web.layer else {
+      descent = BodyDescent()
+      return
+    }
+    guard let backingScale else { return }
+    let pixel = 1/max(1,backingScale)
+    guard let diff = descent.correction(height:height,time:now,pixel:pixel) else { return }
+    guard layer.animation(forKey:Self.motionKey) == nil else { return }
+    let target = layer.transform
+    let pivot = (0.5-layer.anchorPoint.y)*layer.bounds.height
+    let extent = max(1,176*scale)
+    let remaining = max(0,(layer.presentation()?.transform.m22 ?? target.m22)-target.m22)
+    let delta = min(pixel/extent,remaining+diff/extent)
+    // Interpolate the measured compression with planted feet. All
+    // intermediate heights are bounded by the previous visible pose.
+    let start = BodyDescent.from(target,pivot:pivot,delta:delta)
+    let step = CABasicAnimation(keyPath:"transform")
+    step.fromValue = NSValue(caTransform3D:start)
+    step.toValue = NSValue(caTransform3D:target)
+    step.duration = min(0.046,5/Double(displayHz))
+    step.timingFunction = CAMediaTimingFunction(name:.linear)
+    let hz = Float(displayHz)
+    step.preferredFrameRateRange = CAFrameRateRange(minimum:hz,maximum:hz,preferred:hz)
+    layer.add(step,forKey:Self.descentKey)
+  }
+
   private func stopMotion() {
+    resetDescent()
     pulse.cancel()
     frameCheck.schedule(deadline:.distantFuture)
     spin.stop(web)
@@ -957,6 +1035,7 @@ final class DesktopController: NSObject {
           panel.isVisible, let layer = web.layer,
           abs(x) <= panel.frame.width, abs(y) <= panel.frame.height,
           hypot(dx,dy) <= 20.001 else { return }
+    resetDescent()
     let sign = web.superview?.isFlipped == true ? 1.0 : -1.0
     let target = CGPoint(x:x,y:sign*y)
     var start = target
@@ -1055,8 +1134,12 @@ final class DesktopController: NSObject {
       if cadence.extend(to:now+2.1) { scheduleHandoff(at:now) }
     } else if info == "pace" || info.hasPrefix("rest-pace ") || info.hasPrefix("sleep-pace ") {
       let asleep = info.hasPrefix("sleep-pace ")
-      let ticket = info == "pace" ? nil : UInt64(info.dropFirst(asleep ? 11 : 10))
-      pulse.arm(ticket,at:CACurrentMediaTime(),phase:asleep ? .asleep : .transition)
+      let values = info.dropFirst(asleep ? 11 : 10).split(separator:" ",maxSplits:1)
+      let ticket = values.first.flatMap { UInt64($0) }
+      let now = CACurrentMediaTime()
+      let height = !asleep && ticket != nil && values.count == 2 ? Double(values[1]) : nil
+      easeDescent(height,at:now)
+      pulse.arm(ticket,at:now,phase:asleep ? .asleep : .transition)
       // muciRecoverFrame rejects calls before 20 ms. Keep the first
       // eligible deadline close to that bound during a focus transition.
       let urgent = protectingHandoff && displayHz >= 90
