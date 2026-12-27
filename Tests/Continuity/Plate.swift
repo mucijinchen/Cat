@@ -378,10 +378,14 @@ if !demo && placement==nil {log("STOP no dedicated plane");exit(2)}
 let inputReader=PlateReader(rect)
 var capture:SCStream?
 var stopping=false
-// Keep the guard visible until *both* observers drain. Removing it
+// Keep the guard visible until both observers drain. Removing it
 // while the independent window is still sampling can induce a surface
 // reconfiguration in the middle of the last measured second.
-let coordinated = !demo && ProcessInfo.processInfo.environment["CONTINUITY_ARM_PLATE"] == "1"
+let coordinated = !demo
+if coordinated && (ProcessInfo.processInfo.environment["CONTINUITY_ARM_PLATE"] != "1" ||
+                    fcntl(3,F_GETFD) == -1) {
+    log("STOP missing paired observer");exit(2)
+}
 var released = !coordinated
 @MainActor func aligned()->Bool {
     guard panel.isVisible && panel.isOpaque && panel.alphaValue==1 && panel.frame == cover &&
@@ -432,10 +436,6 @@ let observers=[NSApplication.didChangeScreenParametersNotification,NSWindow.didM
 // parent releases the display filter only once the same Cat window has
 // delivered real pixels. Revalidate the geometry after waiting.
 var waitingForWindow = coordinated
-let drainSignal=DispatchSource.makeSignalSource(signal:SIGUSR2,queue:.main)
-signal(SIGUSR2,SIG_IGN)
-drainSignal.setEventHandler { MainActor.assumeIsolated {released=true} }
-drainSignal.resume()
 let windowSignal=DispatchSource.makeSignalSource(signal:SIGUSR1,queue:.main)
 signal(SIGUSR1,SIG_IGN)
 windowSignal.setEventHandler { MainActor.assumeIsolated {waitingForWindow=false} }
@@ -478,7 +478,29 @@ DispatchQueue.main.async {
             // the window reader is still preparing. Do not start capture
             // until the panel has settled and the same pet is delivering
             // images. Recheck the entire crop after the handshake.
-            if waitingForWindow {log("plate armed")}
+            if waitingForWindow {
+                // The peer is a separate SCStream, not a crop of the display
+                // recording. Validate the identity again on this client's
+                // shareable-content snapshot. Never fall back to another ID.
+                guard let win = content.windows.first(where:{ $0.windowID==target }),
+                      win.owningApplication?.processID==Int32(args[3]),
+                      win.owningApplication?.bundleIdentifier=="local.march.MuciCat",
+                      win.isOnScreen, win.windowLayer>1200, win.frame.width>500,
+                      let peer=fdopen(3,"w") else {finish("missing paired test window or log");return}
+                WindowLog.output=peer
+                log("plate armed")
+                Task { @MainActor in
+                    do {
+                        try await observeWindow(win,display:display,screen:screen,mode:name,duration:duration+2,
+                                                independent:true,checkAlpha:true,paired:true,corner:corner)
+                        fflush(peer)
+                        released=true
+                    } catch {
+                        report("STOP window capture")
+                        finish("window capture failed")
+                    }
+                }
+            }
             while !stopping && (waitingForWindow || CACurrentMediaTime()<settled) {
                 try await Task.sleep(nanoseconds:5_000_000)
             }

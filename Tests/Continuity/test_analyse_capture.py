@@ -304,6 +304,11 @@ class CaptureTest(unittest.TestCase):
                 warmup_gap(board,parse(solo+[marker]))
         with self.assertRaises(ValueError):
             parse(solo+["80 paired interval-ms=12"]*2)
+        self.assertEqual(parse(solo+["80 paired interval-ms=8"]).handoff, 80)
+        with self.assertRaises(ValueError):
+            parse(solo+["80 paired interval-ms=20"])
+        with self.assertRaises(ValueError):
+            parse(solo+["80 paired interval-ms=8","88 paired interval-ms=12"])
 
     def test_reference_never_counts_as_a_pet_or_an_image(self):
         rows = ["0 mode plate base=1100 sweep=1"]

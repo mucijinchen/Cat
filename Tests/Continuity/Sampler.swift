@@ -1,17 +1,29 @@
 // ScreenCaptureKit observer for the disposable Cat test process only.
-// A different process owns the test windows and changes Spaces. No UI
+// Different processes own the stimulus windows and change Spaces. No UI
 // work, file I/O or logging on the sample queue. No images are saved.
 import AppKit
 import ScreenCaptureKit
 import QuartzCore
 import CoreMedia
 
-let clock = CACurrentMediaTime()
-let wall = Date().timeIntervalSince1970*1000
-func ms() -> Double { (CACurrentMediaTime() - clock) * 1000 }
+// A single client may own two streams. Only the window reader uses
+// this output. The display reader has its own queue, time base and log.
+enum WindowLog {
+    private static let origin = (CACurrentMediaTime(),Date().timeIntervalSince1970*1000)
+    static var start: Double { origin.0 }
+    static var wall: Double { origin.1 }
+    static var output: UnsafeMutablePointer<FILE> = stdout
+    static func write(_ fields: Any...) {
+        fputs(fields.map { String(describing:$0) }.joined(separator:" ")+"\n",output)
+    }
+}
+private func windowMS() -> Double {
+    let start = WindowLog.start
+    return (CACurrentMediaTime()-start)*1000
+}
 func report(_ text:String) {
-    print(String(format:"%.2f ",ms())+text)
-    fflush(stdout)
+    WindowLog.write(String(format:"%.2f ",windowMS())+text)
+    fflush(WindowLog.output)
 }
 
 // Keep the display link separate from the stream. It observes refresh
@@ -19,10 +31,10 @@ func report(_ text:String) {
 final class RefreshLog: NSObject {
     private var ticks = [(Double, Double, Double)]()
     @objc func tick(_ link: CADisplayLink) {
-        ticks.append((ms(), (link.timestamp-clock)*1000, (link.targetTimestamp-clock)*1000))
+        ticks.append((windowMS(), (link.timestamp-WindowLog.start)*1000, (link.targetTimestamp-WindowLog.start)*1000))
     }
     func write() {
-        for (arrival, t, target) in ticks { print(arrival,"refresh",t,target) }
+        for (arrival, t, target) in ticks { WindowLog.write(arrival,"refresh",t,target) }
     }
 }
 
@@ -79,12 +91,12 @@ struct Reading {
     var opacity = 0, count = 0, hash:UInt32 = 0, alpha:UInt32 = 0
     var left = Int.max, right = 0
     func write() {
-        if let display { print(entry,"display",pts,display,status) }
+        if let display { WindowLog.write(entry,"display",pts,display,status) }
         if end == 0 {
-            print(entry,"status",pts,status)
+            WindowLog.write(entry,"status",pts,status)
         } else {
-            print(entry,"read",pts,begin,locked,end)
-            print(entry,"frame",pts,opacity,count,hash,alpha,left,right,entry,end)
+            WindowLog.write(entry,"read",pts,begin,locked,end)
+            WindowLog.write(entry,"frame",pts,opacity,count,hash,alpha,left,right,entry,end)
         }
     }
 }
@@ -126,14 +138,14 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         exit(3)
     }
     func stream(_ stream:SCStream, didOutputSampleBuffer buffer:CMSampleBuffer, of type:SCStreamOutputType) {
-        let entry = ms()
+        let entry = windowMS()
         guard type == .screen, buffer.isValid, buffer.presentationTimeStamp.isNumeric else {return}
-        let pts = (buffer.presentationTimeStamp.seconds-clock)*1000
+        let pts = (buffer.presentationTimeStamp.seconds-WindowLog.start)*1000
         let info = (CMSampleBufferGetSampleAttachmentsArray(buffer,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]])?.first
         let status = info?[.status] as? Int ?? -1
         var reading = Reading(entry:entry,pts:pts,status:status)
         if let absolute = info?[.displayTime] as? NSNumber {
-            reading.display = absolute.doubleValue * ticksToMS - clock * 1000
+            reading.display = absolute.doubleValue * ticksToMS - WindowLog.start * 1000
         }
         ingest(reading, image:buffer.imageBuffer)
     }
@@ -165,9 +177,9 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
               let b = job.image else {return}
         if alphaCheck && (CVPixelBufferGetWidth(b) != 16 || CVPixelBufferGetHeight(b) != 16
                 || CVPixelBufferGetPixelFormatType(b) != kCVPixelFormatType_32BGRA) { return }
-        reading.begin = ms()
+        reading.begin = windowMS()
         guard CVPixelBufferLockBaseAddress(b,.readOnly)==kCVReturnSuccess else {return}
-        reading.locked = ms()
+        reading.locked = windowMS()
         defer { CVPixelBufferUnlockBaseAddress(b,.readOnly) }
         guard let address = CVPixelBufferGetBaseAddress(b) else {return}
         let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), stride = CVPixelBufferGetBytesPerRow(b)
@@ -187,7 +199,7 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
                 reading.hash = (reading.hash &* 31) &+ v &+ UInt32(y*w+x)
             }
         }
-        reading.end = ms()
+        reading.end = windowMS()
         // A process can be running long before the capture service has
         // delivered a pixel. Keep all warm-up data, including any blanks.
         // Emit this one-shot notification off the sample queue.
@@ -244,7 +256,7 @@ func validCorner(_ rows: [Reading]) -> Bool {
     let stream = SCStream(filter:SCContentFilter(desktopIndependentWindow:window),
                           configuration:config, delegate:probe)
     try stream.addStreamOutput(probe, type:.screen, sampleHandlerQueue:probe.queue)
-    let begin = ms()
+    let begin = windowMS()
     try await stream.startCapture()
     // startCapture may finish before the first callback. Wait only for
     // delivery, never for a subsequent frame to replace a failed read.
@@ -255,15 +267,13 @@ func validCorner(_ rows: [Reading]) -> Bool {
     try await stream.stopCapture()
     let rows = probe.finish()
     for row in rows {
-        print(row.entry,"corner",row.pts,row.status,row.count,row.end)
+        WindowLog.write(row.entry,"corner",row.pts,row.status,row.count,row.end)
     }
     guard validCorner(rows) else { report("STOP invalid transparent corner"); exit(3) }
-    report("corner-verified "+String(window.windowID)+" "+String(ms()-begin))
+    report("corner-verified "+String(window.windowID)+" "+String(windowMS()-begin))
 }
 
-// Exercise the real pixel reader without a window, capture access or a
-// display. Include idle packets, blank images and a final non-empty frame.
-if CommandLine.arguments.dropFirst().elementsEqual(["--check-reader"]) {
+func checkReader() {
     let complete = SCFrameStatus.complete.rawValue, idle = SCFrameStatus.idle.rawValue
     for pipeline in [false,true] {
         let probe = Sampler(pipeline:pipeline)
@@ -310,7 +320,7 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--check-reader"]) {
         memset(CVPixelBufferGetBaseAddress(b)!,0,CVPixelBufferGetBytesPerRow(b)*size)
         CVPixelBufferGetBaseAddress(b)!.storeBytes(of:alpha << 24,as:UInt32.self)
         CVPixelBufferUnlockBaseAddress(b,[])
-        let now = ms()
+        let now = windowMS()
         probe.queue.sync { probe.ingest(Reading(entry:now,pts:now,status:complete),image:b) }
         precondition(probe.hasCornerResult())
         return probe.finish()[0]
@@ -324,163 +334,121 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--check-reader"]) {
                     cornerRead(16,1),cornerRead(16,255),cornerRead(32,0)] {
         precondition(!validCorner([invalid,clear]))
     }
-    print("PASS 4096 direct and pipelined pixel records, including timestamps, idle packets, blanks and tail")
-    exit(0)
+    WindowLog.write("PASS 4096 direct and pipelined pixel records, including timestamps, idle packets, blanks and tail")
 }
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-let listener = NSWorkspace.shared.notificationCenter.addObserver(
-    forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main){_ in report("SPACE")}
-// Capture must keep running when its test app loses foreground status.
-let activity = ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason:"Measure Cat window continuity")
-let args = CommandLine.arguments
-let solo = args.count == 6 && args[5] == "--solo"
-let checkAlpha = args.count == 6 && (args[5] == "--check-alpha" || solo) && args[1] == "window" && args[4] != "reference"
-guard (args.count == 5 || checkAlpha), ["spin","run","reference"].contains(args[4]), ["live", "window"].contains(args[1]), let pid = Int32(args[2]), let duration = Double(args[3]),
-      (1...60).contains(duration) else {exit(2)}
-let expectedBundle = args[4] == "reference" ? "local.march.CatReference" : "local.march.MuciCat"
-var capture: SCStream?
-Task { @MainActor in
-    do {
-        func locate() async throws -> (SCWindow, SCDisplay)? {
-            let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
-            guard let window = content.windows.first(where:{
-                $0.owningApplication?.processID==pid && $0.owningApplication?.bundleIdentifier==expectedBundle
-                    && $0.frame.width>500 && $0.windowLayer>1200
-            }), let display = content.displays.max(by:{
-                $0.frame.intersection(window.frame).width < $1.frame.intersection(window.frame).width
-            }) else { return nil }
-            return (window,display)
-        }
-        // Registration with ScreenCaptureKit can lag behind the first draw.
-        // Only retry discovery, never retry or discard a measured interval.
-        var target = try await locate()
-        for _ in 0..<8 where target == nil {
-            try await Task.sleep(nanoseconds:100_000_000)
-            target = try await locate()
-        }
-        guard let (window,display) = target else {report("STOP Cat overlay unavailable");exit(2)}
-        let screen = NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
-        }
-        let strip = solo ? screen.map { soloReference(on:$0) } : nil
-        let independent = args[1] == "window"
-        let paired = independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1"
-        if checkAlpha {
-            // Panel registration can reconfigure the compositor. Finish
-            // both setup operations before the first full-window request.
-            var waiting = paired
-            let ready = DispatchSource.makeSignalSource(signal:SIGUSR2, queue:.main)
-            signal(SIGUSR2,SIG_IGN)
-            ready.setEventHandler { MainActor.assumeIsolated { waiting = false } }
-            ready.resume()
-            report("target "+String(window.windowID))
-            try await checkCorner(window)
-            while waiting { try await Task.sleep(nanoseconds:5_000_000) }
-            ready.cancel()
-            if paired { report("plate registered") }
-        }
-        let filter = independent ? SCContentFilter(desktopIndependentWindow:window)
-                                 : SCContentFilter(display:display,including:[window])
-        let cadence = RefreshLog()
-        // The plate has a passive rim, no display link. Maintain one
-        // refresh request during cold start. Yield to the plate once it
-        // is producing images. Solo checks keep the link throughout.
-        let drive = solo || paired
-        let link = independent && !drive ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
-        let hz = Float(max(1,screen?.maximumFramesPerSecond ?? 60))
-        link?.preferredFrameRateRange = CAFrameRateRange(minimum:drive ? hz : min(hz,60),maximum:hz,preferred:hz)
-        link?.add(to:.main,forMode:.common)
-        defer { link?.invalidate() }
-        let config = SCStreamConfiguration()
-        // Preserve the whole field of view with a reduced output buffer.
-        // Full-resolution CPU readback on a software display can be slower
-        // than the frame period, even if the foreground is very small.
-        config.captureResolution = .nominal
-        config.ignoreShadowsSingleWindow = true
-        config.ignoreShadowsDisplay = true
-        // Capture the whole desktop-independent window without a plate.
-        // In paired tests keep the complete scripted path (including
-        // transparent padding) and fail on any contact with the crop.
-        // Use less bandwidth on large, high-refresh desktops, without
-        // further reducing resolution on small or 60 Hz displays.
-        let highRefresh = hz > 60
-        let compact = highRefresh && display.width >= 1440 && display.height >= 900
-        let divisor = independent ? 5 : (compact ? 6 : 4)
-        config.width = display.width/divisor
-        config.height = display.height/divisor
-        let boundedPath = paired && checkAlpha
-        if boundedPath {
-            // Window-local points, top left. Scope remains a single test
-            // window. The separate display crop keeps its visibility check.
-            let corner = ProcessInfo.processInfo.environment["CONTINUITY_CORNER"] == "1"
-            let rect = CGRect(origin:.zero,size:window.frame.size)
-            let box = corner ? CGSize(width:320,height:288) :
-                args[4]=="run" ? CGSize(width:896,height:512) : CGSize(width:288,height:288)
-            let x = corner ? rect.maxX-210 : rect.midX
-            let y = corner ? 210 : rect.midY
-            let crop = CGRect(x:floor(x-box.width/2),y:floor(y-box.height/2),width:box.width,height:box.height)
-            guard rect.contains(crop) else {report("STOP subject outside window");exit(3)}
-            config.sourceRect = crop
-            config.ignoreGlobalClipSingleWindow = true
-            config.width = Int(box.width)/4
-            config.height = Int(box.height)/4
-            report("subject \(config.width)x\(config.height)")
-        }
-        config.showsCursor = false
-        config.shouldBeOpaque = false
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Avoid the 12 ms floor before both streams are active.
-        // Reconfigure the same window stream after the real handoff.
-        config.minimumFrameInterval = .zero
-        config.capturesAudio = false
-        config.backgroundColor = CGColor.clear
-        config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
-        let sampler = Sampler(pipeline:true)
-        sampler.checkSubjectBounds = boundedPath
-        let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
-        capture = stream
-        try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
-        var handoff: DispatchSourceSignal?
-        var bounded = false
-        if paired {
-            // Both channels now see a moving surface. Only the app and
-            // the reference strip should request display refreshes. Stop
-            // driving the entire desktop from a measurement process.
-            signal(SIGUSR1, SIG_IGN)
-            let ready = DispatchSource.makeSignalSource(signal:SIGUSR1, queue:.main)
-            ready.setEventHandler {
-                Task { @MainActor in
-                    guard config.minimumFrameInterval == .zero else {
-                        report("STOP duplicate plate handoff"); exit(3)
-                    }
-                    config.minimumFrameInterval = CMTime(value:12,timescale:1000)
-                    do {
-                        try await stream.updateConfiguration(config)
-                        link?.isPaused = true
-                        bounded = true
-                        report("paired interval-ms=12")
-                    } catch { report("STOP cannot pace paired capture"); exit(3) }
+
+@MainActor
+func observeWindow(_ window: SCWindow, display: SCDisplay, screen: NSScreen?,
+                   mode: String, duration: Double, independent: Bool, checkAlpha: Bool,
+                   solo: Bool = false, paired: Bool = false, corner: Bool = false) async throws {
+    _ = WindowLog.start
+    let listener = NSWorkspace.shared.notificationCenter.addObserver(
+        forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main) { _ in report("SPACE") }
+    defer { NSWorkspace.shared.notificationCenter.removeObserver(listener) }
+    let strip = solo ? screen.map { soloReference(on:$0) } : nil
+    if checkAlpha {
+        report("target "+String(window.windowID))
+        try await checkCorner(window)
+        if paired { report("plate registered") }
+    }
+    let filter = independent ? SCContentFilter(desktopIndependentWindow:window)
+                             : SCContentFilter(display:display,including:[window])
+    let cadence = RefreshLog()
+    // The plate has a passive rim, no display link. Maintain one
+    // refresh request during cold start. Yield to the plate once it
+    // is producing images. Solo checks keep the link throughout.
+    let drive = solo || paired
+    let link = independent && !drive ? nil : screen?.displayLink(target:cadence,selector:#selector(RefreshLog.tick(_:)))
+    let hz = Float(max(1,screen?.maximumFramesPerSecond ?? 60))
+    link?.preferredFrameRateRange = CAFrameRateRange(minimum:drive ? hz : min(hz,60),maximum:hz,preferred:hz)
+    link?.add(to:.main,forMode:.common)
+    defer { link?.invalidate() }
+    let config = SCStreamConfiguration()
+    // Preserve the whole field of view with a reduced output buffer.
+    // Full-resolution CPU readback on a software display can be slower
+    // than the frame period, even if the foreground is very small.
+    config.captureResolution = .nominal
+    config.ignoreShadowsSingleWindow = true
+    config.ignoreShadowsDisplay = true
+    // Capture the whole desktop-independent window without a plate.
+    // In paired tests keep the complete scripted path (including
+    // transparent padding) and fail on any contact with the crop.
+    // Use less bandwidth on large, high-refresh desktops, without
+    // further reducing resolution on small or 60 Hz displays.
+    let highRefresh = hz > 60
+    let compact = highRefresh && display.width >= 1440 && display.height >= 900
+    let divisor = independent ? 5 : (compact ? 6 : 4)
+    config.width = display.width/divisor
+    config.height = display.height/divisor
+    let boundedPath = paired && checkAlpha
+    if boundedPath {
+        // Window-local points, top left. Scope remains a single test
+        // window. The separate display crop keeps its visibility check.
+        let rect = CGRect(origin:.zero,size:window.frame.size)
+        let box = corner ? CGSize(width:320,height:288) :
+            mode=="run" ? CGSize(width:896,height:512) : CGSize(width:288,height:288)
+        let x = corner ? rect.maxX-210 : rect.midX
+        let y = corner ? 210 : rect.midY
+        let crop = CGRect(x:floor(x-box.width/2),y:floor(y-box.height/2),width:box.width,height:box.height)
+        guard rect.contains(crop) else {report("STOP subject outside window");exit(3)}
+        config.sourceRect = crop
+        config.ignoreGlobalClipSingleWindow = true
+        config.width = Int(box.width)/4
+        config.height = Int(box.height)/4
+        report("subject \(config.width)x\(config.height)")
+    }
+    config.showsCursor = false
+    config.shouldBeOpaque = false
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    // Avoid a frame interval floor before both streams are active.
+    // Reconfigure the same window stream after the real handoff.
+    config.minimumFrameInterval = .zero
+    config.capturesAudio = false
+    config.backgroundColor = CGColor.clear
+    config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
+    let sampler = Sampler(pipeline:true)
+    sampler.checkSubjectBounds = boundedPath
+    let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
+    try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
+    var handoff: DispatchSourceSignal?
+    var bounded = false
+    if paired {
+        // Both channels now see a moving surface. Only the app and
+        // the reference strip should request display refreshes. Stop
+        // driving the entire desktop from a measurement process.
+        signal(SIGUSR2, SIG_IGN)
+        let ready = DispatchSource.makeSignalSource(signal:SIGUSR2, queue:.main)
+        ready.setEventHandler {
+            Task { @MainActor in
+                guard config.minimumFrameInterval == .zero else {
+                    report("STOP duplicate plate handoff"); exit(3)
                 }
+                // A 12 ms floor can skip two display ticks around a
+                // single idle packet on 120 Hz cold-start trials.
+                let interval: Int64 = corner && hz >= 120 ? 8 : 12
+                config.minimumFrameInterval = CMTime(value:interval,timescale:1000)
+                do {
+                    try await stream.updateConfiguration(config)
+                    link?.isPaused = true
+                    bounded = true
+                    report("paired interval-ms=\(interval)")
+                } catch { report("STOP cannot pace paired capture"); exit(3) }
             }
-            ready.resume()
-            handoff = ready
         }
-        try await stream.startCapture()
-        report("mode \(args[1]) base="+String(format:"%.6f",clock*1000))
-        report("wall "+String(format:"%.1f",wall))
-        report("display-rate \(Int(hz)) Hz, minimum interval \(config.minimumFrameInterval.seconds)")
-        report("started \(window.windowID) \(config.width)x\(config.height)")
-        try await Task.sleep(nanoseconds:UInt64(duration*1e9))
-        try await stream.stopCapture()
-        handoff?.cancel()
-        sampler.write()
-        if paired && !bounded { report("STOP missing plate handoff"); exit(3) }
-        cadence.write()
-        strip?.orderOut(nil)
-        ProcessInfo.processInfo.endActivity(activity)
-        exit(0)
-    } catch {report("STOP "+error.localizedDescription);exit(2)}
+        ready.resume()
+        handoff = ready
+    }
+    try await stream.startCapture()
+    let route = independent ? "window" : "live"
+    report("mode \(route) base="+String(format:"%.6f",WindowLog.start*1000))
+    report("wall "+String(format:"%.1f",WindowLog.wall))
+    report("display-rate \(Int(hz)) Hz, minimum interval \(config.minimumFrameInterval.seconds)")
+    report("started \(window.windowID) \(config.width)x\(config.height)")
+    try await Task.sleep(nanoseconds:UInt64(duration*1e9))
+    try await stream.stopCapture()
+    handoff?.cancel()
+    sampler.write()
+    if paired && !bounded { report("STOP missing plate handoff"); exit(3) }
+    cadence.write()
+    strip?.orderOut(nil)
 }
-DispatchQueue.main.asyncAfter(deadline:.now()+duration+10){report("timeout");exit(3)}
-app.run()

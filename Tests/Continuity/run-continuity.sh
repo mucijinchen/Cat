@@ -71,13 +71,14 @@ case "$plate" in
 esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/Cat-continuity.XXXXXXXX")
 echo "Continuity test files: $work"
-"$SWIFTC" "${flags[@]}" -O "$here/Sampler.swift" -o "$work/SamplerA"
+cp "$here/WindowMain.swift" "$work/main.swift"
+"$SWIFTC" "${flags[@]}" -O "$work/main.swift" "$here/Sampler.swift" -o "$work/SamplerA"
 "$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
 if [[ "$plate" == 1 || "$activation" == 1 ]]; then
     mkdir "$work/plate-src"
     cp "$here/Plate.swift" "$work/plate-src/main.swift"
-    "$SWIFTC" "${flags[@]}" -O "$work/plate-src/main.swift" "$here/../../Sources/OverlaySpace.swift" -o "$work/Plate"
+    "$SWIFTC" "${flags[@]}" -O "$work/plate-src/main.swift" "$here/Sampler.swift" "$here/../../Sources/OverlaySpace.swift" -o "$work/Plate"
     "$work/Plate" --check
 fi
 if (( !warmup )); then
@@ -161,8 +162,7 @@ run_case() (
         fi
     }
     drain_observers() {
-        wait "$second"; second=
-        if [[ "$plate" == 1 ]]; then kill -USR2 "$first"; fi
+        if [[ -n "$second" ]]; then wait "$second"; second=; fi
         if [[ -n "$first" ]]; then wait "$first"; first=; fi
     }
     trap cleanup EXIT
@@ -230,40 +230,37 @@ run_case() (
         "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" --armed > cues.log 2>&1 & b=$!
         wait_for cues.log "armed" "$b"
     fi
-    # Dispatch order does not imply attachment order. On a cold launch
-    # the second executable can beat the first by hundreds of milliseconds.
-    # Let the independent stream deliver foreground pixels before asking
-    # WindowServer for a second stream, and keep the complete warm-up logs.
-    set -- "$peer" "$catpid" "$((duration+2))" "$mode"
-    if (( warmup )) && [[ "$plate" == 0 ]]; then
-        set -- "$@" --solo
-    elif (( alpha )); then
-        set -- "$@" --check-alpha
-    fi
-    CONTINUITY_CORNER="$warmup" "$work/SamplerB" "$@" > peer.log 2>&1 & second=$!
+    local observer
     if [[ "$plate" == 1 ]]; then
-        # Launch the helper while the independent observer is checking
-        # the transparent corner. Its display stream stays disarmed.
+        # Discover only the target ID. A single client owns the two
+        # independent streams. Only the plate process calls startCapture.
         local target
-        wait_for peer.log ' target ' "$second"
-        target=$(awk '$2=="target" {print $3; exit}' peer.log)
+        target=$("$work/SamplerB" window "$catpid" "$duration" "$mode" --discover)
+        [[ "$target" =~ ^[0-9]+$ ]] || exit 1
         set -- "$mode" "$duration" "$catpid" "$target"
         if (( warmup )); then set -- "$@" --corner; fi
-        CONTINUITY_ARM_PLATE=1 "$work/Plate" "$@" > main.log 2>&1 & first=$!
+        CONTINUITY_ARM_PLATE=1 "$work/Plate" "$@" > main.log 3> peer.log 2>&1 & first=$!
+        observer=$first
         wait_for main.log 'plate armed' "$first"
-        kill -USR2 "$second"
+    else
+        set -- "$peer" "$catpid" "$((duration+2))" "$mode"
+        if (( warmup )); then set -- "$@" --solo
+        elif (( alpha )); then set -- "$@" --check-alpha
+        fi
+        "$work/SamplerB" "$@" > peer.log 2>&1 & second=$!
+        observer=$second
     fi
-    if (( alpha )); then wait_for peer.log 'corner-verified' "$second"; fi
-    wait_for peer.log 'pixels ready' "$second"
-    wait_for peer.log ' started ' "$second"
+    if (( alpha )); then wait_for peer.log 'corner-verified' "$observer"; fi
+    wait_for peer.log 'pixels ready' "$observer"
+    wait_for peer.log ' started ' "$observer"
     sleep 0.12
     if [[ "$plate" == 1 ]]; then
         grep -q " plate registered" peer.log
         grep -q " started $target " peer.log
         kill -USR1 "$first"
         wait_for main.log 'pixels ready' "$first"
-        kill -USR1 "$second"
-        wait_for peer.log 'paired interval-ms=12' "$second"
+        kill -USR2 "$first"
+        wait_for peer.log 'paired interval-ms=\(8\|12\)$' "$first"
     elif (( !warmup )); then
         "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
         wait_for main.log 'pixels ready' "$first"
@@ -296,19 +293,19 @@ run_case() (
     # still have to bracket all actions including the final window exit.
     sleep 1.25
     local pid
-    for pid in "$first" "$second" "$catpid"; do kill -0 "$pid"; done
+    for pid in "$first" "$second" "$catpid"; do [[ -z "$pid" ]] || kill -0 "$pid"; done
     kill -USR1 "$b"
     if [[ "$plate" == 1 ]]; then
         # Terminate the stimulus if the panel is ever obscured or the
         # paired stream stops. Do not continue switching without evidence.
         while kill -0 "$b" 2>/dev/null; do
-            for pid in "$first" "$second" "$catpid"; do kill -0 "$pid" 2>/dev/null || exit 1; done
+            for pid in "$first" "$second" "$catpid"; do [[ -z "$pid" ]] || kill -0 "$pid" 2>/dev/null || exit 1; done
             sleep 0.25
         done
     fi
     wait "$b"; b=
     for pid in "$first" "$second" "$catpid"; do
-        kill -0 "$pid" || { echo "Capture ended early" >&2; exit 1; }
+        [[ -z "$pid" ]] || kill -0 "$pid" || { echo "Capture ended early" >&2; exit 1; }
     done
     drain_observers
 
