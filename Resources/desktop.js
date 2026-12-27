@@ -91,7 +91,7 @@ function nextFrame(now, recovered) {
         frame = requestAnimationFrame(tick);
         return;
     }
-    const budget = now < recoverUntil || cat.state === 'roll' ? 21 : 32;
+    const budget = now < recoverUntil || cat.state === 'roll' || cat.state === 'spinFall' ? 21 : 32;
     frame = requestAnimationFrame(t => {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;

@@ -219,8 +219,26 @@
     if (window.muciNativeMotion && !window.chrome?.webview) {
         window.desktopSpin = {create:pairedController, active:() => spin !== null, begin:beginSpin, stop:stopSpin};
         window.desktopMotion = moveSurface;
+        // Use real draw time, not a potentially stale RAF timestamp.
+        // Never advance a hidden, resting, newly attached or stopped pet.
+        window.muciRecoverFrame = () => {
+            if (!cat || sceneSuspended || document.hidden !== false || last == null ||
+                nap != null || recoveryTimer === null) return;
+            const now = performance.now();
+            if (now-lastPaint < 20 || now-last < 20 ||
+                (now >= recoverUntil && cat.state !== 'spinFall')) return;
+            clearTimeout(recoveryTimer);
+            recoveryTimer = null;
+            cancelAnimationFrame(frame);
+            tick(now,true);
+        };
     }
+    let lastPaint = -Infinity;
     function moveSurface(p,t) {
+        lastPaint = performance.now();
+        // Arm before any synchronous PNG exports. Falling back after
+        // encoding each predicted pose would add the whole batch time.
+        if (document.hidden === false && (t < recoverUntil || p.state === 'spinFall')) report('pace');
         sampleSpin(p);
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
         const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);

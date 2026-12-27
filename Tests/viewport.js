@@ -84,7 +84,13 @@ function desktop(windows=false,warmProbe) {
         w.muciSpaceChanged();
         return pose;
     }
-    return {w,canvas,ball,messages,input,tick,resize,run,timeout,hide,showAfter,spaceAfter,
+    function nativeAfter(ms) {
+        now+=ms;
+        pose=null;
+        w.muciRecoverFrame();
+        return pose;
+    }
+    return {w,canvas,ball,messages,input,tick,resize,run,timeout,hide,showAfter,spaceAfter,nativeAfter,
             retiring:()=>!!retirement,deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
 
@@ -293,6 +299,43 @@ console.log('PASS Mac first frame, interrupted layout, late RAF and reactivation
     assert.equal(d.spaceAfter(110),null);
     assert.deepEqual(d.pending(),[true,false]);
 }
+// The native clock can arrive while *both* WebKit scheduling paths
+// are delayed. Never advance more than once or take over a sleeping pet.
+for (const spin of [false,true]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.input(320,240);
+    assert.equal(d.nativeAfter(30),null); // awaiting the first draw
+    d.tick();
+    if (spin) d.run("cat.trigger('spinFall')");
+    for (let j=0;j<42;j++) {
+        if (!spin && j%4===0) d.input(320+j*.125,240);
+        d.tick();
+    }
+    assert.equal(d.nativeAfter(12),null);
+    const last=d.run('last');
+    for (let i=0;i<3;i++) {
+        assert.ok(d.nativeAfter(i===0?10:22));
+        assert.equal(d.nativeAfter(0),null);
+        assert.deepEqual(d.pending(),[true,true]);
+    }
+    assert.ok(Math.abs(d.run('last')-last-66)<.01);
+    assert.equal(d.tick(2),null); // late RAF
+    assert.ok(d.tick());
+    if (!spin) {
+        for(let j=0;j<30;j++) d.tick();
+        assert.equal(d.nativeAfter(45),null);
+        assert.ok(d.tick());
+    }
+    d.hide();
+    assert.equal(d.nativeAfter(100),null);
+    d.w.muciStop();
+    assert.equal(d.nativeAfter(100),null);
+    assert.deepEqual(d.pending(),[false,false]);
+}
+assert.equal(desktop(true).w.muciRecoverFrame,undefined);
+console.log('PASS native drawing recovery, no double step, stationary expiry, hidden and stopped scenes');
+
 console.log('PASS stationary Space switch, missed RAF recovery, coalescing, expiry and cancellation');
 console.log('PASS viewport recovery, zero-size startup, DPR alignment and desktop frame recovery/cancellation');
 

@@ -53,7 +53,7 @@ Start-Process -FilePath .\Cat.exe -ArgumentList '--self-check' -Wait
 Get-Content .\selfcheck.txt
 ```
 
-程序使用 Win32、DirectComposition、WebView2 和 Cat 共用的本地动画资源。仅随包提供 WebView2 加载器和相关许可，不包含浏览器内核。
+程序使用 Win32、DirectComposition、WebView2 和 Cat 共用的本地动画资源。安装包包含 WebView2 加载器，浏览器内核由系统提供。
 
 ## Windows 安装包
 

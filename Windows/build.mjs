@@ -43,7 +43,6 @@ for(const row of read('Vendor/Original/SHA256.txt').trim().split('\n')){
 }
 copy('Vendor/CatCursor/Resources/yarn.js',path.join(target,'yarn.js'));
 copy('Vendor/CatCursor/LICENSE',path.join(root,'CatCursor-LICENSE.txt'));
-copy('素材与许可.md',path.join(root,'NOTICE.md'));
 for(const n of ['desktop','mixer','paws','bridge','desktopUI','play','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
 const html=read('Resources/index.html').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
 for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','scene']}))

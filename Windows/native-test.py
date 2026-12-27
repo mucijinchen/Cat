@@ -1,6 +1,7 @@
 """Exercise the real Win32 sampling and WebView message handlers with silent fixtures."""
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -155,6 +156,9 @@ with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'native.cpp'
     src.write_text(code, encoding='utf-8')
     exe = src.with_suffix('.exe' if os.name == 'nt' else '')
-    cc = [os.environ['ZIG'], 'cc'] if os.environ.get('ZIG') else [os.environ.get('CXX', 'c++')]
+    # A Mac developer may export ZIG for the Windows cross-build.
+    # This fixture runs on the host and needs its native SDK and linker.
+    zig = os.environ.get('ZIG') if sys.platform != 'darwin' else None
+    cc = [zig, 'cc'] if zig else [os.environ.get('CXX', 'c++')]
     subprocess.run([*cc, '-std=c++17', '-fno-exceptions', '-fno-rtti', '-I', root, src, '-o', exe], check=True)
     subprocess.run([exe], check=True)

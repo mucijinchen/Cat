@@ -412,12 +412,11 @@ let windowSignal=DispatchSource.makeSignalSource(signal:SIGUSR1,queue:.main)
 signal(SIGUSR1,SIG_IGN)
 windowSignal.setEventHandler { MainActor.assumeIsolated {waitingForWindow=false} }
 windowSignal.resume()
-if waitingForWindow {log("plate armed")}
 let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],reason:"Check test plate timing")
-DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
+let settled = CACurrentMediaTime()+0.45
+DispatchQueue.main.async {
     Task { @MainActor in
         do {
-            while waitingForWindow && !stopping {try await Task.sleep(nanoseconds:10_000_000)}
             guard aligned(), !stopping, CGPreflightScreenCaptureAccess() else {finish("not ready");return}
             let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
             guard !stopping, aligned(), content.displays.count==1, let display=content.displays.first,
@@ -449,7 +448,17 @@ DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
             }
             let stream=SCStream(filter:filter,configuration:config,delegate:inputReader)
             try stream.addStreamOutput(inputReader,type:.screen,sampleHandlerQueue:inputReader.queue)
-            guard aligned(), !stopping else {finish("geometry changed");return}
+            // Finish display discovery and register the output while
+            // the window reader is still preparing. Do not start capture
+            // until the panel has settled and the same pet is delivering
+            // images. Recheck the entire crop after the handshake.
+            if waitingForWindow {log("plate armed")}
+            while !stopping && (waitingForWindow || CACurrentMediaTime()<settled) {
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            guard aligned(), !stopping, CGPreflightScreenCaptureAccess(),
+                  crop(rect,display:screenFrame,cover:panel.frame)==region,
+                  demo || pairedWindow()==target else {finish("geometry or target changed");return}
             capture=stream
             log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1 clock=display interval-ms=12")
             log("wall "+String(format:"%.4f",wall*1000))

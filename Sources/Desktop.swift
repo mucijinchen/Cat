@@ -220,6 +220,10 @@ final class DesktopController: NSObject {
   private var loginCheck: DispatchWorkItem?
   private let spin = SpinPlayback()
   private var lastFrameGuard = -Double.infinity
+  // WebKit can defer both the animation callback and the JS timer.
+  // Keep one reschedulable native deadline, armed only by active draws.
+  // A stuck page cannot accumulate more requests without drawing again.
+  private let frameCheck = DispatchSource.makeTimerSource(queue:.main)
   var usesOverlaySpace: Bool { overlaySpace != nil }
   private var watchdog: Timer?
   private var monitors = [Any]()
@@ -240,6 +244,11 @@ final class DesktopController: NSObject {
     self.model = model
     self.onReading = onReading
     super.init()
+    frameCheck.setEventHandler { [weak self] in
+      guard let self, self.awaitingFrames else { return }
+      self.web.send("window.muciRecoverFrame?.()")
+    }
+    frameCheck.activate()
     for handle in handles { handle.contentView = ToyHandle() }
     web.onReady = { [weak self] in
       guard let self, self.running else { return }
@@ -728,6 +737,7 @@ final class DesktopController: NSObject {
   private var motionTarget: CGPoint?
 
   private func stopMotion() {
+    frameCheck.schedule(deadline:.distantFuture)
     spin.stop(web)
     motionTarget = nil
     guard let layer = web.layer else { return }
@@ -785,6 +795,8 @@ final class DesktopController: NSObject {
     if info.hasPrefix("mark ") {
       if model.config.mark == .system || info == "mark off" { mark.clear() }
       else if let screen, let point = previous { mark.accept(info, at:point, in:screen, view:web.superview) }
+    } else if info == "pace" {
+      frameCheck.schedule(deadline:.now() + .milliseconds(22),leeway:.milliseconds(1))
     } else if info.hasPrefix("spin ") {
       spin.accept(info,in:web)
     } else if info.hasPrefix("motion ") {

@@ -1,6 +1,7 @@
 """Compile Cat's actual endpoint logic against silent, deterministic device stubs."""
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -126,6 +127,9 @@ with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'volume.cpp'
     out = src.with_suffix('.exe' if os.name == 'nt' else '')
     src.write_text(STUBS + SOURCE[start:end] + CHECKS, encoding='utf-8')
-    cc = [os.environ['ZIG'], 'cc'] if os.environ.get('ZIG') else [os.environ.get('CXX', 'c++')]
+    # A Mac developer may export ZIG for the Windows cross-build.
+    # This fixture runs on the host and needs its native SDK and linker.
+    zig = os.environ.get('ZIG') if sys.platform != 'darwin' else None
+    cc = [zig, 'cc'] if zig else [os.environ.get('CXX', 'c++')]
     subprocess.run([*cc, '-std=c++17', '-fno-rtti', '-fno-exceptions', '-I', ROOT, src, '-o', out], check=True)
     subprocess.run([out], check=True)
