@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const noop = () => {};
-function desktop(windows=false) {
+function desktop(windows=false,warmProbe) {
     let now = 1000, serial = 0, next, ball, pose, timer, retirement;
     const messages = [], listeners = [], visibility = [];
     const paint = new Proxy({}, {get: () => noop});
@@ -41,8 +41,9 @@ function desktop(windows=false) {
         run(read(dir+name));
     }
     run(read('Resources/bridge.js'));
-    run(read('Resources/desktopUI.js'));
     w.CatRig.draw = noop;
+    if (warmProbe) w.document.createElement=()=>({...surface(),toDataURL:warmProbe});
+    run(read('Resources/desktopUI.js'));
     w.capture = p => { pose=p; };
     run('const realDrawYarn=drawYarn; drawYarn=(p,dt,t)=>{capture(p);realDrawYarn(p,dt,t)}');
     const input = (x,y,scale=.64,action='') => w.input(x,y,'orange',scale,action,0,0);
@@ -86,6 +87,16 @@ function desktop(windows=false) {
     return {w,canvas,ball,messages,input,tick,resize,run,timeout,hide,showAfter,spaceAfter,
             retiring:()=>!!retirement,deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
+
+// Warm only the disposable Mac surface, never the live pet or WebView2.
+for (const windows of [false,true]) {
+    let warmed=0;
+    const d=desktop(windows,()=>{warmed++;throw Error('unavailable encoder')});
+    assert.equal(warmed,windows?0:1);
+    d.input(400,300);assert.equal(d.tick().state,'idle');
+    assert.equal(d.messages.some(s=>s.startsWith('spin ')),false);
+}
+console.log('PASS isolated Mac PNG warm-up and unavailable encoder');
 
 // The browser may round fractional layout lengths before applying transforms.
 // Reconstruct the final rectangle from the actual integer box and CSS transform.
@@ -450,6 +461,86 @@ for (const firstMs of [1000/120,1000/60,50,100]) {
 }
 console.log('PASS continuous live-to-preview poses, late entry, sound onset and missing preview canvas');
 
+// Forecast the entry from the exact current gait, including feet and
+// tail. The listener-free copy must not change the live pose or sound.
+for (const mode of ['idle','run','roll','sleep','pawLeft','spinFall']) {
+    const d=desktop();
+    d.w.muciDisplayHz=120;
+    d.w.document.hidden=false;
+    const poses=[];
+    let pose;
+    d.w.CatRig.draw=(_,p)=>{pose=p};
+    d.canvas.toDataURL=()=>{poses.push(pose);return 'data:image/png;base64,AA=='};
+    d.input(400,300); d.tick();
+    if(mode!=='idle' && mode!=='run') d.run('cat.trigger('+JSON.stringify(mode)+')');
+    for(let i=0;i<(mode==='spinFall'?218:8);i++) {
+        if(mode==='run') d.input(400+i*27,300+i*12);
+        d.tick();
+    }
+    d.run("let starts=0; sound.change=s=>{if(s==='spinFall')starts++};cat.trigger('spinFall')");
+    d.messages.length=poses.length=0;
+    for(let i=0;i<12;i++) {
+        const actual=d.tick().pose;
+        if (i===0) assert.equal(poses.length,4,mode);
+        if (i===2) {
+            const last=d.messages.filter(s=>/^spin [0-9]/.test(s)).at(-1);
+            assert.ok(Number(last.split(' ')[1]) >= 5/60);
+        }
+        for(const part of Object.keys(actual)) for(const k of Object.keys(actual[part])) {
+            assert.ok(Math.abs(poses[i][part][k]-actual[part][k])<1e-6,[mode,i,part,k].join('/'));
+        }
+    }
+    assert.equal(d.run('starts'),1);
+}
+{
+    const d=desktop();
+    d.w.muciDisplayHz=120;
+    d.w.document.hidden=false;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    d.input(400,300); d.tick();
+    d.run("cat.trigger('spinFall')");
+    d.tick();d.tick();d.tick();
+    const prior=d.messages.filter(s=>/^spin [0-9]/.test(s)).map(s=>Number(s.split(' ')[1]));
+    d.hide();
+    const pose=d.showAfter(52);
+    assert.ok(prior.at(-1)>2/60+.052);
+    assert.ok(!d.messages.includes('spin off'));
+    assert.equal(pose.state,'spinFall');
+    const after=d.messages.filter(s=>/^spin [0-9]/.test(s)).map(s=>Number(s.split(' ')[1]));
+    assert.ok(after.every((v,i)=>!i || v>after[i-1]));
+}
+console.log('PASS exact wind-up poses across gaits, repeated spins and a hidden 52 ms at entry');
+
+// Trigger the gesture through pointer samples, with a changing target
+// during the clip. The preview must not consume gestures on the live cat.
+for (const hz of [60,120]) {
+    const mac=desktop(), win=desktop(true);
+    for(const d of [mac,win]) {
+        d.w.document.hidden=false;
+        d.w.muciDisplayHz=hz;
+        d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+        d.input(400,300);d.tick();
+        d.run("let starts=0; sound.change=s=>{if(s==='spinFall')starts++}");
+    }
+    let first;
+    for(let i=0;i<250;i++) {
+        const x=first==null?400+Math.sin(i*Math.PI*.5)*198:400+120*Math.cos(i/20);
+        const ms=i-first===3?52:i-first===92?152:1000/60;
+        mac.input(x,310);win.input(x,310);
+        const a=mac.tick(ms), b=win.tick(ms);
+        assert.equal(a.state,b.state);
+        assert.deepEqual([a.x,a.y,a.hotspot.x,a.hotspot.y],[b.x,b.y,b.hotspot.x,b.hotspot.y]);
+        assert.equal(JSON.stringify(a.pose),JSON.stringify(b.pose));
+        if (first==null && a.state==='spinFall') {
+            first=i;
+            assert.equal(mac.messages.filter(s=>/^spin [0-9]/.test(s)).length,hz===120?4:3);
+        }
+    }
+    assert.ok(first>0 && first<20 && !mac.w.desktopSpin.active());
+    for(const d of [mac,win]) assert.equal(d.run('starts'),1);
+}
+console.log('PASS pointer-triggered spin, two interruptions and unchanged live controller through recovery');
+
 // Enter a spin from a moving pet. The future controller must not
 // change the live clip, restart audio or turn the pointer in advance.
 for (const rate of [60,120]) {
@@ -526,7 +617,7 @@ for (const [peak,raf,scale,hz] of [[120,60,.64,120],[120,120,.64,120],
             ms=152;
         }
         current=d.tick(ms);
-        assert.ok(phases.length-before<=(hz>60?4:3));
+        assert.ok(phases.length-before<=(scale>1?2:hz>60?4:3));
         assert.ok(phases.at(-1)*1000-age()<=180.01 && age()<3650);
     }
     for(const msg of d.messages) if(/^spin [0-9]/.test(msg)) stamps.push(Number(msg.split(' ')[1]));

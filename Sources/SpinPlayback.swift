@@ -133,7 +133,12 @@ final class SpinPlayback {
         // due on this tick. A delayed UI callback must not strand the tail.
         let extending = scheduledUntil > 0 && scheduledUntil - now < 0.10 &&
             (frames.last?.time ?? 0) > scheduledUntil
-        guard index != nil || (surface.superlayer != nil && (lastOrigin != origin || extending)) else { return }
+        // A new batch can arrive between display ticks. Schedule it even
+        // when the due model frame has not changed yet.
+        let ready = (frames.last?.time ?? now) - now > 0.020
+        let starting = scheduledUntil == 0 && ready
+        guard index != nil || (surface.superlayer != nil &&
+            (lastOrigin != origin || starting || extending)) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let i = index {
@@ -158,8 +163,10 @@ final class SpinPlayback {
             surface.removeAnimation(forKey:Self.poses)
             scheduledUntil = 0
         }
+        // Start with the first short wind-up batch. Waiting for 65 ms of
+        // coverage leaves the first few poses dependent on UI callbacks.
         if let current = surface.contents, let last = frames.last,
-           extending || (scheduledUntil == 0 && last.time - now > 0.065) {
+           extending || (scheduledUntil == 0 && ready) {
             let duration = last.time - now + 1.0/Double(rate)
             let animation = CAKeyframeAnimation(keyPath:"contents")
             if rate > 60 {

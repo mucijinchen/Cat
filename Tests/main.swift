@@ -96,6 +96,11 @@ do {
     spin.accept("spin begin 0 1000000",in:web)
     for i in 0...10 {
         spin.accept("spin \(Double(i)/60) 10 20 1 \(png)",in:web)
+        if i == 3 {
+            let layer = host.layer?.sublayers?.first { $0 !== web.layer }
+            let first = layer?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
+            check(first?.values?.count == 4, "开头 50 毫秒的四个姿势立即交给合成器")
+        }
     }
     spin.display(web,now:now+0.0167)
     let surface = host.layer?.sublayers?.first { $0 !== web.layer }
@@ -113,9 +118,9 @@ do {
     progress = 0.101
     spin.display(web,now:now+progress)
     let extended = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
-    let deadlines = extended?.keyTimes?.map {
-        (extended?.beginTime ?? 0) - now + $0.doubleValue * (extended?.duration ?? 0)
-    } ?? []
+    let originalStart: Double = (extended?.beginTime ?? 0) - now
+    let originalSpan: Double = extended?.duration ?? 0
+    let deadlines: [Double] = (extended?.keyTimes ?? []).map { originalStart + $0.doubleValue * originalSpan }
     check([11,12].allSatisfy { frame in
         deadlines.contains { abs($0 - Double(frame)/60) < 1e-6 }
     }, "最后一两帧也提前交给合成器，保留原时间戳")
@@ -147,9 +152,9 @@ do {
     for i in 0...21 { spin.accept("spin \(Double(i)/120) 10 20 1 \(png)",in:web) }
     spin.display(web,now:now+progress+0.09)
     let high = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
-    let times = high?.keyTimes?.map {
-        (high?.beginTime ?? 0) - now - progress + $0.doubleValue * (high?.duration ?? 0)
-    } ?? []
+    let firstDeadline: Double = (high?.beginTime ?? 0) - now - progress
+    let span: Double = high?.duration ?? 0
+    let times: [Double] = (high?.keyTimes ?? []).map { firstDeadline + $0.doubleValue * span }
     check(high?.preferredFrameRateRange.preferred == 120 &&
           (11...21).allSatisfy { i in times.contains { abs($0-Double(i)/120)<1e-6 } },
           "高刷合成器按原时间收到完整预绘队列，末帧不被截断")

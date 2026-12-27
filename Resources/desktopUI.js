@@ -41,9 +41,8 @@
         // Keep any already clipped edge at the edge of the viewport.
         return Math.max(Math.min(0,ball+span-side), Math.min(Math.max(0,ball),d));
     }
-    // The main controller stays on the sound clock. A second controller
-    // with no listeners only computes future poses of the fixed spin clip.
-    // Its pointer, position and input never reach the live cat.
+    // Only the live controller has sound listeners. The preview can
+    // supply poses, never the live camera, pointer or action clock.
     let spin = null;
     function canPlay() {
         return !reduced && !marker && !held && !pinned && !yarn && scaleNow === scaleGoal &&
@@ -59,7 +58,54 @@
         spin.last = now;
         report(['spin begin',(now-spin.start)/1000,Date.now(),spin.hz || 60].join(' '));
     }
-    function beginSpin(start) {
+    // A fresh controller cannot reproduce the incoming gait, tail lag or
+    // paw positions. Mirror commands in a listener-free controller. Only
+    // the live side owns audio, input results and the current camera.
+    const windups = new WeakMap();
+    function pairedController(options) {
+        const live = CatController.create(options);
+        const mirror = CatController.create(options);
+        const pair = Object.create(live);
+        let lead = 0, lastPose;
+        for (const method of ['pointerMove','pointerLeave','press','scroll','meow','grab','drop',
+                'trigger','setLoading','setBounds','setScale','setReducedMotion']) {
+            pair[method] = (...args) => {
+                const result = live[method](...args);
+                mirror[method](...args);
+                return result;
+            };
+        }
+        pair.update = (dt,t) => {
+            const shown = live.update(dt,t);
+            // After forecasting the entry, let the live clock catch up
+            // before advancing the mirror again. Never replay inputs.
+            const used = Math.min(lead,dt);
+            lead -= used;
+            if (dt-used >= .0001) lastPose = mirror.update(dt-used,t);
+            return shown;
+        };
+        windups.set(pair,(shown,start,entry) => {
+            if (lead > .0001 || lastPose?.state !== 'spinFall') return;
+            // If a setting or interrupted gesture ever made the two
+            // poses diverge, use live frames for the handoff instead.
+            for (const part in shown.pose) for (const k in shown.pose[part]) {
+                const delta = shown.pose[part][k]-lastPose.pose[part][k];
+                if (!Number.isFinite(delta) || Math.abs(delta) > .001) return;
+            }
+            const poses = [];
+            for (let i=1; i<12; i++) {
+                const time = i/60;
+                const next = spinAge(time,entry) - entry;
+                lastPose = mirror.update(next-lead,start+time*1000);
+                lead = next;
+                if (lastPose.state !== 'spinFall') return;
+                poses.push(lastPose.pose);
+            }
+            return poses;
+        });
+        return pair;
+    }
+    function beginSpin(start,shown,entry) {
         stopSpin();
         if (!canPlay()) return;
         const preview = CatController.create({heading:cat._.yaw, scale:window.muciScale || 0.64});
@@ -67,9 +113,10 @@
         // Fix the cadence for the whole clip. Keep large Retina bitmaps
         // at 60 Hz to bound encoding and IPC work on the live render loop.
         const peak = window.muciDisplayHz;
-        const hz = Number.isInteger(peak) && peak >= 90 && peak <= 120 &&
-            canvas.width * canvas.height <= 160000 ? peak : 60;
-        spin = {start,preview,hz,step:0,buffer:canvas.cloneNode(false),controller:cat};
+        const small = canvas.width * canvas.height <= 160000;
+        const hz = small && Number.isInteger(peak) && peak >= 90 && peak <= 120 ? peak : 60;
+        const windup = windups.get(cat)?.(shown,start,entry);
+        spin = {start,preview,hz,small,step:0,windup,index:0,buffer:canvas.cloneNode(false),controller:cat};
         anchorSpin(performance.now());
     }
     function sendPose(image, seconds, p) {
@@ -101,15 +148,15 @@
         spin.last = now;
         const elapsed = (now-spin.start)/1000;
         const length = CatClips.clips.spinFall.duration;
-        if (!spin.preview || elapsed < 0.2 || elapsed >= length) {
+        if (!spin.preview || (!spin.windup && elapsed < 0.2) || elapsed >= length) {
             if (!sendPose(canvas,elapsed,p)) stopSpin();
             return;
         }
-        // The first 200 ms include the incoming gait and inertia. By
-        // then the spin is deterministic. Sample the same clip times
-        // at the target cadence without adding presentation delay.
+        // Protect the first 200 ms with the mirrored poses. The rest of
+        // the clip is deterministic and can use the high-refresh grid.
         const hz = spin.hz;
-        const limit = Math.min(length-0.001, elapsed+Math.min(0.18,(elapsed-0.2)*0.75));
+        const ahead = spin.windup ? .05+elapsed*.75 : (elapsed-.2)*.75;
+        const limit = Math.min(length-.001,elapsed+Math.min(.18,ahead));
         const buffer = spin.buffer;
         if (buffer.width !== canvas.width) buffer.width = canvas.width;
         if (buffer.height !== canvas.height) buffer.height = canvas.height;
@@ -118,34 +165,45 @@
         // the visible desktop canvas on its normal rendering path.
         const g = buffer.getContext('2d',{willReadFrequently:true});
         if (!g) return stopSpin();
-        let sent = 0;
-        if (resume) {
-            if (!sendPose(canvas,elapsed,p)) return stopSpin();
-            sent++;
-        }
-        // WebKit can still deliver 60 callbacks/s on a 120 Hz screen.
-        // Allow two normal poses plus bounded refill work per callback.
-        const budget = hz > 60 ? 4 : 3;
-        while ((spin.step+1)/hz <= limit && sent < budget) {
-            const time = ++spin.step/hz;
-            const next = spin.preview.update(1/hz,time*1000);
-            // Advance pose math past stale work without encoding missed frames.
-            if (time < Math.max(0.2,elapsed-1/hz) || (resume && time<=elapsed)) continue;
-            if (next.state !== 'spinFall') return stopSpin();
+        function exportPose(pose,time) {
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
             g.save();
             // Only the pose comes from the preview. Use the live camera.
-            CatRig.draw(g,next.pose,{x:p.x-p.originX,y:p.y-p.originY,scale:p.scale,
+            CatRig.draw(g,pose,{x:p.x-p.originX,y:p.y-p.originY,scale:p.scale,
                 view:[-p.originX,-p.originY,viewportWidth-p.originX,viewportHeight-p.originY]});
             g.restore();
-            if (!sendPose(buffer,time,p)) return stopSpin();
+            return sendPose(buffer,time,p);
+        }
+        let sent = 0;
+        const first = spin.windup && spin.index === 0;
+        if (resume || first) {
+            if (!sendPose(canvas,resume ? elapsed : 0,p)) return stopSpin();
+            sent++;
+        }
+        // WebKit can deliver 60 callbacks/s on a 120 Hz screen. Keep
+        // startup at 60 Hz to cover the first 50 ms in one small batch.
+        // A larger canvas costs more per PNG, so refill it more gradually.
+        const budget = !spin.small ? 2 : hz > 60 ? 4 : 3;
+        while (spin.windup && spin.index < spin.windup.length &&
+                (spin.index+1)/60 <= limit && sent < budget) {
+            const pose = spin.windup[spin.index++];
+            const time = spin.index/60;
+            if (time < elapsed-1/60 || (resume && time<=elapsed)) continue;
+            if (!exportPose(pose,time)) return stopSpin();
+            sent++;
+        }
+        while ((spin.step+1)/hz <= limit && sent < budget) {
+            const time = ++spin.step/hz;
+            const next = spin.preview.update(1/hz,time*1000);
+            if (time < Math.max(0.2,elapsed-1/hz) || (resume && time<=elapsed)) continue;
+            if (next.state !== 'spinFall' || !exportPose(next.pose,time)) return stopSpin();
             sent++;
         }
         if (!sent) report(['spin origin',p.originX,p.originY].join(' '));
     }
     if (window.muciNativeMotion && !window.chrome?.webview) {
-        window.desktopSpin = {active:() => spin !== null, begin:beginSpin, stop:stopSpin};
+        window.desktopSpin = {create:pairedController, active:() => spin !== null, begin:beginSpin, stop:stopSpin};
         window.desktopMotion = moveSurface;
     }
     function moveSurface(p,t) {
@@ -350,6 +408,11 @@ if (typeof document.createElement === 'function') {
         warm.scroll(0,20,t);
         const p=warm.update(.016,t);
         CatRig.draw(g,p.pose,{x:p.x,y:p.y,scale:p.scale,view:[0,0,320,300]});
+    }
+    // First PNG export can start the image encoder synchronously. Do
+    // this once on the isolated Mac warm-up canvas, before any live motion.
+    if (window.desktopSpin && scratch.toDataURL) {
+        try { scratch.toDataURL(); } catch { /* live drawing remains available */ }
     }
     scratch.width=0;
 }

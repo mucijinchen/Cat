@@ -141,11 +141,14 @@ window.addEventListener?.('resize',syncPointerBounds);
 // of whether the Mac can pre-render poses. WebView2, temporary occlusion,
 // settings changes and an unavailable preview must follow the same sound.
 let spinClock;
+function spinAge(elapsed,entry) {
+    return elapsed + entry*Math.max(0,1-elapsed/.15);
+}
 function spinStep(now) {
     const elapsed = (performance.now()-spinClock.start)/1000;
     // The triggering update already consumed one step. Ease that step out
     // during the wind-up and meet the sound clock before the turn at 180 ms.
-    const target = elapsed + spinClock.entry*Math.max(0,1-elapsed/.15);
+    const target = spinAge(elapsed,spinClock.entry);
     const limit = CatClips.clips.spinFall.duration + 1/60;
     const gap = Math.max(.001, Math.min(target,limit)-spinClock.live);
     spinClock.live += gap;
@@ -168,7 +171,7 @@ function stepCat(dt,now) {
     if (p.state !== 'spinFall') spinClock = null;
     else if (before !== p.state && window.muciDesktop) {
         spinClock = {start:performance.now(),entry:dt,live:dt};
-        window.desktopSpin?.begin(spinClock.start);
+        window.desktopSpin?.begin(spinClock.start,p,dt);
     }
     return p;
 }
@@ -307,7 +310,7 @@ function input(x,y,coat,scale,action,dx,dy) {
     CatClips.animal=CatRig.animal;
     if (!cat) {
         reported = false;
-        cat = CatController.create({x,y,scale});
+        cat = (window.desktopSpin?.create || CatController.create)({x,y,scale});
         scaleNow = scale;
         if (busy) cat.setLoading(true);
         recoverUntil = window.desktopMotion && !window.chrome?.webview ? now+500 : 0;
