@@ -1042,3 +1042,52 @@ console.log('PASS Mac and Windows text avoidance, recovery, colour parsing and s
     for (let i=1;i<stamps.length;i++) assert.ok(Math.abs(stamps[i]-stamps[i-1]-1/120)<.0001);
 }
 console.log('PASS exact preview cache, coat invalidation, slow encodes and complete timeline');
+
+// Real transition near the end of the second spin: at 60 callbacks/s,
+// two 120 Hz exports per tick maintain the current lead but never grow it.
+// Repeat from a cold clip. Reusing a previous clip would hide starvation.
+for (const [peak,cost] of [[120,3.8],[120,4.6],[90,4.1],[60,6.5]]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=peak;
+    d.input(400,300);d.tick();
+    const wall=d.w.performance.now;
+    let work=0,first,tail,deliveries=0;
+    d.w.performance.now=()=>wall()+work;
+    d.canvas.toDataURL=()=>{work+=cost;return 'data:image/png;base64,AA=='};
+    d.run("let onsets=0; sound.change=s=>{if(s==='spinFall')onsets++}; cat.trigger('spinFall')");
+    function paint(dt) {
+        work=0;
+        const pos=d.messages.length;
+        const p=d.tick(dt);
+        if(first===undefined) first=wall();
+        const batch=d.messages.slice(pos).filter(m=>/^spin [0-9]/.test(m));
+        assert.ok(batch.length<=(peak>60?4:3));
+        for (const m of batch) {
+            const due=Number(m.split(' ')[1])*1000;
+            if(tail!==undefined) assert.ok(due>tail && due-tail<17.001);
+            tail=due;
+            deliveries++;
+        }
+        const age=wall()-first;
+        assert.ok(tail-age<=400.01);
+        if(p.state==='spinFall' && age>=200 && age<3200) assert.ok(Math.abs(p.pose.eyes.phase*3600/(6*Math.PI)-age)<.01);
+        work=0;
+    }
+    const age=()=>wall()-first, lead=()=>tail-age();
+    paint(1000/60);
+    while(age()<2780)paint(1000/60);
+    assert.ok(lead()>320,'cold lead '+lead()+'ms at '+peak+'Hz');
+    d.spaceAfter(0);
+    while(age()<3040)paint(1000/60);
+    for (const dt of [45,25,16,66,193]) {
+        if(dt===193) d.spaceAfter(0);
+        assert.ok(lead()>dt+16,[peak,dt,lead()].join('/'));
+        paint(dt);
+    }
+    while(d.run('cat.state')==='spinFall')paint(1000/60);
+    assert.ok(deliveries>=Math.floor(3.39*peak)+10);
+    assert.equal(d.run('onsets'),1);
+    assert.equal(d.messages.filter(m=>m.startsWith('spin begin ')).length,1);
+}
+console.log('PASS cold 60/90/120 Hz reserve with costly PNGs and 45, 25, 16, 66, 193 ms Space callbacks');

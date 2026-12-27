@@ -38,6 +38,7 @@
     window.desktopMotion = (pose, t, ...rest) => {
         motion(pose, t, ...rest);
         draws.push(Date.now());
+        window.exerciseSpinStalls?.(pose.state, notify);
         if (draws.length === 12) notify('draws ' + draws.splice(0).join(' '));
         if (!active && pose.state === (mode === 'spin' ? 'spinFall' : 'run')) {
             active = true;

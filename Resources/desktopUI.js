@@ -179,7 +179,7 @@
         // queued images. Let WebKit paint and report position, but
         // avoid synchronous PNG work for a few ticks if well ahead.
         // Keep step unchanged so refills retain every pose and deadline.
-        if (now < spin.deferUntil && spin.lastQueued-elapsed >= .22) {
+        if (now < spin.deferUntil && spin.lastQueued-elapsed >= .32) {
             report(['spin origin',p.originX,p.originY].join(' '));
             return;
         }
@@ -235,11 +235,18 @@
         // Restore one more if consecutive interruptions drain the queue.
         const low = elapsed>.4 && spin.lastQueued-elapsed < .10;
         const budget = spin.small ? (hz>60 ? 4 : 3) : (low ? 3 : 2);
-        // At 120 Hz a slow PNG readback can consume a display tick.
-        // Yield between poses if there is already safe playback lead.
-        // Do not advance the preview clock or discard any unsent pose.
-        const room = () => sent < budget &&
-            (sent === 0 || spin.lastQueued-elapsed < .10 || performance.now()-now < 6);
+        // Two fresh PNGs per 60 Hz callback only *maintain* the lead
+        // on a 120 Hz screen. If encoding those consumes 6 ms we would
+        // never rebuild the reserve, even with a healthy render loop.
+        // Give a short batch one more pose while below the safety margin.
+        // Preserve both the original deadlines and the decoded byte cap.
+        const room = () => {
+            if (sent >= budget) return false;
+            const lead = spin.lastQueued-elapsed;
+            if (!sent || lead < .10) return true;
+            const refill = spin.small && sent < 3 && lead < .35;
+            return performance.now()-now < (refill ? 10 : 6);
+        };
         while (spin.windup && spin.index < spin.windup.length &&
                 (spin.index+1)/60 <= limit && room()) {
             const pose = spin.windup[spin.index++];

@@ -55,6 +55,28 @@ if CommandLine.arguments == [CommandLine.arguments[0],"--check-focus"] {
 }
 
 let app = NSApplication.shared
+if CommandLine.arguments == [CommandLine.arguments[0],"--wait-desktop"] {
+    // A clean desktop avoids resuming every unrelated window at the
+    // same instant. Observe only the OS notification. No input events,
+    // desktop identifiers, window enumeration or automation privileges.
+    app.setActivationPolicy(.accessory)
+    var settling = false
+    let token = NSWorkspace.shared.notificationCenter.addObserver(
+        forName:NSWorkspace.activeSpaceDidChangeNotification, object:nil, queue:.main
+    ) { _ in
+        if settling { print("STOP multiple desktop changes"); exit(2) }
+        settling = true
+        DispatchQueue.main.asyncAfter(deadline:.now()+2) {
+            print("Desktop switch settled before capture")
+            exit(0)
+        }
+    }
+    print("Ready for a single switch to an empty desktop")
+    fflush(stdout)
+    DispatchQueue.main.asyncAfter(deadline:.now()+120) { print("STOP no desktop change");exit(2) }
+    withExtendedLifetime(token) { app.run() }
+    exit(2)
+}
 app.setActivationPolicy(.regular)
 let testActivity = ProcessInfo.processInfo.beginActivity(
     options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],

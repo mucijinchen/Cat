@@ -8,14 +8,22 @@ source "$here/../../Scripts/tools.sh"
 # requesting recording access. It must never report image continuity.
 activation=0
 warmup=0
+stall=0
+wait_desktop=0
 if [[ "${1:-}" == --activation ]]; then
     activation=1
     echo "AppKit activation test only. No screen or window timing measurements."
 elif [[ "$#" == 1 && "$1" == --warmup ]]; then
     warmup=1
     echo "Cold capture only. Silent test pet in the upper right, no focus or Space changes."
+elif [[ "$#" == 1 && "$1" == --stall-spin ]]; then
+    warmup=1
+    stall=1
+    echo "Deliberate spin stalls on the corner plate. No focus or Space changes."
+elif [[ "$#" == 1 && "$1" == --wait-desktop ]]; then
+    wait_desktop=1
 elif (( $# )); then
-    echo "Expected no arguments, --warmup or --activation" >&2; exit 2
+    echo "Expected no arguments, --warmup, --stall-spin, --wait-desktop or --activation" >&2; exit 2
 fi
 archive="$PWD/dist/Cat.zip"
 [[ -f "$archive" ]] || { echo "Build dist/Cat.zip first" >&2; exit 2; }
@@ -43,6 +51,10 @@ if (( warmup )); then
         echo "Use --warmup with the default cases and window peer" >&2; exit 2
     }
     cases=(run+warmup spin+warmup)
+    if (( stall )); then cases=(spin+stall); fi
+fi
+if (( stall || wait_desktop )) && [[ "$plate" != 1 || "$peer" != window ]]; then
+    echo "These tests require CONTINUITY_PLATE=1 and the window peer" >&2; exit 2
 fi
 if [[ "$activation" == 1 && "${cases[0]}" == reference+hold ]]; then
     echo "Reference requires screen samples" >&2; exit 2
@@ -127,6 +139,7 @@ run_case() (
     local duration=13
     if [[ "$stimulus" == hold ]]; then duration=16; fi
     if (( warmup )); then duration=3; fi
+    if (( stall )); then duration=9; fi
     cleanup() {
         local pid
         for pid in "$b" "$first" "$second" "$catpid" "$a"; do
@@ -154,7 +167,8 @@ run_case() (
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    if (( warmup )); then echo "Checking cold start $mode (plate=$plate)"
+    if (( stall )); then echo "Checking the pet during two deliberate stall sequences"
+    elif (( warmup )); then echo "Checking cold start $mode (plate=$plate)"
     elif (( activation )); then echo "Checking AppKit activation $1"
     else echo "Testing $1 (peer=$peer, action image gap limit=${action_limit}ms)"; fi
     mkdir "$work/$1"
@@ -166,6 +180,7 @@ run_case() (
             printf '\n;window.continuityMode="%s";\n' "$mode"
             if [[ "$scenario" == spin+focus ]]; then echo 'window.delaySurface = true;'; fi
             if (( warmup )); then echo 'window.continuityCorner = true;'; fi
+            if (( stall )); then cat "$here/stall-spin.js"; fi
             cat "$here/exercise.js"
         } >> Cat.app/Contents/Resources/measure.js
         codesign --force --sign - --timestamp=none Cat.app
@@ -264,6 +279,14 @@ run_case() (
             awk '$2=="frame" {if (!frames++) start=$3; end=$3}
                  END {exit end-start<2500}' "$log"
         done
+        if (( stall )); then
+            grep -q ' total [1-9].* dropped 0$' main.log
+            # The renderer is intentionally blocked. Check both real
+            # image streams and require the long stalls to have occurred.
+            python3 -B "$here/analyse_capture.py" "$@" --app-log cat.log --spin-stalls \
+                --max-warmup-gap-ms 30 --max-stream-gap-ms 40 --max-change-ms 90 --max-hold-ms 90
+            exit 0
+        fi
         python3 -B "$here/analyse_capture.py" "$@" --app-log cat.log --max-draw-gap-ms 50 \
             --max-warmup-gap-ms 30 --max-stream-gap-ms 30 --max-change-ms 90
         exit 0
@@ -294,6 +317,11 @@ run_case() (
 
 # Keep results from every scenario, including failures. The inner subshell
 # is fail-fast, while the driver returns non-zero if any case failed.
+if (( wait_desktop )); then
+    # Build and validate the probes before asking for a fresh desktop.
+    # The capture process and the foreground apps have not started yet.
+    "$work/Stimulus" --wait-desktop
+fi
 failed=0
 for scenario in "${cases[@]}"; do
     set +e

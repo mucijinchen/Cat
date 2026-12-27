@@ -313,6 +313,49 @@ def layer_summary(lines, primary, witness, action):
                 screen_window_or_layer_ms=coverage["ms"])
 
 
+def spin_stalls(lines, primary, witness):
+    """Verify two real renderer stalls using only the two image timelines."""
+    if primary.wall is None or primary.base is None or witness.base is None:
+        raise ValueError("missing capture clocks")
+    pattern = [(n, d) for n in (1, 2) for d in (45, 25, 16, 66, 193)]
+    spans = []
+    for line in lines:
+        marker = " sample continuity stall "
+        if marker not in line:
+            continue
+        fields = line.split(marker, 1)[1].split()
+        if len(fields) != 4:
+            raise ValueError("invalid stall record")
+        clip, duration, start, end = map(int, fields)
+        if end-start < duration or (spans and start < spans[-1][-1]):
+            raise ValueError("short or overlapping stall")
+        spans.append((clip, duration, start, end))
+    if [(n, d) for n, d, _, _ in spans] != pattern:
+        raise ValueError("missing or reordered stall sequence")
+    draws = [number(t) for line in lines if " sample continuity draws " in line
+             for t in line.split(" sample continuity draws ", 1)[1].split()]
+    result = []
+    for clip, duration, start, end in spans:
+        if duration != 193:
+            continue
+        if not draws or draws[0] > start or draws[-1] <= end or any(start+1 < t < end-1 for t in draws):
+            raise ValueError("missing uninterrupted renderer stall")
+        counts = []
+        for stream in (primary, witness):
+            offset = primary.wall + (stream.base-primary.base)
+            if (not stream.frames or stream.frames[0].pts+offset > start or
+                    stream.frames[-1].pts+offset < end):
+                raise ValueError("stall outside capture coverage")
+            # A repeated image, a sweep, a layer observation or an idle
+            # packet cannot establish that the pet changed on screen.
+            content = {f.image for f in stream.frames if start+2 < f.pts+offset < end-2}
+            if len(content) < 4:
+                raise ValueError("insufficient different pet images during renderer stall")
+            counts.append(len(content))
+        result.append(dict(clip=clip, blocked_ms=end-start, plate=counts[0], window=counts[1]))
+    return result
+
+
 def draw_summary(lines, wall, gap):
     # Use only recorded draws. Neither their time nor their count can
     # establish whether WindowServer actually displayed those images.
@@ -379,7 +422,10 @@ def main():
                    help="limit each stream from its first to last image, including unpaired warm-up and tail")
     p.add_argument("--max-action-gap-ms", type=number, help="limit image gaps on each route overlapping the stimulus")
     p.add_argument("--require-layer", action="store_true", help="require presentation images for spin tests")
+    p.add_argument("--spin-stalls", action="store_true", help="verify intentional renderer stalls separately")
     args = p.parse_args()
+    if args.spin_stalls and (not args.app_log or not args.witness or not args.max_warmup_gap_ms):
+        p.error("--spin-stalls requires paired captures, a warm-up check and an app log")
     if args.max_draw_gap_ms is not None and (not args.app_log or args.max_draw_gap_ms <= 0):
         p.error("--max-draw-gap-ms requires --app-log and a positive limit")
     if args.require_layer and not (args.cues and args.app_log):
@@ -410,6 +456,8 @@ def main():
             lines = args.app_log.read_text().splitlines()
             gap = out.get("action", out.get("combined", out["primary"]))["image_gap"]
             out["app"] = draw_summary(lines, primary.wall, gap)
+            if args.spin_stalls:
+                out["app"]["injected"] = spin_stalls(lines, primary, witness)
             if args.cues:
                 out["layer"] = layer_summary(lines, primary, witness, out["action"])
     except (OSError, ValueError) as error:

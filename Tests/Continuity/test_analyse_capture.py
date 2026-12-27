@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from analyse_capture import warmup_gap, layer_summary, action_summary, compare, draw_summary, main, parse, summary
+from analyse_capture import spin_stalls, warmup_gap, layer_summary, action_summary, compare, draw_summary, main, parse, summary
 
 
 def frame(t, image=1, lag=1, scan=None):
@@ -22,6 +22,28 @@ def stream(base, *rows):
 
 
 class CaptureTest(unittest.TestCase):
+    def test_stall_replay_requires_images_on_both_paths(self):
+        main = stream(100, *[frame(t, t) for t in range(0, 1601, 10)])
+        other = stream(50, *[frame(t+50, t) for t in range(0, 1601, 15)])
+        main.wall = 10000
+        logs = ["desktopUI sample continuity draws 10080 10700 11500"]
+        for clip in (1, 2):
+            now = 9400+700*clip
+            for delay in (45, 25, 16, 66, 193):
+                logs.append(f"desktopUI sample continuity stall {clip} {delay} {now} {now+delay}")
+                now += delay+5
+        result = spin_stalls(logs, main, other)
+        self.assertEqual([row["blocked_ms"] for row in result], [193, 193])
+        for changed in (logs[:-1], logs[::-1], logs + [logs[-1]],
+                        logs+["desktopUI sample continuity draws 10300"]):
+            with self.assertRaises(ValueError):
+                spin_stalls(changed, main, other)
+        static = stream(50, *[frame(t+50) for t in range(0, 1601, 10)])
+        with self.assertRaisesRegex(ValueError, "different pet images"):
+            spin_stalls(logs, main, static)
+        with self.assertRaisesRegex(ValueError, "outside capture"):
+            spin_stalls(logs, main, stream(50, *[frame(t+50, t) for t in range(0, 901, 10)]))
+
     def test_missing_samples_are_not_a_hold(self):
         # Reproduce the old 109 ms gap, where log records arrived 1.3 ms apart.
         old = stream(0, frame(3934, 1, 110.5), frame(4043, 2, 2.8), frame(4051, 2))
