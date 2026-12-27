@@ -229,6 +229,30 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(len(report["errors"]),1)
                     self.assertIn("witness (window)", report["errors"][0])
 
+    def test_stream_limit_includes_unpaired_warmup_and_tail(self):
+        # The historical peer gap precedes both the plate and the stimulus.
+        # Keep the 2 idle packets, a duplicated PTS and the app-side ticks.
+        files = {"main": "\n".join(["0 mode plate base=1560", "0 started 11",
+                       *(f"{t} frame {t} 20 {i+1} {t} {t+1}" for i,t in enumerate(range(0,101,20)))]),
+                 "cues":"1580 begin\n1640 end"}
+        for first, last in [(40, 40), (40.0004, 20), (41.354, 20), (42.184709, 20),
+                            (51.026875, 20), (20, 51.026875)]:
+            files["peer"] = "\n".join(["0 mode window base=1000", "0 started 11",
+                frame(493.226625), frame(493.226625), "505 status 504.18 1", "512 refresh 512 520",
+                "529 status 528.43 1", frame(493.226625+first),
+                *(frame(t, t) for t in range(550,671,20)), frame(670+last)])
+            with self.subTest(first=first,last=last), \
+                 patch.object(sys, "argv", ["analyse_capture", "main", "peer", "--json", "--cues", "cues",
+                                           "--max-action-gap-ms", "40", "--max-stream-gap-ms", "40"]), \
+                 patch.object(Path, "read_text", lambda p: files[str(p)]), \
+                 contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), int(max(first,last)>40))
+                result = json.loads(stdout.getvalue())
+                self.assertLessEqual(result["combined"]["image_gap"]["ms"], 20)
+                self.assertAlmostEqual(result["witness"]["image_gap"]["ms"], max(first,last))
+                if result["errors"]:
+                    self.assertIn("witness: full stream", result["errors"][0])
+
     def test_reference_never_counts_as_a_pet_or_an_image(self):
         rows = ["0 mode plate base=1100 sweep=1"]
         for i,t in enumerate([0, 10, 20, 80, 90]):
@@ -262,7 +286,7 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual(bool(code), bool(json.loads(out.getvalue())["errors"]))
             return code
         self.assertEqual(check(text, "--max-unobserved-ms", "20", "--min-spaces", "1"), 0)
-        for flag in ("--max-gap-ms", "--max-unobserved-ms", "--max-hold-ms", "--min-spaces"):
+        for flag in ("--max-stream-gap-ms", "--max-gap-ms", "--max-unobserved-ms", "--max-hold-ms", "--min-spaces"):
             self.assertEqual(check(text, flag, "5"), 1)
         self.assertEqual(check(text + "\n" + frame(60, 2), "--max-change-ms", "65"), 0)
         for rows in [

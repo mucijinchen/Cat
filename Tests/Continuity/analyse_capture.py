@@ -344,6 +344,8 @@ def main():
     p.add_argument("--min-spaces", type=int, default=0)
     p.add_argument("--app-log", type=Path, help="compare app draw timestamps without filling image gaps")
     p.add_argument("--cues", type=Path, help="Stimulus log with monotonic begin/end markers")
+    p.add_argument("--max-stream-gap-ms", type=number,
+                   help="limit each stream from its first to last image, including unpaired warm-up and tail")
     p.add_argument("--max-action-gap-ms", type=number, help="limit image gaps on each route overlapping the stimulus")
     p.add_argument("--require-layer", action="store_true", help="require presentation images for spin tests")
     args = p.parse_args()
@@ -353,6 +355,8 @@ def main():
         p.error("--cues requires a witness capture")
     if args.max_action_gap_ms is not None and (not args.cues or args.max_action_gap_ms <= 0):
         p.error("--max-action-gap-ms requires --cues and a positive limit")
+    if args.max_stream_gap_ms is not None and args.max_stream_gap_ms <= 0:
+        p.error("--max-stream-gap-ms must be positive")
     if args.split_ms <= 0:
         p.error("--split-ms must be positive")
     try:
@@ -387,6 +391,16 @@ def main():
                 errors.append(f"{name} ({source.mode}): action image gap "
                               f"{gap['ms']:.6f} ms exceeds {args.max_action_gap_ms:g} ms "
                               f"[{gap['start']},{gap['end']}]")
+    if args.max_stream_gap_ms is not None:
+        # Use each untrimmed local timeline. A later-starting stream, idle
+        # packets and refresh ticks cannot cover a hole in another stream.
+        for name in ("primary", "witness"):
+            if name not in out:
+                continue
+            gap = out[name]["image_gap"]
+            if gap["ms"] > args.max_stream_gap_ms:
+                errors.append(f"{name}: full stream image gap {gap['ms']:.6f} ms "
+                              f"exceeds {args.max_stream_gap_ms:g} ms [{gap['start']},{gap['end']}]")
     coverage = out.get("combined", out["primary"])
     if args.max_gap_ms is not None and coverage["image_gap"]["ms"] > args.max_gap_ms:
         errors.append("remaining image gap exceeds limit")

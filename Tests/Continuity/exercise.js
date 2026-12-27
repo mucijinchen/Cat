@@ -6,6 +6,11 @@
     // Canvas draws must not be counted as samples from the compositor.
     const draws = [];
     const initialInput = input;
+    // The cold-start check never activates another app. Keep its motion
+    // within the guarded corner rectangle used by Plate --corner.
+    const corner = window.continuityCorner === true;
+    const x = () => corner ? innerWidth - 210 : innerWidth/2;
+    const y = () => corner ? 210 : innerHeight/2;
     const options = window.desktopOptions;
     const motion = window.desktopMotion;
     const edge = window.muciSpaceChanged;
@@ -24,7 +29,7 @@
     window.desktopOptions = config => options({...config, audio:false, reduced:false});
     // Ignore physical pointer positions, buttons and scrolling from the host.
     input = () => {
-        if (!cat) initialInput(innerWidth/2, innerHeight/2, 'black', 0.64, '', 0, 0);
+        if (!cat) initialInput(x(), y(), 'black', 0.64, '', 0, 0);
     };
     window.muciSpaceChanged = () => {
         edge();
@@ -50,8 +55,8 @@
         } else {
             if (start === undefined) start = t;
             const elapsed = t - start;
-            cat.pointerMove(innerWidth/2 + 330*Math.sin(elapsed*.0018),
-                            innerHeight/2 + 135*Math.cos(elapsed*.0023), performance.now());
+            cat.pointerMove(x() + (corner ? 65 : 330)*Math.sin(elapsed*.0018),
+                            y() + (corner ? 32 : 135)*Math.cos(elapsed*.0023), performance.now());
             freshMotion = true;
         }
     };

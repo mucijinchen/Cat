@@ -270,18 +270,42 @@ Task { @MainActor in
         config.showsCursor = false
         config.shouldBeOpaque = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        // Match the bounded display reader only when both are running.
-        // At a 12 ms minimum, eight surfaces cover 96 ms or more, with
-        // margin for the measured queueing burst. Keep native cadence
-        // for all ordinary window measurements.
-        let paired=independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"]=="1"
-        config.minimumFrameInterval = paired ? CMTime(value:12,timescale:1000) : .zero
+        // Before the plate is delivering images there is only one producer.
+        // Throttling this window early can skip updates between idle packets.
+        // Keep the original stream, reader and PTS across the handoff.
+        config.minimumFrameInterval = .zero
+        config.capturesAudio = false
         config.backgroundColor = CGColor.clear
         config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
         let sampler = Sampler(pipeline:true)
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream
         try stream.addStreamOutput(sampler,type:.screen,sampleHandlerQueue:sampler.queue)
+        let paired = independent && ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1"
+        var handoff: DispatchSourceSignal?
+        var bounded = false
+        if paired {
+            // The driver signals once the paired plate has real, changing
+            // pixels. Only then reserve queue headroom for two readers.
+            signal(SIGUSR1, SIG_IGN)
+            let ready = DispatchSource.makeSignalSource(signal:SIGUSR1, queue:.main)
+            ready.setEventHandler {
+                Task { @MainActor in
+                    guard config.minimumFrameInterval == .zero else { return }
+                    config.minimumFrameInterval = CMTime(value:12, timescale:1000)
+                    do {
+                        try await stream.updateConfiguration(config)
+                        bounded = true
+                        report("paired interval-ms=12")
+                    } catch {
+                        report("STOP cannot pace paired capture")
+                        exit(3)
+                    }
+                }
+            }
+            ready.resume()
+            handoff = ready
+        }
         try await stream.startCapture()
         report("mode \(args[1]) base="+String(format:"%.6f",clock*1000))
         report("wall "+String(format:"%.1f",wall))
@@ -289,7 +313,9 @@ Task { @MainActor in
         report("started \(window.windowID) \(config.width)x\(config.height)")
         try await Task.sleep(nanoseconds:UInt64(duration*1e9))
         try await stream.stopCapture()
+        handoff?.cancel()
         sampler.write()
+        if paired && !bounded { report("STOP missing plate handoff"); exit(3) }
         cadence.write()
         ProcessInfo.processInfo.endActivity(activity)
         exit(0)

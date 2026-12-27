@@ -12,6 +12,7 @@ let args=CommandLine.arguments
 let test=args.count==2 && args[1]=="--check"
 let name=args.count>1 ? args[1] : ""
 let demo=name=="control"
+let corner = !demo && args.count==6 && args.last=="--corner"
 let exerciseReader=demo && args.count==4 && args.last=="--stall-reader"
 let designated=CGMainDisplayID()
 let start=CACurrentMediaTime()
@@ -249,7 +250,7 @@ if test {
 }
 guard ProcessInfo.processInfo.environment["CONTINUITY_PLATE"] == "1" else {log("STOP opt in required");exit(2)}
 let app=NSApplication.shared
-guard (demo ? args.count==3 || exerciseReader : args.count==5), ["control","spin","run"].contains(name),
+guard (demo ? args.count==3 || exerciseReader : args.count==5 || corner), ["control","spin","run"].contains(name),
       let duration=Double(args[2]), (2...30).contains(duration),
       (!exerciseReader || duration>=5),
       CGPreflightScreenCaptureAccess(), NSScreen.screens.count==1,
@@ -257,10 +258,11 @@ guard (demo ? args.count==3 || exerciseReader : args.count==5), ["control","spin
       screen.frame.size==CGDisplayBounds(designated).size,
       CGDisplayIsActive(designated) != 0,CGDisplayIsAsleep(designated)==0 else {log("STOP initial state");exit(2)}
 let screenFrame=screen.frame
-let size = demo ? CGSize(width:128,height:128) :
+let size = corner ? CGSize(width:320,height:288) : demo ? CGSize(width:128,height:128) :
       (name=="run" ? CGSize(width:896,height:512) : CGSize(width:256,height:288))
-let rect=CGRect(x:demo ? floor(screenFrame.width-size.width-64) : floor((screenFrame.width-size.width)/2),
-                y:floor((screenFrame.height-size.height)/2),width:size.width,height:size.height)
+let center = corner ? CGPoint(x:screenFrame.maxX-210,y:screenFrame.maxY-210)
+                    : CGPoint(x:demo ? screenFrame.maxX-64-size.width/2 : screenFrame.midX,y:screenFrame.midY)
+let rect=CGRect(x:floor(center.x-size.width/2),y:floor(center.y-size.height/2),width:size.width,height:size.height)
 let cover=rect.insetBy(dx:-16,dy:-16)
 guard screenFrame.insetBy(dx:20,dy:40).contains(cover),cover.contains(rect) else {log("STOP bounds");exit(2)}
 // A display region and a filtered stream have different acquisition
@@ -275,6 +277,7 @@ func pairedWindow() -> CGWindowID? {
             .appendingPathComponent("Cat.app").resolvingSymlinksInPath().path,
           let code=try? String(contentsOf:url.appendingPathComponent("Contents/Resources/measure.js"),encoding:.utf8),
           code.contains("window.continuityMode=\""+name+"\";"),
+          code.contains("window.continuityCorner = true;") == corner,
           let info=CGWindowListCopyWindowInfo(.optionIncludingWindow,window) as? [[String:Any]],
           info.count==1, let item=info.first,
           (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==pid,

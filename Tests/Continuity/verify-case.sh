@@ -38,4 +38,4 @@ if [[ "$mode" != reference ]]; then set -- "$@" --app-log cat.log; fi
 if [[ "$mode" == spin ]]; then set -- "$@" --require-layer; fi
 python3 -B "$here/analyse_capture.py" main.log peer.log "$@" \
     --cues cues.log --max-action-gap-ms "${CONTINUITY_MAX_ACTION_GAP_MS:-40}" \
-    --max-gap-ms 90 --split-ms 90 --max-hold-ms 90 --max-change-ms 90
+    --max-stream-gap-ms 40 --max-gap-ms 90 --split-ms 90 --max-hold-ms 90 --max-change-ms 90

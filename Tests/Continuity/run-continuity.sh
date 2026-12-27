@@ -7,11 +7,15 @@ source "$here/../../Scripts/tools.sh"
 # CI exercises the same AppKit transitions on a hosted desktop without
 # requesting recording access. It must never report image continuity.
 activation=0
+warmup=0
 if [[ "${1:-}" == --activation ]]; then
     activation=1
     echo "AppKit activation test only. No screen or window timing measurements."
+elif [[ "$#" == 1 && "$1" == --warmup ]]; then
+    warmup=1
+    echo "Cold capture only. Silent test pet in the upper right, no focus or Space changes."
 elif (( $# )); then
-    echo "Expected no arguments or --activation" >&2; exit 2
+    echo "Expected no arguments, --warmup or --activation" >&2; exit 2
 fi
 archive="$PWD/dist/Cat.zip"
 [[ -f "$archive" ]] || { echo "Build dist/Cat.zip first" >&2; exit 2; }
@@ -34,6 +38,12 @@ case "${CONTINUITY_CASE:-}" in
     *) echo "Expected one of ${cases[*]}" >&2; exit 2 ;;
 esac
 
+if (( warmup )); then
+    [[ "$peer" == window && -z "${CONTINUITY_CASE:-}" ]] || {
+        echo "Use --warmup with the default cases and window peer" >&2; exit 2
+    }
+    cases=(run+warmup spin+warmup)
+fi
 if [[ "$activation" == 1 && "${cases[0]}" == reference+hold ]]; then
     echo "Reference requires screen samples" >&2; exit 2
 fi
@@ -49,7 +59,6 @@ case "$plate" in
 esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/Cat-continuity.XXXXXXXX")
 echo "Continuity test files: $work"
-"$SWIFTC" "${flags[@]}" -O "$here/Stimulus.swift" -o "$work/Stimulus"
 "$SWIFTC" "${flags[@]}" -O "$here/Sampler.swift" -o "$work/SamplerA"
 "$work/SamplerA" --check-reader
 cp "$work/SamplerA" "$work/SamplerB"
@@ -59,13 +68,15 @@ if [[ "$plate" == 1 || "$activation" == 1 ]]; then
     "$SWIFTC" "${flags[@]}" -O "$work/plate-src/main.swift" "$here/../../Sources/OverlaySpace.swift" -o "$work/Plate"
     "$work/Plate" --check
 fi
-# Use two distinct test application identities so the activation manager
-# can coordinate focus rather than grouping identical command-line tools.
-for side in A B; do
-    helper="$work/Desktop$side.app/Contents"
-    mkdir -p "$helper/MacOS"
-    cp "$work/Stimulus" "$helper/MacOS/Stimulus"
-    cat > "$helper/Info.plist" <<PLIST
+if (( !warmup )); then
+    "$SWIFTC" "${flags[@]}" -O "$here/Stimulus.swift" -o "$work/Stimulus"
+    # Use two distinct test application identities so the activation manager
+    # can coordinate focus rather than grouping identical command-line tools.
+    for side in A B; do
+        helper="$work/Desktop$side.app/Contents"
+        mkdir -p "$helper/MacOS"
+        cp "$work/Stimulus" "$helper/MacOS/Stimulus"
+        cat > "$helper/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.march.CatDesktop$side</string>
@@ -75,8 +86,9 @@ for side in A B; do
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
-    codesign --force --sign - --timestamp=none "$work/Desktop$side.app"
-done
+        codesign --force --sign - --timestamp=none "$work/Desktop$side.app"
+    done
+fi
 if [[ "${cases[0]}" == reference+hold ]]; then
     ref="$work/Reference.app/Contents"
     mkdir -p "$ref/MacOS"
@@ -114,6 +126,7 @@ run_case() (
     local mode=${1%+*} stimulus=${1#*+} a= b= catpid= first= second=
     local duration=13
     if [[ "$stimulus" == hold ]]; then duration=16; fi
+    if (( warmup )); then duration=3; fi
     cleanup() {
         local pid
         for pid in "$b" "$first" "$second" "$catpid" "$a"; do
@@ -136,7 +149,8 @@ run_case() (
     }
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    if (( activation )); then echo "Checking AppKit activation $1"
+    if (( warmup )); then echo "Checking cold start $mode (plate=$plate)"
+    elif (( activation )); then echo "Checking AppKit activation $1"
     else echo "Testing $1 (peer=$peer, action image gap limit=${action_limit}ms)"; fi
     mkdir "$work/$1"
     cd "$work/$1"
@@ -145,13 +159,16 @@ run_case() (
         codesign --verify --strict --deep Cat.app
         {
             printf '\n;window.continuityMode="%s";\n' "$mode"
-            if [[ "$1" == spin+focus ]]; then echo 'window.delaySurface = true;'; fi
+            if [[ "$scenario" == spin+focus ]]; then echo 'window.delaySurface = true;'; fi
+            if (( warmup )); then echo 'window.continuityCorner = true;'; fi
             cat "$here/exercise.js"
         } >> Cat.app/Contents/Resources/measure.js
         codesign --force --sign - --timestamp=none Cat.app
         codesign --verify --strict --deep Cat.app
     fi
-    "$work/DesktopA.app/Contents/MacOS/Stimulus" > stationary.log 2>&1 & a=$!
+    if (( !warmup )); then
+        "$work/DesktopA.app/Contents/MacOS/Stimulus" > stationary.log 2>&1 & a=$!
+    fi
     if [[ "$mode" == reference ]]; then
         "$work/Reference.app/Contents/MacOS/Reference" > cat.log 2>&1 & catpid=$!
     else
@@ -181,8 +198,10 @@ run_case() (
         echo "AppKit transitions verified (no screen metrics)"
         exit 0
     fi
-    "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" --armed > cues.log 2>&1 & b=$!
-    wait_for cues.log "armed" "$b"
+    if (( !warmup )); then
+        "$work/DesktopB.app/Contents/MacOS/Stimulus" "$stimulus" "$a" --armed > cues.log 2>&1 & b=$!
+        wait_for cues.log "armed" "$b"
+    fi
     # Dispatch order does not imply attachment order. On a cold launch
     # the second executable can beat the first by hundreds of milliseconds.
     # Let the independent stream deliver foreground pixels before asking
@@ -194,11 +213,33 @@ run_case() (
     if [[ "$plate" == 1 ]]; then
         local target
         target=$(awk '$2=="started" {print $3; exit}' peer.log)
-        "$work/Plate" "$mode" "$duration" "$catpid" "$target" > main.log 2>&1 & first=$!
-    else
+        set -- "$mode" "$duration" "$catpid" "$target"
+        if (( warmup )); then set -- "$@" --corner; fi
+        "$work/Plate" "$@" > main.log 2>&1 & first=$!
+        wait_for main.log 'pixels ready' "$first"
+        kill -USR1 "$second"
+        wait_for peer.log 'paired interval-ms=12' "$second"
+    elif (( !warmup )); then
         "$work/SamplerA" live "$catpid" "$duration" "$mode" > main.log 2>&1 & first=$!
+        wait_for main.log 'pixels ready' "$first"
     fi
-    wait_for main.log 'pixels ready' "$first"
+    if (( warmup )); then
+        set -- peer.log
+        if [[ "$plate" == 1 ]]; then
+            wait "$first"; first=
+            set -- main.log peer.log
+        fi
+        wait "$second"; second=
+        kill -0 "$catpid"
+        local log
+        for log in "$@"; do
+            grep -qE '^[0-9.]+ end$' "$log"
+            awk '$2=="frame" {if (!frames++) start=$3; end=$3}
+                 END {exit end-start<2500}' "$log"
+        done
+        python3 -B "$here/analyse_capture.py" "$@" --max-stream-gap-ms 40 --max-change-ms 90
+        exit 0
+    fi
     # Protect the first activation against cold WebKit, signing and
     # capture start-up. This wait is outside the stimulus. Both streams
     # still have to bracket all actions including the final window exit.
@@ -221,7 +262,7 @@ run_case() (
     wait "$first"; first=
     wait "$second"; second=
 
-    bash "$here/verify-case.sh" "$1" "$PWD"
+    bash "$here/verify-case.sh" "$scenario" "$PWD"
 )
 
 # Keep results from every scenario, including failures. The inner subshell
