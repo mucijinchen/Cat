@@ -3,7 +3,7 @@ import ImageIO
 
 // The audio source starts on the live controller's transition to spinFall.
 // The web renderer sends a lightweight start event in that same callback.
-// All times below are original clip times, including the prefetched poses.
+// Pose messages use original clip times, including prefetched poses.
 final class SpinPlayback {
     private struct Frame {
         let time: Double
@@ -58,8 +58,19 @@ final class SpinPlayback {
         readings.removeAll(keepingCapacity:true)
     }
 
-    static func frameTime(start: Double, clipTime: Double) -> Double {
-        start + clipTime
+    static func frameTime(start: Double, clipTime: Double, rate: Int = 60) -> Double {
+        let time = start + clipTime
+        guard rate > 60 else { return time }
+        // The first side contact in spinFall is at 57%. On the original
+        // 60 Hz grid it lands at 2066.7 ms, near the supplied sound's
+        // 2069 ms impact. A finer grid would show it one pose early.
+        // Keep that contact deadline by easing only the surrounding poses
+        // over one second on each side. Never hold a frame or shift onset.
+        let contact = 3.6 * 0.57
+        let first = ceil(contact * Double(rate)) / Double(rate)
+        let reference = ceil(contact * 60) / 60
+        let weight = max(0,1 - abs(clipTime - first))
+        return time + (reference - first) * weight * weight * (3 - 2 * weight)
     }
 
     func accept(_ message: String, in web: NSView) {
@@ -99,7 +110,7 @@ final class SpinPlayback {
               let source = CGImageSourceCreateWithData(data as CFData,nil),
               let image = CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary),
               image.width <= 1600, image.height <= 1600 else { stop(web); return }
-        let time = Self.frameTime(start:start,clipTime:elapsed)
+        let time = Self.frameTime(start:start,clipTime:elapsed,rate:rate)
         guard time > lastShown && time > (frames.last?.time ?? -Double.infinity) else { return }
         let size = CGSize(width:Double(image.width)/scale,height:Double(image.height)/scale)
         frames.append(Frame(time:time,size:size,image:image))

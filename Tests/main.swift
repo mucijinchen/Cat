@@ -59,6 +59,24 @@ check(zip(0...216,presentationTimes).allSatisfy { abs(Double($0)/60 - $1) < 1e-8
       "转晕预绘不增加显示延迟")
 check(abs(SpinPlayback.frameTime(start:123,clipTime:3.6*0.57) - 125.052) < 0.000001,
       "转晕着地时间与原动作一致")
+// Contact occurs on the first sampled pose at or beyond the 57% key.
+// Match its original frame and keep the extra poses evenly spaced.
+let highRates = 90...120
+check(highRates.allSatisfy { rate in
+    let first = ceil(3.6*0.57*Double(rate))/Double(rate)
+    let due = SpinPlayback.frameTime(start:123,clipTime:first,rate:rate)
+    return abs(due - 123 - 124.0/60) < 1e-7
+}, "高刷首个侧身落地画面保持原音效对应的时间")
+check(highRates.allSatisfy { rate in
+    let hz = Double(rate)
+    let samples = (0...Int(ceil(3.6*hz))).map {
+        SpinPlayback.frameTime(start:0,clipTime:min(3.6,Double($0)/hz),rate:rate)
+    }
+    return samples.first == 0 && samples.last == 3.6 &&
+        zip(samples,samples.dropFirst()).allSatisfy { a,b in
+            b > a && (b == 3.6 || abs((b-a)*hz-1)<0.025)
+        }
+}, "高刷动作启停不变，落地前后连续推进且帧间速度变化小于 2.5%")
 // Drive a real, detached Core Animation layer on a deterministic clock.
 // No screen or audio resources are needed for this test.
 do {
