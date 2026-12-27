@@ -411,7 +411,7 @@
         if (p.state === 'spinFall') recoverUntil = Math.max(recoverUntil,t+100);
         if (document.hidden === false && needsFastFrame(t,p.state)) {
             report('pace');
-            if (p.state === 'spinFall' || lastPaint < handoffUntil) armAlarm();
+            if (p.state === 'spinFall' || restTransition(p.state) || lastPaint < handoffUntil) armAlarm();
         }
         sampleSpin(p);
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);

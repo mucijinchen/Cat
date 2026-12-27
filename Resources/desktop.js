@@ -85,12 +85,20 @@ function renderNext(now,state,recovered) {
     } else nextFrame(now,recovered);
 }
 
+// Before and after sleep, the body is still animated by WebKit.
+// Keep the deadline through the last sitting pose and the entire wake,
+// even when the pointer has stopped. Sleeping marks run independently.
+function restTransition(state) {
+    return !!window.muciNativeSleep &&
+        (state === 'sit' || state === 'lieDown' || state === 'wake');
+}
+
 // A gait or roll can continue beyond the last pointer event. Keep
 // both the native and WebKit checks active until the visible motion ends.
 function needsFastFrame(now, state) {
     return now < recoverUntil || state === 'walk' || state === 'run' ||
         state === 'roll' || state === 'spinFall' ||
-        (state === 'lieDown' && !!window.muciNativeSleep);
+        restTransition(state);
 }
 
 // A trackpad swipe can interrupt WebKit before macOS announces a Space
@@ -106,7 +114,8 @@ function nextFrame(now, recovered) {
     // surfaces. On a fast Mac, cover the handoff for a few ticks only.
     const tail = now < nativeTailUntil || (window.muciDisplayHz >= 90 && spinClock &&
         window.desktopSpin?.active() && spinClock.live >= CatClips.clips.spinFall.duration-.05);
-    const budget = tail ? 8 : needsFastFrame(now,cat.state) ? 21 : 32;
+    const budget = tail ? 8 : restTransition(cat.state) && window.muciDisplayHz >= 90
+        ? 17 : needsFastFrame(now,cat.state) ? 21 : 32;
     frame = requestAnimationFrame(t => {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;
@@ -114,12 +123,15 @@ function nextFrame(now, recovered) {
         if (recovered && t-now < 6) nextFrame(now,true);
         else tick(t);
     });
+    armFrameDeadline(Math.max(6,now + budget - performance.now()));
+}
+function armFrameDeadline(delay) {
     recoveryTimer = setTimeout(() => {
         recoveryTimer = null;
         if (document.hidden || !cat) return;
         cancelAnimationFrame(frame);
         tick(performance.now(),true);
-    },Math.max(6,now + budget - performance.now()));
+    },delay);
 }
 
 // WebKit and Chromium can round fractional CSS layout sizes before compositing.
@@ -413,9 +425,18 @@ function input(x,y,coat,scale,action,dx,dy) {
         const wasIdle = now >= recoverUntil;
         recoverUntil = Math.max(recoverUntil,now+200);
         if (last !== null && (wasIdle || recoveryTimer === null) && document.hidden === false) {
-            if (recoveryTimer !== null) clearTimeout(recoveryTimer);
-            cancelAnimationFrame(frame);
-            nextFrame(last,false);
+            // Do not throw away the already queued display callback on
+            // first motion. Only advance its backup, relative to the last
+            // pose. Later pointer packets cannot postpone the same frame.
+            if (recoveryTimer !== null && window.muciNativeSleep &&
+                (cat.state === 'sleep' || restTransition(cat.state))) {
+                clearTimeout(recoveryTimer);
+                armFrameDeadline(Math.max(1,last + (window.muciDisplayHz >= 90 ? 9 : 17) - now));
+            } else {
+                if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+                cancelAnimationFrame(frame);
+                nextFrame(last,false);
+            }
         }
     }
     if (moved && !window.muciExpectedViewport) syncViewport(false);
