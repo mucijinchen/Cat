@@ -160,6 +160,7 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         let forwarding = """
         window.muciNativeMotion = \(extra == "desktopUI");
         window.muciNativeMarker = window.muciNativeMotion;
+        window.muciNativeSleep = window.muciNativeMotion;
         window.muciReport = value => window.webkit.messageHandlers.status.postMessage({
             generation:'\(current)', text:String(value)
         });

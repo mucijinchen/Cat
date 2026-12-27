@@ -4,7 +4,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 case "${1:-}" in
-    reference+hold|spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold) ;;
+    reference+hold|spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold|walk+full) ;;
     *) echo "Expected an action and a stimulus, e.g. spin+hold" >&2; exit 2 ;;
 esac
 mode=${1%+*}

@@ -422,20 +422,29 @@
         place(canvas,p.originX,p.originY,canvasCorrection);
         if (yarn && !ballCanvas.hidden) place(ballCanvas,ballX,ballY,ballCorrection);
 
-        const moving = !reduced && !marker && !held && !pinned && !yarn &&
+        const moving = !marker && !held && !pinned && !yarn &&
             (p.state === 'walk' || p.state === 'run');
         const lastPose = previous;
         if (lastPose && lastPose.x===x && lastPose.y===y && !lastPose.moving && !moving) return;
-        previous = {x,y,t,scale:p.scale,moving};
         const smooth = moving && lastPose?.moving && lastPose.scale === p.scale;
-        let vx = 0, vy = 0;
+        // A recovery draw and a late RAF can land together. Re-sending
+        // the same rounded target cancels the step already in flight and
+        // loses the direction needed to recognise the next reversal.
+        if (reduced && smooth && lastPose.x===x && lastPose.y===y &&
+            t>=lastPose.t && t-lastPose.t<=60) return;
+        previous = {x,y,t,scale:p.scale,moving};
+        // 0 snaps, 1 may predict, 2 only joins observed positions.
+        let vx = 0, vy = 0, mode = smooth && !reduced ? 1 : 0;
         if (smooth) {
             const dx = x-lastPose.x, dy = y-lastPose.y, ms = t-lastPose.t;
             const length = Math.hypot(dx,dy);
-            // Continue a short distance only while approaching the target.
-            // Limit it by paw distance too, so stopping cannot cause recoil.
-            if (ms>=5 && ms<=60 && length>0 && (lastPose.dx===undefined ||
-                dx*lastPose.dx+dy*lastPose.dy>0)) {
+            const forward = lastPose.dx===undefined || dx*lastPose.dx+dy*lastPose.dy>0;
+            if (reduced) {
+                // Joining two confirmed points needs no velocity estimate.
+                if (forward && ms>=0 && ms<=60 && length>0 && length<=32) mode = 2;
+            } else if (forward && ms>=5 && ms<=60 && length>0) {
+                // Only project while approaching the target. Limit it by
+                // paw distance too, so stopping cannot cause recoil.
                 const remaining = ((p.hotspot.x-p.x)*dx+(p.hotspot.y-p.y)*dy)/length;
                 const k = Math.max(0,Math.min(72*length/ms,remaining,p.away,20))/length;
                 vx = dx*k;
@@ -444,7 +453,7 @@
             previous.dx = dx;
             previous.dy = dy;
         }
-        report(['motion',x,y,vx,vy,smooth ? 1 : 0].join(' '));
+        report(['motion',x,y,vx,vy,mode].join(' '));
     }
     // A window closing can briefly activate an excluded application.
     // Stop input, sound and drawing immediately. Keep the stationary

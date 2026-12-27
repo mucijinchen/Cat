@@ -25,6 +25,7 @@ function setSceneVisible(visible) {
     if (sceneSuspended === !visible) return;
     sceneSuspended = !visible;
     if (sceneSuspended) {
+        clearSleepMarks();
         cancelAnimationFrame(frame);
         if (recoveryTimer !== null) clearTimeout(recoveryTimer);
         recoveryTimer = null;
@@ -66,10 +67,12 @@ function wakeFrame() {
         if (cat && !sceneSuspended) nextFrame(last ?? lastInput,false);
     }
 }
-// Idle scenes do not need full-rate painting. Cancel this one-shot
-// timer on input, activation, or a visibility transition. Keep one
-// outstanding render request, including on WebKit recovery.
+// On the Mac overlay a nap would delay both the next display request
+// and its recovery deadline. Keep a single request pending, even during
+// sleep. The pose still advances by elapsed time, never by frame count.
 function renderNext(now,state,recovered) {
+    if (window.desktopMotion) return nextFrame(now,recovered);
+    // Other hosts retain their idle pacing and input cancellation.
     const still = now-lastInput;
     const wait = still > 1000 && state === 'sleep' ? 50 :
         still > 400 && ['idle','sit','loading','lieDown'].includes(state) ? 25 : 0;
@@ -86,7 +89,8 @@ function renderNext(now,state,recovered) {
 // both the native and WebKit checks active until the visible motion ends.
 function needsFastFrame(now, state) {
     return now < recoverUntil || state === 'walk' || state === 'run' ||
-        state === 'roll' || state === 'spinFall';
+        state === 'roll' || state === 'spinFall' ||
+        (state === 'lieDown' && !!window.muciNativeSleep);
 }
 
 // A trackpad swipe can interrupt WebKit before macOS announces a Space
@@ -196,6 +200,7 @@ let readingText = false, hiddenSince, catchingUp = false;
 window.muciText = value => {
     if (readingText === !!value) return;
     readingText = !!value;
+    if (readingText) clearSleepMarks();
     const now = performance.now();
     if (readingText) {
         pendingGrip = false;
@@ -285,6 +290,11 @@ function tick(now,recovered = false) {
     }
     renderNext(now,p.state,recovered);
 }
+let sleepAnchor;
+function clearSleepMarks() {
+    if (sleepAnchor) muciPostStatus('sleep off');
+    sleepAnchor = null;
+}
 function paintCat(p) {
     const ox=p.x-p.hotspot.x, oy=p.y-p.hotspot.y;
     const back = Math.min(.4,12*p.scale/(Math.hypot(ox,oy)||1))*(1-(p.grip?.g||0));
@@ -307,8 +317,33 @@ function paintCat(p) {
     ctx.save();
     // Keep projection local to the small canvas like the reference overlay.
     // This avoids loss of precision when translating large desktop coordinates.
-    CatRig.draw(ctx,p.pose,{x:p.x-x,y:p.y-y,scale:p.scale,view:[-x,-y,innerWidth-x,innerHeight-y]});
+    const f = p.pose.fx;
+    const native = window.muciNativeSleep && window.desktopMotion && !readingText &&
+        !yarn && !held && (p.state === 'sleep' || p.state === 'lieDown') && f?.zzz > .01;
+    // The live pose is shared by the sound controller and preview. Only
+    // omit the three marks from this draw, never edit the source pose.
+    const pose = native ? {...p.pose,fx:{...f,zzz:0}} : p.pose;
+    const sk = CatRig.draw(ctx,pose,{x:p.x-x,y:p.y-y,scale:p.scale,view:[-x,-y,innerWidth-x,innerHeight-y]});
     ctx.restore();
+    if (!native || !sk?.head) return clearSleepMarks();
+    const head = CatRig.project(sk.head);
+    const a = p.x + head.x*p.scale, b = p.y + head.y*p.scale;
+    const now = performance.now(), period = CatClips.clips.sleep.duration;
+    if (!sleepAnchor || Math.hypot(a-sleepAnchor.a,b-sleepAnchor.b)>.1 ||
+        sleepAnchor.alpha!==f.zzz || sleepAnchor.scale!==p.scale ||
+        now-sleepAnchor.t>200) {
+        // The last 8% of lieDown already shows the marks. Invert its
+        // smoothstep fade so the same native cycle reaches phase zero
+        // at sleep entry, even if the first visible frame arrives late.
+        let phase = ((f.phase%1)+1)%1;
+        const fade = p.state === 'lieDown' ? .08*CatClips.clips.lieDown.duration : 0;
+        if (fade) {
+            const remaining = .5 + Math.sin(Math.asin(1-2*Math.min(1,f.zzz))/3);
+            phase = 1 - remaining*fade/period;
+        }
+        muciPostStatus(['sleep',a,b,p.scale,phase,period,f.zzz,fade].join(' '));
+        sleepAnchor = {a,b,t:now,alpha:f.zzz,scale:p.scale};
+    }
 }
 window.muciBusy = value => {
     busy = !!value;
@@ -417,6 +452,7 @@ function input(x,y,coat,scale,action,dx,dy) {
     }
 }
 function stopCat(keepBusy=false) {
+    clearSleepMarks();
     nativeTailUntil = -Infinity;
     spinClock = null;
     window.desktopSpin?.stop();

@@ -61,6 +61,21 @@ check(ScreenMap.spinRate(peak:60,lowPower:false) == 60 &&
       ScreenMap.spinRate(peak:90,lowPower:false) == 90 &&
       ScreenMap.spinRate(peak:144,lowPower:false) == 120 &&
       ScreenMap.spinRate(peak:120,lowPower:true) == 60, "转晕预绘随屏幕刷新率和低电量模式调整")
+do {
+    let shown = CGPoint(x:10,y:-10), last = CGPoint(x:12,y:-11), target = CGPoint(x:17,y:-13)
+    let step = DesktopController.followStep(from:shown,previous:last,to:target,hz:120)
+    let start = (step?.fromValue as? NSValue)?.caTransform3DValue
+    let end = (step?.toValue as? NSValue)?.caTransform3DValue
+    check(start?.m41==shown.x && start?.m42==shown.y && end?.m41==target.x && end?.m42==target.y,
+          "减少动态效果时只从可见位置走到已确认的位置")
+    check(step?.duration == 0.025 && step?.isRemovedOnCompletion == true &&
+          step?.preferredFrameRateRange.preferred == 120,"位置衔接有限时长，不保留过期动画")
+    check(DesktopController.followStep(from:shown,previous:last,to:last,hz:60) == nil &&
+          DesktopController.followStep(from:target,previous:shown,to:last,hz:60) == nil &&
+          DesktopController.followStep(from:shown,previous:last,to:.init(x:80,y:0),hz:120) == nil &&
+          DesktopController.followStep(from:.init(x:-80,y:0),previous:last,to:target,hz:120) == nil,
+          "停步、反向、跨屏跳变及过期显示位置不续走")
+}
 let presentationTimes = (0...216).map { i in
     SpinPlayback.frameTime(start:0,clipTime:Double(i)/60)
 }
@@ -90,6 +105,47 @@ check(highRates.allSatisfy { rate in
             b > a && (b == 3.6 || abs((b-a)*hz-1)<0.025)
         }
 }, "高刷动作启停不变，落地前后连续推进且帧间速度变化小于 2.5%")
+// Exercise the compositor without a display or a capture filter.
+do {
+    let host = NSView(frame:NSRect(x:0,y:0,width:800,height:600))
+    host.wantsLayer = true
+    let sleep = SleepMarks()
+    let begin = SleepMarks.mark(0), middle = SleepMarks.mark(0.5), end = SleepMarks.mark(1)
+    check(begin.2==0 && middle.2==1 && end.2==0 && begin.1==1.5 && end.1==2.2,
+          "睡眠符号升起后渐隐，回到起点时完全透明")
+    check(abs(begin.0.boundingBox.midY-end.0.boundingBox.midY-30)<1e-6,
+          "睡眠符号保持原版的上升距离")
+    sleep.update("sleep 318 205 0.64 0.98 3.6 0.6 0.168",in:host,hz:120)
+    let fading = host.layer?.sublayers?.first
+    let entry = fading?.animation(forKey:"settle")
+    sleep.update("sleep 318 206 0.64 0.99 3.6 0.9 0.168",in:host,hz:120)
+    check(entry?.duration == 0.168 && fading?.opacity == 1 &&
+          fading?.animation(forKey:"settle")?.beginTime == entry?.beginTime,
+          "趴下的淡入由原生时钟完成，头部移动不重启淡入")
+    sleep.stop()
+    check(fading?.animation(forKey:"settle") == nil, "中途唤醒会撤销淡入")
+    sleep.update("sleep 318 205 0.64 0.25 3.6 1 0",in:host,hz:120)
+    let group = host.layer?.sublayers?.first
+    let strokes = group?.sublayers ?? []
+    let animations = strokes.compactMap { $0.animation(forKey:"rise") as? CAAnimationGroup }
+    check(animations.count == 6 && animations.allSatisfy {
+        $0.duration == 3.6 && $0.animations?.count == 3 && $0.preferredFrameRateRange.preferred == 120
+    },"三个睡眠符号与描边使用真实睡眠周期")
+    check(animations.count == 6 && abs(animations[0].beginTime-animations[2].beginTime-1.2)<0.0001,
+          "三个睡眠符号相隔三分之一个周期")
+    let anchor = animations.first?.beginTime
+    sleep.update("sleep 320 204 0.7 0.26 3.6 0.9 0",in:host,hz:120)
+    check(group?.position.x == 320 && group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,
+          "头部移动不重置原生睡眠动作")
+    sleep.update("sleep 320 204 0.7 0.28 3.6 1 0",in:host,hz:60)
+    check(group?.sublayers?.first?.animation(forKey:"rise")?.preferredFrameRateRange.preferred == 60,
+          "低电量模式跟随显示刷新率")
+    sleep.update("sleep off",in:host,hz:60)
+    check(group?.superlayer == nil && group?.sublayers?.isEmpty != false,
+          "醒来后移除全部睡眠符号")
+    sleep.update("sleep nan 205 1 0.5 3.6 1 0",in:host,hz:120)
+    check(host.layer?.sublayers?.isEmpty != false,"无效睡眠坐标不会复活图层")
+}
 // Drive a real, detached Core Animation layer on a deterministic clock.
 // No screen or audio resources are needed for this test.
 do {

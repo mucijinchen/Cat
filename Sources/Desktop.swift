@@ -233,7 +233,7 @@ final class DesktopController: NSObject {
         let text = c.avoidText && shape == .text && !gesture.pressed && !toyVisible
         if text != overText {
             overText = text
-            if text { arrow.release(); mark.clear() }
+            if text { arrow.release(); mark.clear(); sleepMarks.stop() }
             web.send("muciText(\(text))")
         }
         let busy = c.busyCursor && shape == .busy
@@ -250,6 +250,7 @@ final class DesktopController: NSObject {
   private var visibilityCheck: DispatchWorkItem?
   private var loginCheck: DispatchWorkItem?
   private let spin = SpinPlayback()
+  private let sleepMarks = SleepMarks()
   private var lastFrameGuard = -Double.infinity
   // WebKit can defer both the animation callback and the JS timer.
   // Keep one reschedulable native deadline, armed only by active draws.
@@ -778,6 +779,7 @@ final class DesktopController: NSObject {
   private func stopMotion() {
     frameCheck.schedule(deadline:.distantFuture)
     spin.stop(web)
+    sleepMarks.stop()
     motionTarget = nil
     guard let layer = web.layer else { return }
     CATransaction.begin()
@@ -785,6 +787,26 @@ final class DesktopController: NSObject {
     layer.removeAnimation(forKey:Self.motionKey)
     layer.transform = CATransform3DIdentity
     CATransaction.commit()
+  }
+
+  // With Reduce Motion, WebKit can deliver one walking pose per two
+  // display refreshes. Join only confirmed positions, never project a
+  // velocity. Replacing this animation always starts at the visible point.
+  static func followStep(from shown: CGPoint, previous: CGPoint, to target: CGPoint,
+                         hz: Int) -> CABasicAnimation? {
+    let dx = target.x - previous.x, dy = target.y - previous.y
+    let x = target.x - shown.x, y = target.y - shown.y
+    guard hypot(dx,dy) <= 32, hypot(x,y) <= 48, dx*x + dy*y > 0 else { return nil }
+    let step = CABasicAnimation(keyPath:"transform")
+    step.fromValue = NSValue(caTransform3D:CATransform3DMakeTranslation(shown.x,shown.y,0))
+    step.toValue = NSValue(caTransform3D:CATransform3DMakeTranslation(target.x,target.y,0))
+    step.timingFunction = CAMediaTimingFunction(name:.linear)
+    step.duration = 0.025
+    if hz > 60 {
+      let rate = Float(min(hz,120))
+      step.preferredFrameRateRange = CAFrameRateRange(minimum:60,maximum:rate,preferred:rate)
+    }
+    return step
   }
 
   // Move the displayed surface independently from WebKit's pose updates.
@@ -800,10 +822,15 @@ final class DesktopController: NSObject {
     let sign = web.superview?.isFlipped == true ? 1.0 : -1.0
     let target = CGPoint(x:x,y:sign*y)
     var start = target
-    if parts[5] == "1", !toyVisible, !dragging, !longPress,
+    var follow: CABasicAnimation?
+    let bounded = parts[5] == "2"
+    guard !bounded || (dx == 0 && dy == 0) else { return }
+    if (bounded || parts[5] == "1"), !toyVisible, !dragging, !longPress,
        let last = motionTarget, let live = layer.presentation() {
       let shown = CGPoint(x:live.transform.m41,y:live.transform.m42)
-      if hypot(last.x-x,last.y-target.y) < 140 && hypot(shown.x-x,shown.y-target.y) < 140 {
+      if bounded {
+        follow = Self.followStep(from:shown,previous:last,to:target,hz:displayHz)
+      } else if hypot(last.x-x,last.y-target.y) < 140 && hypot(shown.x-x,shown.y-target.y) < 140 {
         start = shown
       }
     }
@@ -813,7 +840,9 @@ final class DesktopController: NSObject {
     // Keep a real model position if a Space change discards animations.
     layer.transform = CATransform3DMakeTranslation(x,target.y,0)
     layer.removeAnimation(forKey:Self.motionKey)
-    if start != target || offset != target {
+    if let follow {
+      layer.add(follow,forKey:Self.motionKey)
+    } else if start != target || offset != target {
       let step = CAKeyframeAnimation(keyPath:"transform")
       step.values = [start,target,offset].map { NSValue(caTransform3D:CATransform3DMakeTranslation($0.x,$0.y,0)) }
       let distance = hypot(start.x-x,start.y-target.y)
@@ -881,6 +910,8 @@ final class DesktopController: NSObject {
       }
     } else if info == "pace" {
       frameCheck.schedule(deadline:.now() + .milliseconds(22),leeway:.milliseconds(1))
+    } else if info.hasPrefix("sleep ") {
+      sleepMarks.update(info,in:overText ? nil : web.superview,hz:displayHz)
     } else if info.hasPrefix("spin ") {
       spin.accept(info,in:web)
     } else if info.hasPrefix("motion ") {

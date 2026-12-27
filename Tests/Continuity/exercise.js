@@ -1,6 +1,8 @@
 // Injected after measure.js in a disposable copy. No OS input events are generated.
 ;(() => {
     const mode = window.continuityMode;
+    const walk = mode === 'run' && window.continuityReduced === true;
+    const expected = walk ? 'walk' : mode === 'spin' ? 'spinFall' : 'run';
     const notify = text => muciPostStatus('sample continuity ' + text);
     // Independent app-side evidence. Send times in batches, never pixels.
     // Canvas draws must not be counted as samples from the compositor.
@@ -26,7 +28,7 @@
         setTimeout(() => { canvas.style.visibility = ''; still.remove(); },106);
     }
 
-    window.desktopOptions = config => options({...config, audio:false, reduced:false});
+    window.desktopOptions = config => options({...config, audio:false, reduced:walk});
     // Ignore physical pointer positions, buttons and scrolling from the host.
     input = () => {
         if (!cat) initialInput(x(), y(), 'black', 0.64, '', 0, 0);
@@ -46,9 +48,9 @@
             notify('paints ' + paints.splice(0).join(' '));
             notify('draws ' + draws.splice(0).join(' '));
         }
-        if (!active && pose.state === (mode === 'spin' ? 'spinFall' : 'run')) {
+        if (!active && pose.state === expected) {
             active = true;
-            notify('active ' + mode);
+            notify('active ' + (walk ? 'walk' : mode));
         }
         if (mode === 'spin') {
             if (pose.state !== 'spinFall' && t - previousSpin > 3610) {

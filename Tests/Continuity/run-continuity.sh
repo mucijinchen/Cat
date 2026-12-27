@@ -1,6 +1,7 @@
 #!/bin/bash
 # Manual macOS test. Changes focus and, in full cases, enters and exits full screen.
 # CONTINUITY_CASE=spin+full bash Tests/Continuity/run-continuity.sh
+# CONTINUITY_CASE=walk+full uses Reduce Motion without changing system settings.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/../../Scripts/tools.sh"
@@ -42,8 +43,8 @@ case "${CONTINUITY_CASE:-}" in
     reference+hold) cases=(reference+hold) ;;
     focus) cases=(spin+focus run+focus) ;;
     held) cases=(spin+hold run+hold) ;;
-    spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold) cases=("$CONTINUITY_CASE") ;;
-    *) echo "Expected one of ${cases[*]}" >&2; exit 2 ;;
+    spin+focus|spin+full|run+focus|run+full|spin+hold|run+hold|walk+full) cases=("$CONTINUITY_CASE") ;;
+    *) echo "Expected one of ${cases[*]} walk+full" >&2; exit 2 ;;
 esac
 
 if (( warmup )); then
@@ -137,6 +138,10 @@ run_case() (
     set -e
     local scenario="$1"
     local mode=${1%+*} stimulus=${1#*+} a= b= catpid= first= second=
+    # Walk follows the same path and uses the same crop as run. Its
+    # success marker must come from the actual reduced-motion gait.
+    local action="$mode"
+    if [[ "$action" == walk ]]; then mode=run; fi
     local duration=13
     if [[ "$stimulus" == hold ]]; then duration=16; fi
     if (( warmup )); then duration=3; fi
@@ -178,6 +183,7 @@ run_case() (
         codesign --verify --strict --deep Cat.app
         {
             printf '\n;window.continuityMode="%s";\n' "$mode"
+            if [[ "$action" == walk ]]; then echo 'window.continuityReduced = true;'; fi
             if [[ "$scenario" == spin+focus ]]; then echo 'window.delaySurface = true;'; fi
             if (( warmup )); then echo 'window.continuityCorner = true;'; fi
             if (( stall )); then cat "$here/stall-spin.js"; fi
@@ -208,7 +214,7 @@ run_case() (
         ./Cat.app/Contents/MacOS/Cat "$@" -OpenedStudio.v1 YES -AutoUpdateCheck NO \
             -MuciCat.Settings.v1 test > cat.log 2>&1 & catpid=$!
     fi
-    wait_for cat.log "sample continuity active $mode" "$catpid"
+    wait_for cat.log "sample continuity active $action" "$catpid"
     local alpha=0
     if (( !activation )) && [[ "$mode" != reference && "$peer" == window ]]; then
         # Overlap the old launch allowance with registration of the

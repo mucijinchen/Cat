@@ -488,20 +488,38 @@ extension CatApp {
             await test(w,"cat.state!=='roll'", "滚动停止后退出翻滚")
             await wait(4.0)
             w.send("audit.phase='睡眠'")
-            // Normal sleep waits 50 ms before requesting the next display
-            // frame. Measure enough frames without bypassing that policy.
-            await wait(3.2)
+            // The web canvas now paints just the sleeping body. Sample
+            // actual interpolated paths of the three native marks and
+            // their outlines, not the clock or a count of CA messages.
+            var priorMarks = [CGPoint](), changes = 0
+            let startSleep = CACurrentMediaTime()
+            while CACurrentMediaTime()-startSleep < 3.2 {
+                await wait(0.025)
+                let groups = w.superview?.layer?.sublayers ?? []
+                let paths = groups.flatMap { $0.sublayers ?? [] }.compactMap { layer -> CGPoint? in
+                    guard let stroke = layer as? CAShapeLayer,
+                          stroke.animation(forKey:"rise") != nil,
+                          let live = stroke.presentation() else { return nil }
+                    return live.path?.currentPoint
+                }
+                if paths.count == 6 {
+                    if priorMarks.count == 6 && paths != priorMarks { changes += 1 }
+                    priorMarks = paths
+                }
+            }
+            check(changes > 30,"原生睡眠 Z 连续更新 \(changes) 次")
             await test(w,"cat.state==='sleep'","安静后进入睡眠")
             await test(w,"sound.diagnostics().loops.join(',')==='sleep'","滚动结束后仅保留睡眠音效")
             await saveCanvas(w,"睡眠")
             if let info = try? await w.evaluateJavaScript(summary) as? [[Any]], info.count == 3 {
-                print("项目 / 实绘帧 / 平均 Hz / 最长 ms / 超过 25 ms / 翻滚帧 / 换向 / 圈数 / Z 相位更新")
+                print("项目 / 实绘帧 / 平均 Hz / 最长 ms / 超过 25 ms / 翻滚帧 / 换向 / 圈数 / 画布 Z 相位更新")
                 for row in info { print(row.map { String(describing:$0) }.joined(separator:"  ")) }
                 check((info[0][2] as? Double ?? 0) >= 55 && (info[1][2] as? Double ?? 0) >= 55, "微移及翻滚平均绘制频率达到 55 Hz")
                 let turns = info[1][6] as? Int ?? 0
                 check(turns == 7 && (info[1][5] as? Int ?? 0) >= 150,"连续滚动七次急转")
-                check((info[2][8] as? Int ?? 0)>30,"睡眠 Z 连续更新")
-                check((info[2][3] as? Double ?? .infinity) < 250, "睡眠动画没有超过 250 毫秒的停顿")
+                check((info[2][8] as? Int) == 0,"睡眠画布不重复绘制原生 Z")
+                check((info[2][2] as? Double ?? 0) >= 30 &&
+                      (info[2][3] as? Double ?? .infinity) < 69, "睡眠身体持续绘制，间隔小于 69 毫秒")
             } else { check(false,"统计读取") }
             w.send("CatRig.draw=originalDraw; void 0")
             // Exercise the Swift → WebKit path, including a full batch, a

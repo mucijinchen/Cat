@@ -101,6 +101,129 @@ function desktop(windows=false,warmProbe,encoderProbe) {
             retiring:()=>!!retirement,deadline:()=>timer?.delay,pending:()=>[!!next,!!timer]};
 }
 
+// Exercise the shipping path: measurement mode bypasses the idle timer.
+// On Mac, sleeping and sitting must still have a pending display callback.
+// The Windows rate limit and the animation's real-time clock are separate.
+for (const windows of [false, true]) {
+    const d=desktop(windows);
+    d.w.muciMeasuring=false;
+    d.w.document.hidden=false;
+    d.input(400,300);
+    const states=new Set();
+    for (let i=0;i<460;i++) {
+        const p=d.tick();
+        if (!p) continue;
+        states.add(p.state);
+        if (windows && !d.pending()[0]) {
+            assert.equal(d.deadline(),p.state==='sleep'?50:25);
+            assert.equal(d.timeout(),null);
+        } else if (!windows) {
+            assert.deepEqual(d.pending(),[true,true]);
+            assert.equal(d.run('nap == null'),true);
+            assert.ok(d.deadline()<=32.001);
+        }
+    }
+    assert.ok(states.has('sit') && states.has('sleep'));
+    if (!windows) {
+        assert.equal(d.timeout().state,'sleep');
+        assert.equal(d.tick(2),null); // no duplicate after the deadline
+        assert.equal(d.tick().state,'sleep');
+        d.spaceAfter(7);
+        assert.deepEqual(d.pending(),[true,true]);
+    }
+    d.input(640,420);
+    for (let i=0;i<36;i++) d.tick();
+    assert.notEqual(d.run('cat.state'),'sleep');
+    d.run('setSceneVisible(false)');
+    assert.deepEqual(d.pending(),[false,false]);
+    d.run('setSceneVisible(true)');
+    assert.ok(d.tick());
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS uninstrumented desktop idle, sleep, recovery, wake and suspend on Mac and Windows');
+
+// Verify the handoff with a real sleeping pose and a fixed projected head.
+for (const native of [false,true]) {
+    const d=desktop(!native);
+    d.w.document.hidden=false;
+    d.w.muciMeasuring=false;
+    d.w.muciNativeSleep=native;
+    let painted;
+    d.w.CatRig.draw=(_,pose)=>{
+        painted=pose.fx.zzz;
+        return {head:{x:1,y:12,z:0}};
+    };
+    d.input(400,300);
+    d.tick();
+    d.run("cat.trigger('sleep')");
+    const symbols=()=>d.messages.filter(m=>m.startsWith('sleep '));
+    let body;
+    for (let i=0;i<30;i++) {
+        body=d.tick();
+        if(!d.pending()[0]) d.timeout();
+    }
+    assert.equal(body.state,'sleep');
+    assert.equal(body.pose.fx.zzz,1); // never mutate the live controller
+    assert.equal(painted,native?0:1);
+    if(native) {
+        const message=symbols().at(-1).split(' ').slice(1).map(Number);
+        assert.equal(message.length,7);
+        assert.equal(message[6],0);
+        assert.equal(message[4],d.run('CatClips.clips.sleep.duration'));
+        assert.ok(message[3]>=0 && message[3]<1);
+        assert.equal(message[5],1);
+        d.w.muciText(true);
+        assert.equal(symbols().at(-1),'sleep off');
+        d.w.muciText(false);
+        d.tick();
+        assert.notEqual(symbols().at(-1),'sleep off');
+        d.run('setSceneVisible(false)');
+        assert.equal(symbols().at(-1),'sleep off');
+        d.run('setSceneVisible(true)');
+        d.tick();
+        d.input(690,460);
+        for (let i=0;i<15;i++) d.tick();
+        assert.equal(symbols().at(-1),'sleep off');
+    } else assert.equal(symbols().length,0);
+    d.w.muciStop();
+}
+console.log('PASS sleep glyph handoff, unchanged pose and phase, text avoidance, suspend, wake and WebView2');
+
+// Drive the whole normal transition rather than jumping to the sleep clip.
+{
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciMeasuring=false;
+    d.w.muciNativeSleep=true;
+    d.w.CatRig.draw=()=>({head:{x:1,y:12,z:0}});
+    d.input(400,300);
+    const phases=[];
+    let slept=false;
+    for(let i=0;i<400;i++) {
+        const start=d.messages.length;
+        const p=d.tick();
+        if (p.state==='sleep') { slept=true; break; }
+        if (p.state!=='lieDown' || p.pose.fx.zzz<=.01) continue;
+        const command=d.messages.slice(start).find(m=>m.startsWith('sleep '));
+        assert.ok(command && command!=='sleep off');
+        const [,x,y,scale,phase,period,alpha,fade]=command.split(' ').map(Number);
+        assert.ok(Number.isFinite(x+y+scale) && phase>.95 && phase<=1);
+        assert.equal(alpha,p.pose.fx.zzz);
+        assert.equal(fade,.08*d.run('CatClips.clips.lieDown.duration'));
+        const t=1-(1-phase)*period/fade;
+        assert.ok(Math.abs(t*t*(3-2*t)-alpha)<1e-6);
+        phases.push(phase);
+    }
+    assert.ok(slept && phases.length>=6 && phases.every((v,i)=>!i || v>phases[i-1]));
+    assert.ok(!d.messages.includes('sleep off'));
+    d.input(610,350);
+    for(let i=0;i<36;i++) d.tick();
+    assert.equal(d.messages.filter(m=>m==='sleep off').length,1);
+    d.w.muciStop();
+}
+console.log('PASS continuous native sleep marks from lie-down fade through wake');
+
 // Warm only the disposable Mac surface, never the live pet or WebView2.
 for (const windows of [false,true]) {
     let warmed=0;
@@ -451,10 +574,31 @@ function motion(d) {
     assert.ok(Math.abs(motion(d)[2]-5.7)<1e-6);
     step(29,216);
     assert.equal(motion(d)[2],0); // stale samples must not predict motion
-    for (const settings of [{reduced:true},{debug:true}]) {
+    // Reduced motion must not project the cat past the last reported
+    // position. Only continuous, recent travel may interpolate (mode 2).
+    d.w.desktopOptions({reduced:true});
+    const direct=()=>assert.deepEqual(motion(d).slice(2),[0,0,0]);
+    const bounded=()=>assert.deepEqual(motion(d).slice(2),[0,0,2]);
+    step(5,300);direct();
+    step(7,316,{state:'walk'});bounded();
+    step(8,318,{state:'walk'});bounded(); // adjacent callbacks, no projection
+    const joined=d.messages.filter(m=>m.startsWith('motion ')).length;
+    step(8,320,{state:'walk'}); // rounded duplicate must not cancel the step
+    assert.equal(d.messages.filter(m=>m.startsWith('motion ')).length,joined);
+    step(9,332,{state:'walk'});bounded();
+    step(8,348);direct(); // turn
+    step(8,364,{state:'sit'});direct(); // same coordinates, genuine stop
+    step(8,380);direct();
+    step(9,450);direct(); // stale
+    step(85,466);direct(); // jump
+    step(86,482,{scale:1});direct();
+    step(87,498,{state:'sit'});direct();
+    step(88,514);direct();
+    step(89,530);bounded();
+    d.w.muciStop();step(90,546);direct();
+    for (const settings of [{debug:true},{reduced:true,debug:true}]) {
         d.w.desktopOptions(settings);
-        step(5,300);step(7,316);
-        assert.deepEqual(motion(d).slice(2),[0,0,0]);
+        step(5,550);step(7,566);direct();
     }
     d.w.desktopOptions({});
     step(0,400);step(1,416);
@@ -515,6 +659,30 @@ function motion(d) {
     assert.equal(d.messages.some(m=>m.startsWith('motion ')),false);
     assert.deepEqual(d.pending(),[true,false]);
     checkPixels(d.canvas,2);checkPixels(d.ball,2);
+}
+// Replay the full-screen exercise with the real controller in both
+// settings. A simulated 'run' pose alone would miss the walk-only path.
+for (const reduced of [true,false]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.continuityMode='run';
+    d.w.continuityReduced=reduced;
+    d.run(read('Tests/Continuity/exercise.js'));
+    d.w.desktopOptions({});
+    d.input(400,300);
+    for(let i=0;i<180;i++) {
+        if(i===60 || i===120) d.spaceAfter(19);
+        d.tick();
+    }
+    const segments=d.messages.filter(v=>v.startsWith('motion ')).map(v=>v.split(' ').slice(1).map(Number));
+    assert.ok(d.messages.includes('sample continuity active '+(reduced?'walk':'run')));
+    if(reduced) {
+        assert.ok(segments.every(([,,vx,vy,mode])=>vx===0 && vy===0 && mode!==1));
+        assert.ok(segments.filter(v=>v[4]===2).length>90);
+    } else {
+        assert.ok(segments.some(([,,vx,vy,mode])=>mode===1 && Math.hypot(vx,vy)>0));
+        assert.ok(segments.every(v=>v[4]!==2));
+    }
 }
 console.log('PASS bounded native travel, reversal, stop, toys, motion settings, alignment and WebView2');
 {
