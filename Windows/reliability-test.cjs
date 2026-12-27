@@ -116,6 +116,19 @@ function recoveredSettings(){
  const old=new Map([['preferences',JSON.stringify({coat:'black',petting:false})]]);
  const compatible=run({storage:old});assert.equal(compatible.snapshot().saveIssue,'');
  compatible.send({settings:{mark:'paw'}});assert.equal(old.size,1);
+ const legacy=new Map([['preferences',JSON.stringify({mark:'paw',replaceArrow:false,speed:1.25})]]);
+ const cursor=run({storage:legacy}), replies=[];
+ cursor.c.muciCursorHidden=hidden=>replies.push(hidden);
+ assert.equal(cursor.snapshot().state.replaceArrow,true);
+ assert.equal(cursor.snapshot().saveIssue,'');
+ cursor.send({cursorHidden:true});cursor.send({cursorHidden:false});
+ assert.deepEqual(replies,[true,false]);
+ for(const mark of ['system','dot','paw','system']){
+   cursor.send({settings:{mark}});
+   assert.equal(cursor.snapshot().state.replaceArrow,mark!=='system');
+   assert.equal(cursor.snapshot().state.speed,1.25);
+ }
+ assert.equal(legacy.size,1);
  console.log('PASS Windows partial settings recovery, backup write failure and valid legacy profiles');
 }
 function preferencesFromReference(){

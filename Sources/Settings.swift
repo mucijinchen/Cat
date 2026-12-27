@@ -270,12 +270,9 @@ private struct MarkControls: View {
             Text(current == nil ? "等待标记预览" : "实际大小 · 浅色和深色背景")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        if model.config.mark != .system {
-            Toggle("用标记替换普通箭头", isOn:$model.config.replaceArrow)
-        }
         Toggle("输入文字时让开", isOn:$model.config.avoidText)
         Toggle("跟随系统忙碌光标", isOn:$model.config.busyCursor)
-        Text("在「经典」中按色值取色或导入旧偏好。系统不支持替换时保留箭头。")
+        Text("爪印和圆点会替换普通箭头。输入文字、调整窗口大小时仍显示系统指针。")
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

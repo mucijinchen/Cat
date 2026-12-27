@@ -144,6 +144,39 @@
     await until(()=>ready&&scene.contentDocument?.querySelectorAll('#moves button').length===6&&pixels());
     const classic=scene.contentDocument, dashboard=scene.contentWindow.muciClassic;
     if(dashboard.colour('#18c')!=='#1188cc'||dashboard.colour('28,127,196')!=='#1c7fc4')throw Error('Classic inks');
+    if(classic.querySelector('#prefs,#load,#read,#replaceArrow')||dashboard.migrate||dashboard.imported)
+     throw Error('Retired controls still available');
+    const groups=classic.querySelectorAll('#groups button');
+    if(groups.length!==4)throw Error('Missing species group');
+    for(const group of groups){
+     group.click();
+     const cards=[...classic.querySelectorAll('#pets canvas')];
+     if(cards.length!==3||cards.some(c=>!c.width||!c.height||!c.clientWidth||!c.clientHeight||
+       Math.abs(c.width/c.height-c.clientWidth/c.clientHeight)>.02))throw Error('Distorted pet thumbnail');
+    }
+    groups[0].click();
+    const rig=scene.contentWindow.CatRig,draw=rig.draw,origins=[];
+    rig.draw=function(g,p,o){
+     if(g.canvas.id==='hero')origins.push([o.x,o.y]);
+     return draw(g,p,o);
+    };
+    try{
+     const control=classic.querySelector('#avoidText'),initial=control.checked;
+     await until(()=>origins.length>0);
+     for(const on of [!initial,initial]){
+      control.dispatchEvent(new PointerEvent('pointermove',{clientX:700,clientY:300,bubbles:true}));
+      control.click();
+      await until(()=>state.avoidText===on);
+     }
+     for(const button of classic.querySelectorAll('#moves button')){
+      const before=origins.length;
+      button.click();
+      await until(()=>origins.length>before);
+     }
+     const [x,y]=origins[0];
+     if(origins.some(([a,b])=>!(Math.hypot(a-x,b-y)<.01)))throw Error('Classic stage drift');
+     log('Classic: 12 undistorted cards, fixed origin through settings and 6 actions, import removed');
+    }finally{rig.draw=draw}
     classic.querySelector('#groups button:nth-child(3)').click();
     classic.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'));
     await until(()=>classic.querySelector('#moves button:nth-child(4)').getAttribute('aria-pressed')==='true');
@@ -156,7 +189,7 @@
     // Test preferences are isolated, so the user's choice never changes.
     for(const mark of ['paw','dot']){
      save({mark});
-     await until(()=>state.mark===mark&&!$('markPreview').hidden&&
+     await until(()=>state.mark===mark&&state.replaceArrow===true&&!$('markPreview').hidden&&
        ['markLight','markDark'].every(id=>{
         const image=$(id);
         return image.complete&&image.naturalWidth>0&&
@@ -164,7 +197,7 @@
        }));
      log('Panel preview at device scale: '+mark);
     }
-    save({mark:'system'});await until(()=>state.mark==='system'&&$('markPreview').hidden);
+    save({mark:'system'});await until(()=>state.mark==='system'&&!state.replaceArrow&&$('markPreview').hidden);
    }
    chrome.webview.postMessage('passed');
   }catch(e){chrome.webview.postMessage("diagnostic:"+String(e).slice(0,180));chrome.webview.postMessage('failed')}

@@ -32,7 +32,12 @@ struct View {
  int h=1,sends=0;
  bool ready=true;
  Controller* controller=&::controller;
- void send(PCWSTR){++sends;}
+ bool markerVisible=false;
+ void send(PCWSTR packet){
+  ++sends;
+  if(!wcscmp(packet,L"{\"cursorHidden\":true}"))markerVisible=true;
+  if(!wcscmp(packet,L"{\"cursorHidden\":false}"))markerVisible=false;
+ }
  void bounds(){}
  void visible(bool){}
 }desk,ui;
@@ -58,7 +63,7 @@ bool SetWindowPos(int,int,long x,long y,long w,long h,int){
 UINT GetDpiForWindow(int){return dpi;}
 double x,y,viewWidth,viewHeight,viewDPI;
 bool cursorBusy,insideStudio;
-void sampleBusy(){}
+void sampleBusy();
 void StringCchPrintfW(wchar_t* buf,int,PCWSTR,double w,double h,double ratio){
  buf[0]='x';buf[1]=0;viewWidth=w;viewHeight=h;viewDPI=ratio;
 }
@@ -76,8 +81,27 @@ bool IsIconic(int){return minimized;}
 int GetForegroundWindow(){return foreground;}
 WaveChannel channels[2];
 bool owner[2];
-struct Lease{void release(){}} arrow;
-bool cursorText=false;
+// Exercise the production cursor sampler with a fake system cursor and
+// Magnification library. This never changes the developer's cursor.
+#define WINAPI
+using BOOL=int;
+using HMODULE=void*;
+constexpr int TRUE=1,FALSE=0,LOAD_LIBRARY_SEARCH_SYSTEM32=1,CURSOR_SHOWING=1;
+constexpr int IDC_ARROW=1,IDC_WAIT=2,IDC_APPSTARTING=3,IDC_IBEAM=4;
+struct CURSORINFO{size_t cbSize;int flags,hCursor;};
+bool menuOpen,dialogOpen,denyHide,osHidden;
+int shape=IDC_ARROW;
+bool GetCursorInfo(CURSORINFO* i){i->flags=osHidden?0:CURSOR_SHOWING;i->hCursor=shape;return true;}
+int LoadCursorW(void*,int id){return id;}
+bool IsWindowVisible(int){return true;}
+HMODULE LoadLibraryExW(PCWSTR,void*,int){return nullptr;}
+void* GetProcAddress(HMODULE,const char*){return nullptr;}
+void FreeLibrary(HMODULE){}
+BOOL showCursor(BOOL show){
+ if(!show&&denyHide)return FALSE;
+ osHidden=!show;return TRUE;
+}
+''' + section('struct CursorLease {','void wheel(int d,bool horizontal)') + r'''
 ''' + section('void inside(bool value){','WPARAM pendingInfo;') + \
     section('void sample(PCWSTR action,int dx,int dy){', '// Inspect only the shared Windows') + \
     section('void setActive(bool on){', 'void sessionChanged()') + r'''
@@ -152,7 +176,31 @@ int audio(){
  puts("PASS WinMM voice and loop handoff, inactive panel and delayed packets");
  return 0;
 }
-int main(){int a=displays(),b=audio();return a||b;}
+int cursors(){
+ now=100;
+ arrow.deadline=now+600;
+ sampleBusy();EXPECT(!osHidden&&!desk.markerVisible); // API unavailable
+ arrow.show=showCursor;
+ denyHide=true;sampleBusy();EXPECT(!osHidden&&!desk.markerVisible);
+ denyHide=false;
+ for(int n=0;n<4;n++){
+  arrow.deadline=now+600;
+  shape=IDC_ARROW;sampleBusy();EXPECT(osHidden&&desk.markerVisible);
+  sampleBusy();EXPECT(osHidden&&desk.markerVisible);
+  shape=IDC_IBEAM;sampleBusy();EXPECT(!osHidden&&!desk.markerVisible&&cursorText);
+  shape=IDC_WAIT;sampleBusy();EXPECT(!osHidden&&!desk.markerVisible&&cursorBusy);
+  shape=IDC_ARROW;sampleBusy();EXPECT(osHidden&&desk.markerVisible);
+  paused=true;sampleBusy();EXPECT(!osHidden&&!desk.markerVisible);
+  paused=false;sampleBusy();EXPECT(osHidden&&desk.markerVisible);
+  now+=600;sampleBusy();EXPECT(!osHidden&&!desk.markerVisible);
+ }
+ arrow.deadline=now+600;sampleBusy();arrow.stop();
+ EXPECT(!osHidden&&!desk.markerVisible);
+ desk.sends=0;now=0;
+ puts("PASS cursor hide acknowledgement, failure, text, busy, pause, timeout and exit");
+ return 0;
+}
+int main(){int c=cursors(),a=displays(),b=audio();return a||b||c;}
 '''
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'native.cpp'
@@ -164,3 +212,40 @@ with tempfile.TemporaryDirectory() as tmp:
     cc = [zig, 'cc'] if zig else [os.environ.get('CXX', 'c++')]
     subprocess.run([*cc, '-std=c++17', '-fno-exceptions', '-fno-rtti', '-I', root, src, '-o', exe], check=True)
     subprocess.run([exe], check=True)
+
+    # Only on an isolated GitHub-hosted Windows desktop. Do not change the
+    # cursor on a developer's computer or on a shared self-hosted runner.
+    if os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true' and \
+            os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted':
+        native = r'''
+#include <windows.h>
+#include <stdio.h>
+struct View {
+ bool marker=false;
+ int sent=0;
+ void send(PCWSTR s){
+  ++sent;
+  marker=!lstrcmpW(s,L"{\"cursorHidden\":true}");
+ }
+}desk;
+''' + section('struct CursorLease {', 'bool cursorText=false;') + r'''
+int main(){
+ bool ok=true;
+ for(int i=0;i<3&&ok;++i){
+  arrow.deadline=GetTickCount64()+600;
+  arrow.update(true);
+  ok=arrow.hidden && desk.marker;
+  arrow.release();
+  ok=ok && !arrow.hidden && !desk.marker;
+ }
+ arrow.stop();
+ printf("%s Win32 Magnification cursor hide/restore, %d visibility acknowledgements\n",
+        ok?"PASS":"FAIL",desk.sent);
+ return ok&&desk.sent==6 ? 0 : 1;
+}
+'''
+        src = Path(tmp) / 'cursor.cpp'
+        src.write_text(native, encoding='utf-8')
+        exe = src.with_suffix('.exe')
+        subprocess.run([*cc, '-std=c++17', '-fno-exceptions', '-fno-rtti', src, '-o', exe], check=True)
+        subprocess.run([exe], check=True, timeout=15)

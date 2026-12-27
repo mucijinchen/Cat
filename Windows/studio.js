@@ -108,7 +108,6 @@ for(const [id,title] of Object.entries({
 }
 option('pointerOptions','avoidText','输入文字时让开');
 option('pointerOptions','busyCursor','跟随系统忙碌光标');
-option('pointerOptions','replaceArrow','用标记替换普通箭头');
 $('enableAll').onclick=()=>save({off:[]});
 $('mark').onchange=e=>save({mark:e.target.value});
 function markInk(ink){if(state.mark!=='system')save({ink:{[state.mark]:ink}})}

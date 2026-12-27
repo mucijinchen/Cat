@@ -96,6 +96,8 @@
    try{
      const value=JSON.parse(old);
      if(!value||typeof value!=='object'||Array.isArray(value))return true;
+     // Earlier profiles saved a separate replacement checkbox.
+     if(typeof value.replaceArrow==='boolean')delete value.replaceArrow;
      return !retained(value,clean(value,animals));
    }catch{return true}
  }
@@ -213,6 +215,10 @@
  }
  port.addEventListener('message',({data:m})=>{
    if(m.ping){post('pong');return}
+   if(typeof m.cursorHidden==='boolean'){
+     window.muciCursorHidden?.(active && m.cursorHidden);
+     return;
+   }
    if(m.hardware){
      const first=!initialized;
      hardware=m.hardware;

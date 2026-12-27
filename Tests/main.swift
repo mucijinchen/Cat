@@ -596,12 +596,18 @@ if let store = UserDefaults(suiteName:testSuite) {
           "设置 · 编辑后重新加载并保留原始备份")
 } else { check(false, "创建独立测试偏好失败") }
 do {
-    for encoding in [String.Encoding.utf8, .utf16LittleEndian, .utf16BigEndian] {
-        let bytes = #"{"coat":"dog-grey"}"#.data(using:encoding)!
-        let text = OriginalPreferences.normalized(bytes)
-        check(text?.contains("dog-grey")==true && text?.contains("\u{0}")==false,"原版偏好跨编码导入 \(encoding)")
+    // Marker selection is authoritative, including on upgrade from the old
+    // two-control UI. Existing settings must not trigger a recovery warning.
+    for (name,replace) in [("paw",true),("dot",true),("system",false)] {
+        let old = Data("{\"mark\":\"\(name)\",\"replaceArrow\":\(!replace),\"speed\":1.25}".utf8)
+        let decoded = CatConfig.recover(old)
+        let opts = try! JSONSerialization.jsonObject(with:Data(decoded.config.cursorOptions.utf8)) as! [String:Any]
+        check(!decoded.backup && decoded.config.speed == 1.25 && decoded.config.replaceArrow == replace &&
+              opts["replaceArrow"] as? Bool == replace, "旧设置用光标样式决定替换 \(name)")
     }
-    check(OriginalPreferences.normalized(Data([123]))==nil && OriginalPreferences.normalized(Data(count:65537))==nil,"无效或过大的偏好不导入")
+    let denied = PointerLease(hide:{false},show:{fatalError("未隐藏的指针不需要恢复")})
+    denied.renew(1);denied.update(1.1,eligible:true);denied.release()
+    check(!denied.hidden,"不支持替换时保留系统指针")
     var hides=0, shows=0
     let lease=PointerLease(hide:{hides+=1;return true},show:{shows+=1;return true})
     lease.update(1,eligible:true)
@@ -615,13 +621,15 @@ do {
     var c=CatConfig()
     c.distance=32;c.dragBall=true;c.excluded=["keep":"保留"]
     c.classicEdit(##"{"coat":"cat-grey","mark":"dot","size":62.5,"off":["purr","meow"],"ink":{"paw":"#abcdef"},"audio":false,"avoidText":true,"distance":5,"excluded":{}}"##)
-    check(c.choice=="cat-grey" && c.size==62.5 && c.mark == .dot && c.avoidText && !c.replaceArrow &&
-        c.disabledActions==["purr","meow"] && !c.soundEnabled && c.ink["paw"]=="#abcdef","原版偏好更新指定字段")
-    check(c.excluded==["keep":"保留"] && c.distance==32 && c.dragBall,"原版偏好保留桌面扩展")
-    c.classicEdit(#"{"replaceArrow":true,"ink":{"paw":null},"off":[]}"#)
-    check(c.replaceArrow && c.ink["paw"]==nil && c.disabledActions.isEmpty,"经典模式开启与清空颜色")
+    check(c.choice=="cat-grey" && c.size==62.5 && c.mark == .dot && c.avoidText && c.replaceArrow &&
+        c.disabledActions==["purr","meow"] && !c.soundEnabled && c.ink["paw"]=="#abcdef","经典页更新指定字段")
+    check(c.excluded==["keep":"保留"] && c.distance==32 && c.dragBall,"经典页保留桌面扩展")
+    c.classicEdit(#"{"mark":"paw","ink":{"paw":null},"off":[]}"#)
+    check(c.replaceArrow && c.ink["paw"]==nil && c.disabledActions.isEmpty,"经典模式切换爪印与清空颜色")
     let recovered=try! JSONDecoder().decode(CatConfig.self,from:JSONEncoder().encode(c))
-    check(c==recovered,"经典模式跨启动保留")
+    check(c==recovered && recovered.mark == .paw && recovered.replaceArrow,"经典模式跨启动保留")
+    c.classicEdit(#"{"mark":"system","replaceArrow":true}"#)
+    check(!c.replaceArrow && c.mark == .system,"系统样式始终恢复指针")
 }
 print("Swift",count-failed,"/",count)
 exit(failed == 0 ? 0 : 1)

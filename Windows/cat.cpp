@@ -263,7 +263,7 @@ void sample(PCWSTR action,int dx,int dy){
  desk.send(m);
 }
 // Inspect only the shared Windows shapes. Avoid altering the cursor
-// scheme or sending input. Use Magnification only when explicitly enabled.
+// scheme or sending input. Only take over with a live marker heartbeat.
 struct CursorLease {
  using Init=BOOL(WINAPI*)();
  using Show=BOOL(WINAPI*)(BOOL);
@@ -273,6 +273,12 @@ struct CursorLease {
  bool tried=false,hidden=false;
  ULONGLONG deadline=0;
  void update(bool eligible){
+  const bool before=hidden;
+  applyVisibility(eligible);
+  if(before!=hidden)
+   desk.send(hidden?L"{\"cursorHidden\":true}":L"{\"cursorHidden\":false}");
+ }
+ void applyVisibility(bool eligible){
   if(!eligible||GetTickCount64()>=deadline){
    if(hidden&&show(TRUE))hidden=false;
    return;

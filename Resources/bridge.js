@@ -87,7 +87,13 @@
     let mark = 'system', colour, layer, key, pressTime = -Infinity;
     // Renew a short lease only after a complete marker, never merely
     // because a preference is set. Native hosts restore the arrow on expiry.
-    let takeover = false, pulseAt = -Infinity;
+    let takeover = false, pulseAt = -Infinity, cursorHidden = false;
+    // WebView2 owns the bitmap, Win32 owns cursor visibility. Never
+    // paint over a system cursor while waiting for the native reply.
+    window.muciCursorHidden = hidden => {
+        cursorHidden = hidden && takeover && pulseAt !== -Infinity;
+        if (layer && !window.muciNativeMarker) layer.hidden = !cursorHidden;
+    };
     function pulse(now) {
         if (!takeover || now-pulseAt < 150 || document.hidden === true) return;
         pulseAt = now;
@@ -97,6 +103,8 @@
     function release() {
         if (pulseAt === -Infinity) return;
         pulseAt = -Infinity;
+        cursorHidden = false;
+        if (layer) layer.hidden = true;
         if (window.muciNativeMarker) muciPostStatus('cursor off');
         else window.catHost?.send('cursor',false);
     }
@@ -141,7 +149,7 @@
         const left = (Math.round(p.hotspot.x*d)-m)/d;
         const top = (Math.round(p.hotspot.y*d)-m)/d;
         layer.style.transform = 'translate3d('+left+'px,'+top+'px,0)';
-        layer.hidden = false;
+        layer.hidden = takeover && !cursorHidden;
         pulse(now);
     };
     const create = CatController.create;

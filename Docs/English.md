@@ -44,7 +44,7 @@ The Windows app and installer are unsigned. To uninstall, quit Cat and remove it
 | 动作图鉴 · Animation gallery | Inspect 16 actions from eight angles, play them in slow motion or step through individual frames. |
 | 动作原理 · How it moves | Follow the joints, paw positions and movement path. |
 | 设置 · Settings | Adjust size, distance, speed and sound. Enable **输入文字时让开** to hide the pet over a text cursor. |
-| 经典 · Classic | Preview moves, edit RGB or hex colours, try a paw-shaped pointer or import Cat Cursor settings. |
+| 经典 · Classic | Preview moves, edit RGB or hex colours, or replace the standard arrow with a paw or a dot. |
 | 退出 Cat · Quit | Close the pet and its control panel. |
 
 ## Everyday tips

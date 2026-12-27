@@ -625,6 +625,19 @@ extension CatApp {
                 await saveCanvas(surface,page.title)
                 if page == .classic {
                     await test(surface,"document.querySelectorAll('#moves button').length===6 && document.querySelectorAll('#pets button').length===3 && muciClassic.colour('28, 127, 196')==='#1c7fc4'", "经典试玩、悬停卡片和 RGB 色值")
+                    await test(surface,"""
+                    (() => {
+                        if (document.querySelector('#prefs,#read,#load,#replaceArrow') || window.muciClassic.migrate) return false;
+                        const buttons = [...document.querySelectorAll('#groups button')];
+                        for (const group of buttons) {
+                            group.click();
+                            const pets = [...document.querySelectorAll('#pets canvas')];
+                            if (pets.length !== 3 || pets.some(p => !p.width || !p.height ||
+                                Math.abs(p.width/p.height - p.clientWidth/p.clientHeight) > .02)) return false;
+                        }
+                        return buttons.length === 4;
+                    })()
+                    ""","12 张缩略图首帧等比，旧导入入口已移除")
                     surface.send("document.querySelector('#groups button:nth-child(3)').click(); document.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'))")
                     await wait(0.25)
                     await test(surface,"document.querySelector('#groups button:nth-child(3)').getAttribute('aria-pressed')==='true' && "+pixels,"经典蜘蛛组和摇晃预览")

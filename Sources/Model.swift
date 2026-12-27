@@ -73,7 +73,7 @@ struct CatConfig: Codable, Equatable {
     var dragBall = false
     private(set) var off: [String] = []
     var mark = CursorMark.system
-    var replaceArrow = false
+    var replaceArrow: Bool { mark != .system }
     var avoidText = false
     var busyCursor = true
     var ink: [String:String] = [:]
@@ -162,7 +162,6 @@ extension CatConfig {
             if let action = item.action { setEnabled(false, for: action) }
         }
         mark = read(.mark, mark)
-        replaceArrow = read(.replaceArrow, replaceArrow)
         avoidText = read(.avoidText, avoidText)
         busyCursor = read(.busyCursor, busyCursor)
         // Decode individual colour entries so one bad swatch can't reset other pets.
@@ -231,6 +230,9 @@ extension CatConfig {
         }
         let backup = original.contains { key, old in
             if old is NSNull && (key == "variant" || key == "fullRoll") { return false }
+            // The marker now selects the pointer directly. Retire the old
+            // separate checkbox without flagging a valid profile as damaged.
+            if key == "replaceArrow", CFGetTypeID(old as CFTypeRef) == CFBooleanGetTypeID() { return false }
             guard let value = normalized[key] else { return true }
             return !equivalent(value, old)
         }

@@ -21,6 +21,7 @@ function clean(source,animals){
   state.off=actionIds.filter(id=>off.includes(id));
   state.petting=!state.off.includes('purr');
   if(source.mark==='paw'||source.mark==='dot')state.mark=source.mark;
+  state.replaceArrow=state.mark!=='system';
   state.ink={paw:validInk(source.ink?.paw),dot:validInk(source.ink?.dot)};
   state.stripes={};
   for(const id of shortHair){

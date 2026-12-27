@@ -1,5 +1,27 @@
 import AppKit
 
+// A menu bar app can receive .success while the foreground app's cursor
+// stays visible. Enable background cursor changes on our own connection,
+// as in Vendor/CatCursor. Do not draw a second pointer if unavailable.
+private enum BackgroundArrow {
+    private static let enabled: Bool = {
+        guard let process = dlopen(nil, RTLD_LAZY) else { return false }
+        defer { dlclose(process) }
+        typealias Current = @convention(c) () -> Int32
+        typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        guard let get = dlsym(process, "CGSMainConnectionID"),
+              let set = dlsym(process, "CGSSetConnectionProperty") else { return false }
+        let id = unsafeBitCast(get, to: Current.self)()
+        guard id != 0 else { return false }
+        return unsafeBitCast(set, to: SetProperty.self)(
+            id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue
+        ) == 0
+    }()
+    static func hide() -> Bool {
+        enabled && CGDisplayHideCursor(CGMainDisplayID()) == .success
+    }
+}
+
 // Only balance hides owned by this instance. A renderer heartbeat expires
 // independently of mouse events, including while the pointer is stationary.
 final class PointerLease {
@@ -7,7 +29,7 @@ final class PointerLease {
     private(set) var hidden = false
     private let hide: () -> Bool
     private let show: () -> Bool
-    init(hide: @escaping () -> Bool = { CGDisplayHideCursor(CGMainDisplayID()) == .success },
+    init(hide: @escaping () -> Bool = { BackgroundArrow.hide() },
          show: @escaping () -> Bool = { CGDisplayShowCursor(CGMainDisplayID()) == .success }) {
         self.hide = hide
         self.show = show

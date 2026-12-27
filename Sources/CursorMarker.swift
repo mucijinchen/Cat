@@ -6,7 +6,15 @@ import ImageIO
 /// the actual pointer instead. This layer has no window or event handling.
 final class CursorMarker {
     private let layer = CALayer()
-    var visible: Bool { layer.superlayer != nil && layer.contents != nil }
+    var ready: Bool { layer.superlayer != nil && layer.contents != nil }
+    var visible: Bool { ready && !layer.isHidden }
+    func present(_ show: Bool) {
+        guard layer.isHidden == show else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.isHidden = !show
+        CATransaction.commit()
+    }
     var position: CGPoint? { visible ? layer.position : nil }
 
     init() {

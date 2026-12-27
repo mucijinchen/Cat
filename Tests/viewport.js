@@ -1439,17 +1439,13 @@ console.log('PASS rapid excluded-app returns keep the original clip clock withou
 for(const win of [true,false]) {
     const d=desktop(win);
     d.run(read('Resources/classic.js'));
-    const {migrate,colour}=d.w.muciClassic;
+    const {colour}=d.w.muciClassic;
+    assert.equal(d.w.muciClassic.migrate,undefined);
+    assert.equal(d.w.muciClassic.imported,undefined);
     assert.equal(colour('#18c'),'#1188cc');
     assert.equal(colour('rgb(28, 127, 196)'),'#1c7fc4');
     assert.equal(colour('28,127,196'),'#1c7fc4');
     for(const bad of ['1,256,0','12','-1,0,0','fff;','',null])assert.equal(colour(bad),null);
-    assert.equal(migrate('{"coat":"unknown"}'),null);
-    assert.equal(migrate('{bad'),null);
-    const prefs=migrate(JSON.stringify({coat:'black',size:1.4,last:{dog:'orange',rabbit:'rabbit-white'},
-        ink:{paw:'#abc'},sound:false,off:['unknown','purr'],replaceArrow:true,paused:true,launch:true}));
-    assert.deepEqual(JSON.parse(JSON.stringify(prefs)),{coat:'black',size:105,ink:{paw:'#aabbcc'},
-        audio:false,off:['purr'],last:{cat:'black',rabbit:'rabbit-white'},stripes:{}});
     d.w.desktopOptions({mark:'system',avoidText:true});
     d.input(55,80);d.tick();
     d.w.muciText(true);
@@ -1464,7 +1460,31 @@ for(const win of [true,false]) {
     d.w.muciText(true);d.w.muciStop();
     assert.equal(d.canvas.style.opacity,'1');
 }
-console.log('PASS Mac and Windows text avoidance, recovery, colour parsing and scoped preference import');
+console.log('PASS Mac and Windows text avoidance, recovery, colour parsing and removal of preference import');
+
+// WebView2 must not show the bitmap over a visible arrow, including
+// delayed native messages, switching to a text cursor and release.
+{
+    const d=desktop(true),sent=[];
+    let marker;
+    d.w.document.createElement=()=>({style:{},getContext:()=>new Proxy({},{get:()=>noop})});
+    d.w.document.body.append=el=>{marker=el};
+    d.w.catHost={send:(kind,flag)=>sent.push([kind,flag])};
+    d.w.Path2D=class {moveTo(){} ellipse(){}};
+    d.run(read('Resources/paws.js'));
+    for(const mark of ['dot','paw']){
+        d.w.desktopOptions({mark,replaceArrow:true});
+        d.w.muciMark(1000,{hotspot:{x:1,y:1}},2,.64);
+        assert.equal(marker.hidden,true);
+        assert.deepEqual(sent.at(-1),['cursor',true]);
+        d.w.muciCursorHidden(true);assert.equal(marker.hidden,false);
+        d.w.muciCursorHidden(false);assert.equal(marker.hidden,true);
+        d.w.desktopOptions({mark:'system',replaceArrow:false});
+        assert.deepEqual(sent.at(-1),['cursor',false]);
+        d.w.muciCursorHidden(true);assert.equal(marker.hidden,true);
+    }
+}
+console.log('PASS markers wait for Windows cursor acknowledgement and discard stale replies');
 
 // Reuse must save encodes, not omit poses. Check both key invalidation
 // while running and explicit invalidation between runs.

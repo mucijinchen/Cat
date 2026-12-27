@@ -300,11 +300,17 @@ final class DesktopController: NSObject {
 
   private func updatePointer(force: Bool = false) {
     let c = model.config, now = CACurrentMediaTime()
-    guard !testing, !probe, !paused, web.isReady, loginCheck == nil else {
+    guard !paused, web.isReady, loginCheck == nil else {
         arrow.release()
+        mark.present(false)
         return
     }
-    let replace = c.mark != .system && c.replaceArrow
+    if testing || probe {
+        // Synthetic input has its own position and must never hide the user's pointer.
+        if mark.ready { mark.present(drawn && panel.isVisible) }
+        return
+    }
+    let replace = c.replaceArrow
     if force || now >= nextShapeCheck {
         nextShapeCheck = now + ((c.avoidText || replace) ? 1.0/30 : 0.1)
         shape = (c.busyCursor || c.avoidText || replace) ? PointerShape.classify(.currentSystem) : .other
@@ -320,8 +326,13 @@ final class DesktopController: NSObject {
             web.send("muciBusy(\(busy))")
         }
     }
+    // The overlay belongs to its own all-desktops space. AppKit reports
+    // isOnActiveSpace == false even while its panel is on screen. Keep
+    // the active-space check for regular AppKit panels only.
     arrow.update(now, eligible: replace && drawn && shape == .arrow && !overText &&
-        mark.visible && panel.isVisible && panel.occlusionState.contains(.visible) && panel.isOnActiveSpace)
+        mark.ready && panel.isVisible && panel.occlusionState.contains(.visible) &&
+        (usesOverlaySpace || panel.isOnActiveSpace))
+    if mark.ready { mark.present(arrow.hidden) }
   }
   private var timer: CADisplayLink?
   private var overlaySpace: OverlaySpace?
@@ -472,7 +483,15 @@ final class DesktopController: NSObject {
         d.updateFrameWatch()
         // The panel can return before WebKit reports visibility, without
         // a foreground app change (e.g. closing the launcher).
-        if window.occlusionState.contains(.visible) { d.protectFrames() } else { d.arrow.release() }
+        if window.occlusionState.contains(.visible) {
+            d.protectFrames()
+            if d.mark.ready { d.updatePointer(force:true) }
+        } else {
+            // Restore the system pointer, but don't discard a recent frame.
+            // A cached bitmap need not be sent again when the panel returns.
+            d.arrow.update(CACurrentMediaTime(),eligible:false)
+            d.mark.present(false)
+        }
     }
     watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in
       d.reconnect()
@@ -518,8 +537,7 @@ final class DesktopController: NSObject {
     smoothDescent = !model.config.debug
     resetDescent()
     flushWheel()
-    if model.config.mark == .system { mark.clear() }
-    if model.config.mark == .system || !model.config.replaceArrow { arrow.release() }
+    if model.config.mark == .system { arrow.release(); mark.clear() }
     nextShapeCheck = 0
     if !model.config.enabled(.drag) && gesture.pressed && !gesture.onToy { cancelGesture() }
     if configuredCoat != coat || configuredScale != scale {
@@ -1117,13 +1135,23 @@ final class DesktopController: NSObject {
   private func received(_ info:String) {
     guard !paused, web.isReady else { return }
     if info == "cursor live" {
-      if !testing && !probe && model.config.replaceArrow && mark.visible { arrow.renew(CACurrentMediaTime()) }
-    } else if info == "cursor off" { arrow.release() }
-    else if info.hasPrefix("mark ") {
+      if !testing && !probe && model.config.replaceArrow && mark.ready {
+        arrow.renew(CACurrentMediaTime())
+        updatePointer()
+      }
+    } else if info == "cursor off" {
+      arrow.release()
+      if !testing && !probe { mark.present(false) }
+    } else if info.hasPrefix("mark ") {
       if model.config.mark == .system || overText || info == "mark off" { arrow.release(); mark.clear() }
       else if let screen, let point = previous {
         mark.accept(info, at:point, in:screen, view:web.superview)
-        if !mark.visible { arrow.release() }
+        if !mark.ready { arrow.release() }
+        else {
+          // The heartbeat renews the lease while the page is alive.
+          if !testing && !probe { arrow.renew(CACurrentMediaTime()) }
+          updatePointer(force:true)
+        }
       }
     } else if info == "prepare-sleep" {
       // During lie-down WebKit is the only visible animation until the
@@ -1160,6 +1188,9 @@ final class DesktopController: NSObject {
       if probe { installTestClock() }
       updateFrameWatch()
       drawn = true
+      // The bitmap arrives *before* the first drawn message. Apply it in
+      // the same frame, including after a transient exclusion or resume.
+      if mark.ready { updatePointer(force:true) }
       if rendererError != nil {
         rendererError = nil
         onReading("Cat")
