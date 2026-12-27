@@ -57,14 +57,19 @@
         // Elapsed clip time is monotonic. Supply a short-lived wall stamp
         // only to account for a queued WebKit-to-AppKit start message.
         spin.last = now;
-        report(['spin begin',(now-spin.start)/1000,Date.now()].join(' '));
+        report(['spin begin',(now-spin.start)/1000,Date.now(),spin.hz || 60].join(' '));
     }
     function beginSpin(start) {
         stopSpin();
         if (!canPlay()) return;
         const preview = CatController.create({heading:cat._.yaw, scale:window.muciScale || 0.64});
         preview.trigger('spinFall');
-        spin = {start,preview,step:0,buffer:canvas.cloneNode(false),controller:cat};
+        // Fix the cadence for the whole clip. Keep large Retina bitmaps
+        // at 60 Hz to bound encoding and IPC work on the live render loop.
+        const peak = window.muciDisplayHz;
+        const hz = Number.isInteger(peak) && peak >= 90 && peak <= 120 &&
+            canvas.width * canvas.height <= 160000 ? peak : 60;
+        spin = {start,preview,hz,step:0,buffer:canvas.cloneNode(false),controller:cat};
         anchorSpin(performance.now());
     }
     function sendPose(image, seconds, p) {
@@ -101,8 +106,9 @@
             return;
         }
         // The first 200 ms include the incoming gait and inertia. By
-        // then the spin is deterministic. Render at the original 60 Hz
-        // clip times, never shifting presentation to a later timestamp.
+        // then the spin is deterministic. Sample the same clip times
+        // at the target cadence without adding presentation delay.
+        const hz = spin.hz;
         const limit = Math.min(length-0.001, elapsed+Math.min(0.18,(elapsed-0.2)*0.75));
         const buffer = spin.buffer;
         if (buffer.width !== canvas.width) buffer.width = canvas.width;
@@ -117,11 +123,14 @@
             if (!sendPose(canvas,elapsed,p)) return stopSpin();
             sent++;
         }
-        while ((spin.step+1)/60 <= limit && sent < 3) {
-            const time = ++spin.step/60;
-            const next = spin.preview.update(1/60,time*1000);
+        // WebKit can still deliver 60 callbacks/s on a 120 Hz screen.
+        // Allow two normal poses plus bounded refill work per callback.
+        const budget = hz > 60 ? 4 : 3;
+        while ((spin.step+1)/hz <= limit && sent < budget) {
+            const time = ++spin.step/hz;
+            const next = spin.preview.update(1/hz,time*1000);
             // Advance pose math past stale work without encoding missed frames.
-            if (time < Math.max(0.2,elapsed-1/60) || (resume && time<=elapsed)) continue;
+            if (time < Math.max(0.2,elapsed-1/hz) || (resume && time<=elapsed)) continue;
             if (next.state !== 'spinFall') return stopSpin();
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);

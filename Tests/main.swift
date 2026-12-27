@@ -44,6 +44,10 @@ check(CatRelease.publicTag(URL(string:"https://github.com/mucijinchen/Cat/releas
 for bad in ["https://example.com/mucijinchen/Cat/releases/tag/v2.0.0","https://github.com/mucijinchen/Cat/releases/tag/v1.9.2-beta","https://github.com/mucijinchen/Other/releases/tag/v2.0.0"] {
     check(CatRelease.publicTag(URL(string:bad))==nil,"忽略非目标发布页")
 }
+check(ScreenMap.spinRate(peak:60,lowPower:false) == 60 &&
+      ScreenMap.spinRate(peak:90,lowPower:false) == 90 &&
+      ScreenMap.spinRate(peak:144,lowPower:false) == 120 &&
+      ScreenMap.spinRate(peak:120,lowPower:true) == 60, "转晕预绘随屏幕刷新率和低电量模式调整")
 let presentationTimes = (0...216).map { i in
     SpinPlayback.frameTime(start:0,clipTime:Double(i)/60)
 }
@@ -121,7 +125,19 @@ do {
         check(web.layer?.opacity == 0,"墙钟异常仍按单调时钟推进动作")
         spin.stop(web)
     }
-    for anchor in ["spin begin nan 1000500","spin begin -1 1000500","spin begin 1 inf"] {
+    spin.accept("spin begin 0 1000500 120",in:web)
+    for i in 0...21 { spin.accept("spin \(Double(i)/120) 10 20 1 \(png)",in:web) }
+    spin.display(web,now:now+progress+0.09)
+    let high = surface?.animation(forKey:"Cat.spin.poses") as? CAKeyframeAnimation
+    let times = high?.keyTimes?.map {
+        (high?.beginTime ?? 0) - now - progress + $0.doubleValue * (high?.duration ?? 0)
+    } ?? []
+    check(high?.preferredFrameRateRange.preferred == 120 &&
+          (11...21).allSatisfy { i in times.contains { abs($0-Double(i)/120)<1e-6 } },
+          "高刷合成器按原时间收到完整预绘队列，末帧不被截断")
+    spin.stop(web)
+    for anchor in ["spin begin nan 1000500","spin begin -1 1000500","spin begin 1 inf",
+                   "spin begin 0 1000500 0","spin begin 0 1000500 121","spin begin 0 1000500 nan"] {
         spin.accept(anchor,in:web)
         spin.accept("spin 0 10 20 1 \(png)",in:web)
         check(web.layer?.opacity == 1,"无效时间锚点保持实时画面")

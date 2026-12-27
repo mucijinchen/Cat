@@ -8,7 +8,7 @@
 
 ## 1.10.1 更新
 
-- **macOS** 在启动台、调度中心或桌面切换后重新显示时，猫猫会主动请求绘制。首帧和窗口尺寸尚未就绪时也有重试机制。短暂遮挡期间保留转晕动作已交给系统播放的姿势。
+- **macOS** 在启动台、调度中心或桌面切换后重新显示时，猫猫会主动请求绘制。首帧和窗口尺寸尚未就绪时也有重试机制。短暂遮挡期间保留转晕动作已交给系统播放的姿势。默认大小在支持的高刷屏上可预绘每秒最多 120 个姿势。大尺寸或低电量模式下维持 60 帧的预绘节奏。
 - **Windows** 收到重复的显示设置通知时，保留当前动作、拖动和声音。切换屏幕或修改缩放比例时重新校准指针和画布。
 - **两端** 的转晕动作都从音效触发时开始计时。绘制中断后，猫猫会追上动作进度，不会重新播放音效。声音的速度和音高保持不变。设备和蓝牙耳机的输出延迟仍可能影响听感。
 
@@ -166,7 +166,7 @@ If the tray icon is missing, double-click **Exit Cat.cmd** in the new folder or 
 3. Click the cat icon in the menu bar. Choose **试玩场** to try the playground or **选择宠物** to switch pets. Scroll with two fingers to roll and reverse direction. Use **动作图鉴** to explore 16 animations from eight angles.
 4. Disable **每天自动检查更新** to turn off daily GitHub update checks. Updates are never installed automatically.
 
-Version 1.10.1 keeps the spin and fall animation on the sound timeline after interrupted drawing. macOS retries a missed first frame after a window transition. Windows preserves gestures and sounds when repeated display notifications leave the layout unchanged. Device latency may still affect playback. Tests check each capture stream independently. The app ships without the capture tools.
+Version 1.10.1 keeps the spin and fall animation on the sound timeline after interrupted drawing. macOS retries a missed first frame after a window transition. Small spin animations can use up to 120 poses per second on a high-refresh Mac display. Larger bitmaps and Low Power Mode keep the 60 Hz preview. Windows preserves gestures and sounds when repeated display notifications leave the layout unchanged. Device latency may still affect playback. Tests check each capture stream independently. The app ships without the capture tools.
 
 Cat uses a private macOS SkyLight API for its overlay. The API may change in future macOS releases. Cat falls back to standard AppKit windows if the API is unavailable. To use AppKit for one session, quit Cat and run `open -a Cat --args -CatUseAppKitSpaces YES` in Terminal. Launch Cat normally to restore the default.
 
@@ -227,4 +227,4 @@ GitHub 推送检查会在 Apple 芯片环境中验证窗口焦点、进出全屏
 
 需要核实系统按窗口取图的缺口时，可在单屏 Mac 上明确启用 `CONTINUITY_PLATE=1 CONTINUITY_CASE=held bash Tests/Continuity/run-continuity.sh`。请先确认愿意允许屏幕局部取样。测试会切换窗口并显示不透明底板。主路通过 AVFoundation 只取底板内部的屏幕区域，副路仍通过 ScreenCaptureKit 取独立宠物窗口。请保持测试区无遮挡。如果其他内容盖住底板，可能短暂进入取样区域。工具校验边缘与前景轮廓，发现异常立即丢弃该帧并停止后续切换，不保存图像、视频或声音。
 
-主路按采集会话的时钟换算到系统单调时间。底板和独立窗口各自都必须满足操作期间的 40 毫秒上限，不能相互补样。默认测试不启用底板，GitHub 自动检查只使用合成像素做边界测试。测试工具不随应用安装。
+底板边缘有一枚独立移动的标记，用于确认屏幕合成是否仍在更新。它不计入猫猫的像素和动作变化。主路按采集会话的时钟换算到系统单调时间。底板和独立窗口各自都必须满足操作期间的 40 毫秒上限，不能相互补样。默认测试不启用底板，GitHub 自动检查只使用合成像素做边界测试。测试工具不随应用安装。

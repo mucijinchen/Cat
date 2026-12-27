@@ -495,6 +495,57 @@ for (const rate of [60,120]) {
     assert.equal(d.w.desktopSpin.active(),false);
 }
 console.log('PASS no delayed spin timeline or duplicate sound at 60/120Hz after 152ms block');
+// WebKit and the compositor can have different cadences. Check the
+// exported poses themselves, including the 152 ms callback interruption.
+for (const [peak,raf,scale,hz] of [[120,60,.64,120],[120,120,.64,120],
+        [90,60,.64,90],[120,60,1.4,60],[60,60,.64,60],[Infinity,60,.64,60]]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciDisplayHz=peak;
+    d.input(400,300,scale); d.tick();
+    const phases=[], stamps=[];
+    let phase, blocked=false;
+    d.w.CatRig.draw=(_,p)=>{phase=p.eyes.phase*3.6/(6*Math.PI)};
+    d.canvas.toDataURL=()=>{
+        phases.push(phase);
+        return 'data:image/png;base64,AA==';
+    };
+    d.run("let hits=0; sound.change=s=>{if(s==='spinFall')hits++};cat.trigger('spinFall')");
+    let current=d.tick(1000/raf);
+    const start=d.run('performance.now()');
+    const age=()=>d.run('performance.now()')-start;
+    assert.equal(Number(d.messages.find(m=>m.startsWith('spin begin ')).split(' ')[4]),hz);
+    // A display setting change must not retime an in-flight clip.
+    d.w.muciDisplayHz=hz===60?120:60;
+    while(current.state==='spinFall') {
+        const before=phases.length;
+        let ms=1000/raf;
+        if(!blocked && age()>=1910) {
+            assert.ok(phases.at(-1)*1000-age()>155);
+            blocked=true;
+            ms=152;
+        }
+        current=d.tick(ms);
+        assert.ok(phases.length-before<=(hz>60?4:3));
+        assert.ok(phases.at(-1)*1000-age()<=180.01 && age()<3650);
+    }
+    for(const msg of d.messages) if(/^spin [0-9]/.test(msg)) stamps.push(Number(msg.split(' ')[1]));
+    assert.equal(stamps.length,phases.length);
+    assert.ok(stamps.length>=Math.floor(3.39*hz)+10);
+    for(let i=1;i<stamps.length;i++) {
+        assert.ok(stamps[i]>stamps[i-1]);
+        if(stamps[i]>.25) {
+            // The original eyes stop spinning at 92% of the clip.
+            const expected=stamps[i]<.92*3.6?stamps[i]:0;
+            assert.ok(Math.abs(phases[i]-expected)<1e-5);
+            assert.ok(Math.abs(stamps[i]-stamps[i-1]-1/hz)<1e-5);
+        }
+    }
+    assert.ok(blocked && Math.abs(age()-3600)<17 && stamps.at(-1)<3.6);
+    assert.equal(d.run('hits'),1);
+    assert.equal(d.w.desktopSpin.active(),false);
+}
+console.log('PASS independent 60/90/120 Hz spin poses, size budget, display change and bounded refill');
 // The original clip's eye phase is an independent probe of simulated
 // time. A hidden view, a disabled preview or a settings edit must not lose
 // clip time, queue a second sound, or feed live gestures to the preview.

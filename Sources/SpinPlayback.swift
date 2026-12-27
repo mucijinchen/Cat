@@ -20,6 +20,7 @@ final class SpinPlayback {
     private let surface = CALayer()
     private var frames = [Frame]()
     private var start: Double?
+    private var rate = 60
     private var origin = CGPoint.zero
     private var lastArrival = 0.0
     private var lastShown = -Double.infinity
@@ -67,8 +68,12 @@ final class SpinPlayback {
         if message.hasPrefix("spin begin ") {
             stop(web)
             let anchor = message.split(separator:" ")
-            guard anchor.count == 4, let age = Double(anchor[2]), (0...8).contains(age),
-                  let stamp = Double(anchor[3]), stamp.isFinite else { return }
+            guard anchor.count == 4 || anchor.count == 5,
+                  let age = Double(anchor[2]), (0...8).contains(age),
+                  let stamp = Double(anchor[3]), stamp.isFinite,
+                  let hz = anchor.count == 5 ? Int(anchor[4]) : 60,
+                  hz == 60 || (90...120).contains(hz) else { return }
+            rate = hz
             // Estimate bridge transit once, then use only the monotonic
             // compositor clock. Ignore a wall clock correction or a stale
             // stamp instead of shifting the entire animation.
@@ -100,7 +105,8 @@ final class SpinPlayback {
         frames.append(Frame(time:time,size:size,image:image))
         // Keep the next due frame even if an oversized preview would
         // exceed our maximum decoded footprint. Drop farthest predictions.
-        while frames.count > 20 || frames.reduce(0, { $0 + $1.image.bytesPerRow * $1.image.height }) > 48*1024*1024 {
+        // 180 ms of 120 Hz motion needs 22 images plus handoff room.
+        while frames.count > 24 || frames.reduce(0, { $0 + $1.image.bytesPerRow * $1.image.height }) > 48*1024*1024 {
             frames.removeLast()
         }
         display(web,now:clock())
@@ -143,8 +149,12 @@ final class SpinPlayback {
         }
         if let current = surface.contents, let last = frames.last,
            extending || (scheduledUntil == 0 && last.time - now > 0.065) {
-            let duration = last.time - now + 1.0/60
+            let duration = last.time - now + 1.0/Double(rate)
             let animation = CAKeyframeAnimation(keyPath:"contents")
+            if rate > 60 {
+                let hz = Float(rate)
+                animation.preferredFrameRateRange = CAFrameRateRange(minimum:60,maximum:hz,preferred:hz)
+            }
             // If the main thread stalls beyond the last queued pose, keep
             // it visible until the model catches up. Otherwise Core Animation
             // could briefly restore an older model image at animation end.

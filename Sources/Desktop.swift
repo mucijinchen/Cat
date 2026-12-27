@@ -41,6 +41,10 @@ enum ScreenMap {
     static func cocoaPoint(_ global: CGPoint, primary: CGRect) -> CGPoint {
         CGPoint(x:global.x,y:primary.maxY-global.y)
     }
+    static func spinRate(peak: Int, lowPower: Bool) -> Int {
+        lowPower || peak < 90 ? 60 : min(120,peak)
+    }
+
     static func viewport(for frame: CGRect, backingScale: CGFloat) -> String {
         guard frame.width.isFinite, frame.width > 0, frame.height.isFinite, frame.height > 0,
               backingScale.isFinite, backingScale > 0 else { return "null" }
@@ -206,6 +210,7 @@ final class DesktopController: NSObject {
   private(set) var rendererError: String?
   private var wheel = ScrollBatch()
   private var backingScale: CGFloat?
+  private var displayHz = 60
   var dragging: Bool { gesture.dragging }
   private var longPress: Bool { gesture.holding }
   let mark = CursorMarker()
@@ -308,6 +313,7 @@ final class DesktopController: NSObject {
         observers.append((center,token))
     }
     watch(NSApplication.didChangeScreenParametersNotification) { d,_ in d.updateDisplay() }
+    watch(.NSProcessInfoPowerStateDidChange) { d,_ in d.updateDisplay() }
     watch(NSWindow.didChangeOcclusionStateNotification) { d,note in
         guard let window = note.object as? NSWindow, window === d.panel else { return }
         d.updateFrameWatch()
@@ -397,13 +403,27 @@ final class DesktopController: NSObject {
           refresh()
       }
   }
+  private func spinRate(on target: NSScreen?) -> Int {
+    ScreenMap.spinRate(peak:target?.maximumFramesPerSecond ?? 60,
+                       lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled)
+  }
+
   // Opening the app launcher can send hundreds of display notifications
   // without changing any screen bounds. Never order the panel out, clear
   // the WebKit canvas, or restart the current gesture in that case.
   private func updateDisplay() {
     guard !paused, web.isReady else { return }
     if let screen, panel.frame == screen, panel.isVisible,
-       NSScreen.screens.contains(where: { $0.frame == screen && $0.backingScaleFactor == backingScale }) { return }
+       let target = NSScreen.screens.first(where: { $0.frame == screen && $0.backingScaleFactor == backingScale }) {
+      // A refresh-rate or power change affects the next clip only. Do
+      // not reset pointer capture or change a clip that's already playing.
+      let rate = spinRate(on:target)
+      if rate != displayHz {
+        displayHz = rate
+        web.send("window.muciDisplayHz=\(rate);")
+      }
+      return
+    }
     // Re-evaluate even a stationary pointer after a resolution change or
     // unplug. Bypass the cached bounds, which may refer to a removed screen.
     let point = testing ? previous ?? NSEvent.mouseLocation : NSEvent.mouseLocation
@@ -624,11 +644,13 @@ final class DesktopController: NSObject {
       gesture = DesktopGesture()
       // WKWebView's first layout and its backing-scale notification are
       // asynchronous. Tell the renderer which physical viewport to await.
-      let dpr = NSScreen.screens.first(where: { $0.frame == frame })?.backingScaleFactor ?? panel.backingScaleFactor
+      let target = NSScreen.screens.first(where: { $0.frame == frame })
+      displayHz = spinRate(on:target)
+      let dpr = target?.backingScaleFactor ?? panel.backingScaleFactor
       backingScale = dpr
       if movingAcrossDisplays { prepare = "muciStop(); " }
       else if remap { prepare = "muciHideMark(); if(cat && lastMove) input(lastMove.x,lastMove.y,CatRig.coat,window.muciScale,'cancel',0,0); " }
-      prepare += "window.muciExpectedViewport=" + ScreenMap.viewport(for:frame,backingScale:dpr) + "; "
+      prepare += "window.muciDisplayHz=\(displayHz); window.muciExpectedViewport=" + ScreenMap.viewport(for:frame,backingScale:dpr) + "; "
     }
     if gesture.pressed && (action == "left" || action == "auxiliary") { cancelGesture() }
     let hit = action == "left" ? target(at:p,window:downWindow) : .pointer
