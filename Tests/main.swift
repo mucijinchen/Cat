@@ -162,16 +162,31 @@ do {
         hasInk($0,x:1.6,y:-2) && hasInk($0,x:-1.6,y:2) &&
         !hasInk($0,x:1.6,y:2) && !hasInk($0,x:-1.6,y:-2)
     },"睡眠 Z 的斜线与原始笔画一致，防止纹理二次翻转")
+    check(animations.allSatisfy { $0.preferredFrameRateRange.minimum == 120 },
+          "睡眠动画持续请求当前高刷屏的刷新率")
     let anchor = animations.first?.beginTime
+    sleep.update("sleep 318 205 0.64 0.26 3.6 1 0",in:host,hz:120)
+    check(group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,
+          "重复的睡眠锚点不重排关键帧")
     sleep.update("sleep 320 204 0.7 0.26 3.6 0.9 0",in:host,hz:120)
     check(group?.position.x == 320 && group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,
           "头部移动不重置原生睡眠动作")
+    strokes.last?.removeAnimation(forKey:"rise")
+    sleep.update("sleep 320 204 0.7 0.27 3.6 0.9 0",in:host,hz:120)
+    check(strokes.allSatisfy { $0.animation(forKey:"rise") != nil },
+          "非首个睡眠符号丢失后能与完整周期重新同步")
     sleep.update("sleep 320 204 0.7 0.28 3.6 1 0",in:host,hz:60)
     check(group?.sublayers?.first?.animation(forKey:"rise")?.preferredFrameRateRange.preferred == 60,
           "低电量模式跟随显示刷新率")
     sleep.update("sleep off",in:host,hz:60)
     check(group?.superlayer == nil && group?.sublayers?.isEmpty != false,
           "醒来后移除全部睡眠符号")
+    check(strokes.allSatisfy { $0.animationKeys()?.isEmpty != false && $0.superlayer == nil },
+          "唤醒时清除所有离屏动画")
+    sleep.update("sleep 320 204 0.7 0.2 3.6 1 0",in:host,hz:120)
+    check(group?.sublayers == strokes && strokes.allSatisfy { $0.animation(forKey:"rise") != nil },
+          "再次入睡复用图层并从新的相位启动")
+    sleep.stop()
     sleep.update("sleep nan 205 1 0.5 3.6 1 0",in:host,hz:120)
     check(host.layer?.sublayers?.isEmpty != false,"无效睡眠坐标不会复活图层")
 }

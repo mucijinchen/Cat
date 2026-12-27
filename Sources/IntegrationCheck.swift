@@ -127,6 +127,7 @@ extension CatApp {
                        (!dragging && !desk.toyVisible) { intact = false }
                     if i.isMultiple(of:10) { await wait(0.03) }
                 }
+                check(desk.protectingHandoff,phase+"时连续切换共享临时绘制保护")
                 check(intact && stayedVisible && desk.onScreen == true && desk.displayUpdates > clock,
                       phase+"时连续 120 次同屏通知保持窗口可见、显示时钟和拖动状态")
                 let result = """
@@ -280,6 +281,7 @@ extension CatApp {
             model.paused = true
             check(w.layer?.opacity == 1,"暂停清除转晕缓存并恢复透明画布")
             check(!desk.mark.visible,"暂停移除指针标记")
+            check(!desk.protectingHandoff,"暂停立即释放临时绘制保护")
             spaceChanged()
             screenChanged()
             await wait(0.08)
@@ -492,12 +494,18 @@ extension CatApp {
             // actual interpolated positions of the three marks with
             // their outlines, not the clock or a count of CA messages.
             var priorMarks = [CGPoint](), changes = 0
+            // Pace the samples from a monotonic origin. Repeated relative
+            // waits can drift on a virtual Mac. Never count catch-up reads.
             let startSleep = CACurrentMediaTime()
+            var nextSample = startSleep
             while CACurrentMediaTime()-startSleep < 3.2 {
-                await wait(0.025)
+                nextSample += 0.025
+                let before = CACurrentMediaTime()
+                if before < nextSample { await wait(nextSample-before) }
+                else { nextSample = before }
                 let groups = w.superview?.layer?.sublayers ?? []
                 let paths = groups.flatMap { $0.sublayers ?? [] }.compactMap { layer -> CGPoint? in
-                    guard layer.animation(forKey:"rise") != nil,
+                    guard layer.animationKeys()?.contains("rise") == true,
                           let live = layer.presentation(), live.contents != nil else { return nil }
                     return live.position
                 }
@@ -506,6 +514,7 @@ extension CatApp {
                     priorMarks = paths
                 }
             }
+            check(!desk.protectingHandoff,"静置后退出临时绘制保护")
             check(changes > 30,"原生睡眠 Z 连续更新 \(changes) 次")
             await test(w,"cat.state==='sleep'","安静后进入睡眠")
             await test(w,"sound.diagnostics().loops.join(',')==='sleep'","滚动结束后仅保留睡眠音效")

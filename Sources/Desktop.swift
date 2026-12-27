@@ -252,10 +252,20 @@ final class DesktopController: NSObject {
   private let spin = SpinPlayback()
   private let sleepMarks = SleepMarks()
   private var lastFrameGuard = -Double.infinity
+  private var handoffUntil = -Double.infinity
   // WebKit can defer both the animation callback and the JS timer.
   // Keep one reschedulable native deadline, armed only by active draws.
   // A stuck page cannot accumulate more requests without drawing again.
-  private let frameCheck = DispatchSource.makeTimerSource(queue:.main)
+  private let frameCheck = DispatchSource.makeTimerSource(flags:.strict,queue:.main)
+  // A single display pulse can be outstanding. Never queue a burst of
+  // catch-up frames while the renderer or the window is unavailable.
+  private var restTicket: UInt64?
+  private var restPaint = 0.0
+  // Only keep the native deadline on the low-latency path while WebKit
+  // is handing off between Spaces. One lease covers overlapping notices.
+  private let endHandoff = DispatchSource.makeTimerSource(queue:.main)
+  private var handoff: NSObjectProtocol?
+  var protectingHandoff: Bool { handoff != nil }
   var usesOverlaySpace: Bool { overlaySpace != nil }
   private var watchdog: Timer?
   private var monitors = [Any]()
@@ -281,6 +291,14 @@ final class DesktopController: NSObject {
       self.web.send("window.muciRecoverFrame?.()")
     }
     frameCheck.activate()
+    endHandoff.setEventHandler { [weak self] in
+      guard let self, self.protectingHandoff else { return }
+      // A previous deadline may have been enqueued before a new notice.
+      let remaining = self.handoffUntil - CACurrentMediaTime()
+      if remaining > 0 { self.endHandoff.schedule(deadline:.now()+remaining) }
+      else { self.finishHandoff() }
+    }
+    endHandoff.activate()
     for handle in handles { handle.contentView = ToyHandle() }
     web.onReady = { [weak self] in
       guard let self, self.running else { return }
@@ -341,8 +359,8 @@ final class DesktopController: NSObject {
     installedMonitors = monitors.count
     if monitors.count < 2 { model.inputStatus = "鼠标事件观察不可用，仍会跟随系统指针。" }
     let clock = panel.displayLink(target: self, selector: #selector(refresh(_:)))
-    clock.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     timer = clock
+    updateClockRate()
     clock.isPaused = true
     clock.add(to: .main, forMode: .common)
     let ws = NSWorkspace.shared.notificationCenter
@@ -364,7 +382,7 @@ final class DesktopController: NSObject {
     }
     watch(NSWorkspace.activeSpaceDidChangeNotification,ws) { d,_ in
       d.reconnect()
-      d.protectFrames()
+      d.protectFrames(spaceChanged:true)
     }
     watch(NSWorkspace.didActivateApplicationNotification,ws) { d,_ in
       d.evaluateFocus(activation:true)
@@ -463,6 +481,7 @@ final class DesktopController: NSObject {
       let rate = spinRate(on:target)
       if rate != displayHz {
         displayHz = rate
+        updateClockRate()
         web.send("window.muciDisplayHz=\(rate);")
       }
       return
@@ -474,15 +493,44 @@ final class DesktopController: NSObject {
     move(at:point, leftPressed:testing ? gesture.pressed : nil, remap:true)
   }
 
+  private func updateClockRate() {
+    let top = Float(displayHz)
+    timer?.preferredFrameRateRange = CAFrameRateRange(
+        minimum:protectingHandoff ? top : 60, maximum:top, preferred:top)
+  }
+
+  private func finishHandoff() {
+    guard let token = handoff else { return }
+    endHandoff.schedule(deadline:.distantFuture)
+    handoff = nil
+    handoffUntil = -Double.infinity
+    ProcessInfo.processInfo.endActivity(token)
+    updateClockRate()
+  }
+
   // App activation can lead the actual Space change by several frames.
   // A stationary pointer and an always-visible page produce no input or
   // visibility event. Cover both edges without flooding the WebKit queue.
-  private func protectFrames() {
+  private func protectFrames(spaceChanged: Bool = false) {
     guard !paused, web.isReady, panel.isVisible else { return }
     let now = CACurrentMediaTime()
-    guard now - lastFrameGuard >= 0.1 else { return }
-    lastFrameGuard = now
-    web.send("window.muciSpaceChanged()")
+    // A Space notification may immediately follow activation. Coalesce
+    // WebKit messages, but keep native pacing through the subsequent
+    // window close and focus transfer. Never shorten a pending deadline.
+    if now-lastFrameGuard >= 0.1 {
+      lastFrameGuard = now
+      web.send("window.muciSpaceChanged()")
+    }
+    let until = now + (spaceChanged ? 2.5 : 0.85)
+    guard until > handoffUntil else { return }
+    handoffUntil = until
+    if handoff == nil {
+      handoff = ProcessInfo.processInfo.beginActivity(
+          options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],
+          reason:"Keep the desktop animation responsive during a Space change")
+      updateClockRate()
+    }
+    endHandoff.schedule(deadline:.now() + (until-now))
   }
 
   private func reconnect() {
@@ -524,6 +572,7 @@ final class DesktopController: NSObject {
     nextShapeCheck = 0
     cancelLoginCheck()
     stopMotion()
+    finishHandoff()
     lastFrameGuard = -Double.infinity
     visibilityCheck?.cancel()
     visibilityCheck = nil
@@ -566,6 +615,12 @@ final class DesktopController: NSObject {
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
+    if let ticket = restTicket, CACurrentMediaTime() - restPaint >= 0.005 {
+      restTicket = nil
+      if awaitingFrames && displayHz >= 90 {
+        web.send("window.muciRestPulse?.(\(ticket))")
+      }
+    }
     spin.observe()
     spin.display(web,now:CACurrentMediaTime())
     flushWheel()
@@ -695,6 +750,7 @@ final class DesktopController: NSObject {
       // asynchronous. Tell the renderer which physical viewport to await.
       let target = NSScreen.screens.first(where: { $0.frame == frame })
       displayHz = spinRate(on:target)
+      updateClockRate()
       let dpr = target?.backingScaleFactor ?? panel.backingScaleFactor
       backingScale = dpr
       if movingAcrossDisplays { prepare = "muciStop(); muciText(\(overText)); muciBusy(\(cursorBusy)); " }
@@ -777,6 +833,7 @@ final class DesktopController: NSObject {
   private var motionTarget: CGPoint?
 
   private func stopMotion() {
+    restTicket = nil
     frameCheck.schedule(deadline:.distantFuture)
     spin.stop(web)
     sleepMarks.stop()
@@ -908,8 +965,14 @@ final class DesktopController: NSObject {
         mark.accept(info, at:point, in:screen, view:web.superview)
         if !mark.visible { arrow.release() }
       }
-    } else if info == "pace" {
-      frameCheck.schedule(deadline:.now() + .milliseconds(22),leeway:.milliseconds(1))
+    } else if info == "pace" || info.hasPrefix("rest-pace ") {
+      restTicket = info == "pace" ? nil : UInt64(info.dropFirst(10))
+      restPaint = CACurrentMediaTime()
+      // muciRecoverFrame rejects calls before 20 ms. Keep the first
+      // eligible deadline close to that bound during a focus transition.
+      let urgent = protectingHandoff && displayHz >= 90
+      frameCheck.schedule(deadline:.now() + .microseconds(urgent ? 20500 : 22000),
+                          leeway:.microseconds(urgent ? 200 : 1000))
     } else if info.hasPrefix("sleep ") {
       sleepMarks.update(info,in:overText ? nil : web.superview,hz:displayHz)
     } else if info.hasPrefix("spin ") {

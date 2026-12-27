@@ -8,6 +8,18 @@ final class SleepMarks {
     private var duration = 0.0
     private var rate = 0
 
+    // Reuse the masks across a wake. The first live pose must not have to
+    // tear down the textures and the next nap must not allocate new layers.
+    private let glyphs: [CALayer] = (0..<3).map { _ in
+        let glyph = CALayer()
+        glyph.bounds = CGRect(x:0,y:0,width:16,height:16)
+        glyph.contentsScale = 4
+        glyph.contents = SleepMarks.atlas
+        glyph.contentsRect = SleepMarks.frames[0].0.rectValue
+        glyph.opacity = 0
+        return glyph
+    }
+
     static func mark(_ t: Double) -> (CGPath, Double, Double) {
         let size = 2.4 + 3*t
         let angle = -0.14 + 0.1*sin(6*t)
@@ -48,12 +60,6 @@ final class SleepMarks {
         return c.makeImage()!
     }()
 
-    init() {
-        // Prepare before the first live gesture, never in a frame callback.
-        _ = Self.atlas
-        _ = Self.frames
-    }
-
     private static func drawTile(_ c:CGContext,_ t:Double) {
         // The containing layer already converts the canvas Y axis.
         // Draw these points in the same local coordinates as the path.
@@ -85,7 +91,6 @@ final class SleepMarks {
     }
 
     private func start(phase:Double, now:Double) {
-        group.sublayers = nil
         func keys(_ name:String, _ values:[Any]) -> CAKeyframeAnimation {
             let a = CAKeyframeAnimation(keyPath:name)
             a.values = values
@@ -103,15 +108,12 @@ final class SleepMarks {
         cycle.duration = duration
         cycle.repeatCount = .infinity
         let hz = Float(rate)
-        cycle.preferredFrameRateRange = CAFrameRateRange(minimum:60,maximum:hz,preferred:hz)
-        for i in 0..<3 {
-            let glyph = CALayer()
-            glyph.bounds = CGRect(x:0,y:0,width:16,height:16)
-            glyph.contentsScale = 4
-            glyph.contents = Self.atlas
-            glyph.contentsRect = Self.frames[0].0.rectValue
-            glyph.opacity = 0
-            group.addSublayer(glyph)
+        // Match the negotiated screen rate for the entire cycle,
+        // including the low-power 60 Hz path. Do not request a range
+        // that allows an idle downshift during the same rise.
+        cycle.preferredFrameRateRange = CAFrameRateRange(minimum:hz,maximum:hz,preferred:hz)
+        for (i,glyph) in glyphs.enumerated() {
+            if glyph.superlayer !== group { group.addSublayer(glyph) }
             cycle.beginTime = glyph.convertTime(now,from:nil) - (phase+Double(i)/3)*duration
             glyph.add(cycle,forKey:"rise")
         }
@@ -127,23 +129,31 @@ final class SleepMarks {
               let period = Double(p[5]), (0.25...30).contains(period),
               let alpha = Float(p[6]), (0...1).contains(alpha),
               let fade = Double(p[7]), (0...1).contains(fade) else { stop(); return }
+        let attach = group.superlayer !== host
+        let flip = host.isGeometryFlipped
+        let position = CGPoint(x:x,y:flip ? y-64*scale : host.bounds.height-y+64*scale)
+        let transform = CGAffineTransform(scaleX:scale,y:flip ? scale : -scale)
+        let fps = min(120,max(hz,60))
+        let opacity:Float = fade > 0 ? 1 : alpha
+        let restart = attach || duration != period || rate != fps || glyphs.contains {
+            $0.superlayer !== group || $0.animationKeys()?.contains("rise") != true
+        }
+        // WebKit repeats the anchor as a liveness check. Avoid opening
+        // a transaction or copying keyframes when the scene is unchanged.
+        guard restart || group.position != position || group.affineTransform() != transform ||
+                group.opacity != opacity else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let attach = group.superlayer !== host
         if attach {
             group.bounds = CGRect(x:0,y:0,width:56,height:64)
             group.anchorPoint = .zero
             host.addSublayer(group)
         }
-        let flip = host.isGeometryFlipped
-        let position = CGPoint(x:x,y:flip ? y-64*scale : host.bounds.height-y+64*scale)
-        let transform = CGAffineTransform(scaleX:scale,y:flip ? scale : -scale)
         if group.position != position { group.position = position }
         if group.affineTransform() != transform { group.setAffineTransform(transform) }
-        let now = CACurrentMediaTime(), fps = min(120,max(hz,60))
-        if attach || duration != period || rate != fps ||
-            group.sublayers?.first?.animation(forKey:"rise") == nil {
+        let now = CACurrentMediaTime()
+        if restart {
             duration = period
             rate = fps
             start(phase:phase,now:now)
@@ -151,7 +161,6 @@ final class SleepMarks {
         // Fade on the same clock as the paths. The exact smoothstep
         // curve has x(t) = t and y(t) = 3t² - 2t³. Do not restart the
         // fade on head movement or on a delayed WebKit frame.
-        let opacity:Float = fade > 0 ? 1 : alpha
         if group.opacity != opacity { group.opacity = opacity }
         if fade > 0 && attach {
             let curve = CABasicAnimation(keyPath:"opacity")
@@ -164,6 +173,11 @@ final class SleepMarks {
         }
     }
     func stop() {
+        guard group.superlayer != nil || group.sublayers?.isEmpty == false else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for glyph in glyphs { glyph.removeAnimation(forKey:"rise") }
         group.removeAnimation(forKey:"settle")
         group.removeFromSuperlayer()
         group.sublayers = nil

@@ -143,6 +143,78 @@ for (const windows of [false, true]) {
 }
 console.log('PASS uninstrumented desktop idle, sleep, recovery, wake and suspend on Mac and Windows');
 
+// First motion must keep the pending RAF. Exercise both winners of
+// the race, including a burst of packets between two display callbacks.
+for (const hz of [60,90,120]) for (const starved of [false,true]) {
+    const d=desktop();
+    Object.assign(d.w,{muciNativeSleep:true,muciMeasuring:false,muciDisplayHz:hz});
+    d.w.document.hidden=false;
+    d.input(400,300);
+    const states=new Set();
+    for(let i=0;i<460;i++) {
+        const p=d.tick();
+        states.add(p.state);
+        if (['sit','lieDown'].includes(p.state)) {
+            assert.ok(d.deadline() <= (hz>=90 ? 17 : 21)+.001);
+        }
+    }
+    assert.ok(states.has('sit') && states.has('lieDown'));
+    assert.equal(d.run('cat.state'),'sleep');
+    assert.equal(d.deadline(),32);
+    const cancel=d.w.cancelAnimationFrame;
+    let cancelled=0;
+    d.w.cancelAnimationFrame=id=>{cancelled++;cancel(id)};
+    d.input(408,300);
+    const pending=d.run('recoveryTimer');
+    d.input(409,300);
+    assert.equal(d.run('recoveryTimer'),pending);
+    assert.equal(cancelled,0);
+    assert.ok(d.deadline() <= (hz>=90 ? 9 : 17)+.001);
+    const first=starved ? d.timeout() : d.tick(1000/hz);
+    assert.notEqual(first.state,'sleep');
+    assert.equal(cancelled,starved ? 1 : 0);
+    assert.deepEqual(d.pending(),[true,true]);
+    if(starved)assert.equal(d.tick(1),null);
+    for(let i=0;i<45;i++) {
+        const p=d.tick();
+        if (p?.state==='wake') assert.ok(d.deadline() <= (hz>=90 ? 17 : 21)+.001);
+    }
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS sleep entry, first wake, late RAF and duplicate pointer coalescing at 60/90/120 Hz');
+
+// Use the same per-navigation pulse bridge as WKWebView. Its two
+// interpolations configure the desktop flag and the document generation.
+for (const hz of [60,90,120]) {
+    const d=desktop();
+    d.w.document.hidden=false;
+    d.w.muciMeasuring=false;
+    d.w.muciDisplayHz=hz;
+    const source=read('Sources/CursorWeb.swift').split('let forwarding = """')[1].split('"""')[0];
+    d.run(source.replace('\\(extra == "desktopUI")','true').replace('\\(current)','1'));
+    d.input(400,300);
+    for(let i=0;i<210 && d.run('cat.state')!=='lieDown';i++)d.tick();
+    assert.equal(d.run('cat.state'),'lieDown');
+    const latest=()=>d.messages.map(m=>m.text).filter(s=>s?.startsWith('rest-pace ')).at(-1);
+    if(hz===60) { assert.equal(latest(),undefined);continue; }
+    const ticket=Number(latest().split(' ')[1]);
+    const pulse=(dt,id)=>d.alarmAfter(dt,()=>d.w.muciRestPulse(id));
+    assert.equal(pulse(2,ticket),null);
+    assert.equal(pulse(7,ticket).state,'lieDown');
+    assert.equal(pulse(9,ticket),null);
+    const pending=Number(latest().split(' ')[1]);
+    assert.notEqual(pending,ticket);
+    d.tick(8);
+    assert.equal(pulse(9,pending),null);
+    assert.deepEqual(d.pending(),[true,true]);
+    d.hide();
+    assert.equal(pulse(9,Number(latest().split(' ')[1])),null);
+    d.w.muciStop();
+    assert.deepEqual(d.pending(),[false,false]);
+}
+console.log('PASS Mac rest display pulses only at high refresh, stale replies and hidden page');
+
 // Verify the handoff with a real sleeping pose and a fixed projected head.
 for (const native of [false,true]) {
     const d=desktop(!native);

@@ -220,6 +220,14 @@ if stationary {
             log((b ? "B " : "A ") + String(active))
         }
     }
+    // Let AppKit release the window and transfer focus normally. A raw
+    // exit while this helper owns the Space stalls other display clients.
+    // Preserve the end cue before teardown and all trailing samples.
+    func finish() {
+        log("end")
+        window.close()
+        app.terminate(nil)
+    }
     func start() {
         let hasDock = !NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").isEmpty
         log("has-dock "+String(hasDock))
@@ -240,12 +248,26 @@ if stationary {
                     },finished:{ok in
                         if !ok { log("focus-timeout"); exit(3) }
                         window.orderOut(nil)
-                        later(0.25) {log("end"); exit(0)}
+                        later(0.25) {finish()}
                     })
             }
             return
         }
         // Bracket the actual requests using the same monotonic clock as Sampler.
+        if args[1]=="horizontal" {
+            window.makeKeyAndOrderFront(nil)
+            later(0.15) {focus(.current,"B")}
+            later(0.75) {log("begin")}
+            for i in 0..<8 {
+                let t = 1.1 + 1.42*Double(i)
+                later(t) {
+                    log(i%2 == 0 ? "toward-A" : "toward-B")
+                    activate(i%2 != 0)
+                }
+            }
+            later(12.65) {finish()}
+            return
+        }
         later(0.6) {log("begin"); activate(true)}
         let extra: Double = args[1] == "hold" ? 2.35 : 0
         let full = args[1] == "full" || args[1] == "hold"
@@ -269,7 +291,7 @@ if stationary {
         }
         later(8.8 + extra) {
             window.orderOut(nil)
-            later(0.25) {log("end"); exit(0)}
+            later(0.25) {finish()}
         }
     }
     if args.count == 4 {

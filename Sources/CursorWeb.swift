@@ -161,9 +161,33 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         window.muciNativeMotion = \(extra == "desktopUI");
         window.muciNativeMarker = window.muciNativeMotion;
         window.muciNativeSleep = window.muciNativeMotion;
-        window.muciReport = value => window.webkit.messageHandlers.status.postMessage({
-            generation:'\(current)', text:String(value)
-        });
+        // A Mac display can refresh twice between WebKit callbacks.
+        // Match a native pulse to exactly one painted rest pose. Discard
+        // late replies if RAF, a timeout or a new controller won the race.
+        let restTicket = 0, restPaint = 0;
+        window.muciReport = value => {
+            if (value === 'pace' && window.muciNativeSleep) {
+                ++restTicket;
+                if (window.muciDisplayHz >= 90 && cat && restTransition(cat.state)) {
+                    restPaint = performance.now();
+                    value = 'rest-pace ' + restTicket;
+                }
+            }
+            window.webkit.messageHandlers.status.postMessage({
+                generation:'\(current)', text:String(value)
+            });
+        };
+        window.muciRestPulse = ticket => {
+            if (ticket !== restTicket || !cat || !restTransition(cat.state) ||
+                sceneSuspended || document.hidden !== false || last == null ||
+                recoveryTimer === null || nap != null || window.muciDisplayHz < 90) return;
+            const now = performance.now();
+            if (now - Math.max(last,restPaint) < 6) return;
+            clearTimeout(recoveryTimer);
+            recoveryTimer = null;
+            cancelAnimationFrame(frame);
+            tick(now,true);
+        };
         """
         let controller = configuration.userContentController
         controller.removeAllUserScripts()
