@@ -355,7 +355,7 @@ progress.duration=Double(cover.width-80)/210
 progress.repeatCount = .infinity
 progress.timingFunction=CAMediaTimingFunction(name:.linear)
 let maximum=Float(max(1,screen.maximumFramesPerSecond))
-progress.preferredFrameRateRange=CAFrameRateRange(minimum:min(60,maximum),maximum:maximum,preferred:maximum)
+progress.preferredFrameRateRange=CAFrameRateRange(minimum:maximum,maximum:maximum,preferred:maximum)
 sweep.add(progress,forKey:"plate.reference")
 if demo {
     let rotor=CALayer()

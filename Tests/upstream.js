@@ -41,7 +41,7 @@ test('CatCursor 固定版本与全部 10 个 Git blob SHA 一致', () => {
     console.log('上游版本', commit);
 });
 
-test('DMG 解包的 12 份模型、骨骼、控制及声音资源逐字节匹配',()=>{
+test('12 份资源匹配构建清单，腊肠犬下颌修正可还原至原版 DMG',()=>{
   const entries=read('../Original/SHA256.txt').toString().trim().split('\n');
   assert.equal(entries.length,12);
   for(const line of entries) {
@@ -49,6 +49,9 @@ test('DMG 解包的 12 份模型、骨骼、控制及声音资源逐字节匹配
     assert.ok(tags.includes(name));
     assert.equal(createHash('sha256').update(script(name)).digest('hex'),hash);
   }
+  const originalDog=script('lib/dog.js').replace('[J.map((q) => D(q, 2.2))]','[[D(J, 2.2)]]');
+  assert.equal(createHash('sha256').update(originalDog).digest('hex'),
+      'adf6a59f444afe0b840e203afad1df65eecd5ca7dc1189e07d45d910ff957e2b');
   // This additional overlay asset is injected by both native shells.
   const paw=fs.readFileSync(path.resolve(__dirname,'../Resources/paws.js'));
   assert.equal(createHash('sha256').update(paw).digest('hex'),
@@ -356,6 +359,23 @@ function canvas() {
     }
     return { ctx, style: {}, getContext: () => ctx, cloneNode: canvas };
 }
+
+test('腊肠犬张嘴时每个下颌轮廓点坐标都有效', () => {
+    const old = CatRig.coat, species = CatClips.animal;
+    try {
+        CatRig.coat = 'dachshund';
+        CatClips.animal = CatRig.animal;
+        const controller = CatController.create({heading:0.35,scale:0.64});
+        controller.trigger('spinFall');
+        let p;
+        for (let i=1; i<=153; i++) p=controller.update(1/60,i*1000/60);
+        p.pose.mouth.open = 0.8;
+        const {ctx}=canvas();
+        CatRig.draw(ctx,p.pose,{x:80,y:112,scale:.64,view:[-590,-415,880,500]});
+        assert.equal(ctx.depth,0);
+        assert.ok(ctx.fills>0);
+    } finally { CatRig.coat = old; CatClips.animal = species; }
+});
 
 test('两种毛色的全部动作均发出有效绘制命令，实际填色与所选毛色一致', () => {
     for (const coat of ['black', 'orange']) {

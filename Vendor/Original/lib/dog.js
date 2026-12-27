@@ -189,7 +189,7 @@
       if (J) { parts.push([C.tan, J], [C.mouth, gape(m)]); if (t > 0.02) parts.push([C.tongue, tongue(m, t)]); }
       parts.push([C.tan, UPPER.slice(1)], [C.nose, [NOSE]]);
       if (f < -0.1) { const n = parts.pop(), t = parts[2] && parts[2][0] === C.tongue ? parts.splice(2, 1) : []; parts.unshift(n, ...t); }      // from behind the cheeks hide the inside
-      if (SOCKS) fill(ctx, C.fur, UPPER.slice(1).map((q) => D(q, 2.2)), ...(J ? [[D(J, 2.2)]] : []));      // keeps it apart from feet of the same colour
+      if (SOCKS) fill(ctx, C.fur, UPPER.slice(1).map((q) => D(q, 2.2)), ...(J ? [J.map((q) => D(q, 2.2))] : []));      // keeps it apart from feet of the same colour
       for (const [c, L] of parts) fill(ctx, c, L.map((q) => D(q, c === C.tan ? 0.7 : 0.2)));
     };
     const muzzleCover = () => cover(UPPER.slice(1).concat(NOSE).map((q) => { const c = A.project(A.hp(sk, q.x, q.y, q.z)); c.depth += q.r[2] * 0.6; return c; }), LIMBS);

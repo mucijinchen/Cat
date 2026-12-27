@@ -4,9 +4,11 @@
     // Keep the existing black coat style by default. Only the sticker border is optional.
     const draw = CatRig.draw;
     let outlineBlack = false;
+    window.muciCoatOutline = coat => coat === 'black' ? outlineBlack : undefined;
     CatRig.draw = (ctx, pose, options = {}) => {
-        if ((options.coat || CatRig.coat) === 'black' && options.outline === undefined) {
-            return draw(ctx, pose, {...options, outline: outlineBlack});
+        const outline = window.muciCoatOutline(options.coat || CatRig.coat);
+        if (outline !== undefined && options.outline === undefined) {
+            return draw(ctx, pose, {...options, outline});
         }
         return draw(ctx, pose, options);
     };

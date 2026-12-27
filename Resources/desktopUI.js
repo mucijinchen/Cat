@@ -55,6 +55,7 @@
     function anchorSpin(now) {
         // Elapsed clip time is monotonic. Supply a short-lived wall stamp
         // only to account for a queued WebKit-to-AppKit start message.
+        spin.pending = [];
         spin.last = now;
         report(['spin begin',(now-spin.start)/1000,Date.now(),spin.hz || 60].join(' '));
     }
@@ -128,21 +129,80 @@
         predictions.clear();
         retained = 0;
     }
-    function sendPose(image,seconds,p,url,step,key) {
-        if (!url) {
-            try { url = image.toDataURL(); } catch { return false; }
-            if (!url.startsWith('data:image/png;base64,')) return false;
-            if (key) {
-                const bytes = 2*(key.length+url.length);
-                const next = retained - (predictions.get(step)?.bytes || 0) + bytes;
-                if (next <= 16*1024*1024) {
-                    predictions.set(step,{bytes,key,url});
-                    retained = next;
-                }
+    function publishPose({seconds,x,y,scale,url,step,key}) {
+        if (key) {
+            const bytes = 2*(key.length+url.length);
+            const next = retained - (predictions.get(step)?.bytes || 0) + bytes;
+            if (next <= 16*1024*1024) {
+                predictions.set(step,{bytes,key,url});
+                retained = next;
             }
         }
         spin.lastQueued = seconds;
-        report(['spin',seconds,p.originX,p.originY,ratio,url.slice(url.indexOf(',')+1)].join(' '));
+        report(['spin',seconds,x,y,scale,url.slice(url.indexOf(',')+1)].join(' '));
+    }
+    // A synchronous PNG readback can block the live page through a
+    // Space transition. Render future small poses off-thread. Entry,
+    // recovery and unsupported WebKit builds retain the live path.
+    let encoder, encoderReady = false, nextID = 0;
+    function disableEncoder() {
+        encoder?.terminate();
+        encoder = undefined;
+        encoderReady = false;
+        if (spin?.pending.length) stopSpin();
+    }
+    // A cache hit or an out-of-order FileReader completion cannot pass
+    // an earlier pending pose. Never shift the original media deadline.
+    function flushPoses() {
+        const queue = spin.pending;
+        while (queue[0]?.url) publishPose(queue.shift());
+    }
+    if (window.muciNativeMotion && !window.chrome?.webview &&
+        typeof muciSpinSource === 'string' && typeof Worker === 'function') {
+        try {
+            const url = URL.createObjectURL(new Blob([muciSpinSource],{type:'text/javascript'}));
+            try { encoder = new Worker(url); } finally { URL.revokeObjectURL(url); }
+            encoder.onerror = event => { event.preventDefault(); disableEncoder(); };
+            encoder.onmessage = ({data}) => {
+                if (!encoder) return;
+                if (data.error) {
+                    if (data.id == null || spin?.pending.some(v => v.id === data.id)) disableEncoder();
+                    return;
+                }
+                if (data.ready) { encoderReady = true; return; }
+                // A reply for a stopped or re-anchored clip cannot start
+                // playback, populate the cache or move the live origin.
+                const item = spin?.pending.find(v => v.id === data.id);
+                if (!item) return;
+                try {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        if (!spin?.pending.includes(item)) return;
+                        if (!reader.result?.startsWith('data:image/png;base64,')) return disableEncoder();
+                        item.url = reader.result;
+                        flushPoses();
+                    };
+                    reader.readAsDataURL(data.blob);
+                } catch { disableEncoder(); }
+            };
+        } catch { disableEncoder(); }
+    }
+    function sendPose(image,seconds,p,url,step,key,work) {
+        const item = {seconds,x:p.originX,y:p.originY,scale:ratio,url,step,key};
+        // Keep cached replies behind any earlier outstanding jobs.
+        if (work) {
+            item.id = ++nextID;
+            spin.pending.push(item);
+            try { encoder.postMessage({...work,id:item.id}); }
+            catch { disableEncoder(); return false; }
+        } else {
+            if (!url) {
+                try { item.url = image.toDataURL(); } catch { return false; }
+                if (!item.url.startsWith('data:image/png;base64,')) return false;
+            }
+            spin.pending.push(item);
+            flushPoses();
+        }
         return true;
     }
     function sampleSpin(p) {
@@ -167,9 +227,15 @@
         // compositor is still playing. Re-arm only an exhausted timeline.
         const resume = now-spin.last >= 250 && elapsed >= (spin.lastQueued ?? 0);
         if (resume) anchorSpin(now);
+        // A lost completion must not block native playback indefinitely.
+        if (spin.pending.length && elapsed-spin.pending[0].seconds > .1) {
+            disableEncoder();
+            return;
+        }
         spin.last = now;
         const length = CatClips.clips.spinFall.duration;
         if (!spin.preview || (!spin.windup && elapsed < 0.2) || elapsed >= length) {
+            if (elapsed >= length) spin.pending = [];
             if (!sendPose(canvas,elapsed,p)) stopSpin();
             return;
         }
@@ -204,19 +270,27 @@
         const g = buffer.getContext('2d',{willReadFrequently:true});
         if (!g) return stopSpin();
         function exportPose(pose,time,step) {
+            const outline = window.muciCoatOutline?.(CatRig.coat);
             let key;
             if (step && spin.small) {
-                key = JSON.stringify([CatRig.coat,CatRig.animal,ratio,buffer.width,buffer.height,
+                key = JSON.stringify([CatRig.coat,outline,CatRig.COATS[CatRig.coat].stripe,CatRig.animal,ratio,buffer.width,buffer.height,
                     viewportWidth,viewportHeight,p.originX,p.originY,p.x,p.y,p.scale,hz,pose]);
                 const hit = predictions.get(step);
                 if (hit?.key === key) return sendPose(buffer,time,p,hit.url);
+            }
+            const view = {x:p.x-p.originX,y:p.y-p.originY,scale:p.scale,
+                view:[-p.originX,-p.originY,viewportWidth-p.originX,viewportHeight-p.originY]};
+            if (encoderReady && spin.small && (step || time > elapsed)) {
+                const coat = CatRig.coat;
+                view.outline = outline;
+                return sendPose(buffer,time,p,null,step,key,{width:buffer.width,height:buffer.height,
+                    ratio,coat,stripe:CatRig.COATS[coat].stripe,pose,view});
             }
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
             g.save();
             // Only the pose comes from the preview. Use the live camera.
-            CatRig.draw(g,pose,{x:p.x-p.originX,y:p.y-p.originY,scale:p.scale,
-                view:[-p.originX,-p.originY,viewportWidth-p.originX,viewportHeight-p.originY]});
+            CatRig.draw(g,pose,view);
             g.restore();
             return sendPose(buffer,time,p,null,step,key);
         }
@@ -241,7 +315,7 @@
         // Give a short batch one more pose while below the safety margin.
         // Preserve both the original deadlines and the decoded byte cap.
         const room = () => {
-            if (sent >= budget) return false;
+            if (sent >= budget || spin.pending.length >= 8) return false;
             // Give WebKit a chance to commit the first pose before
             // spending another display tick exporting the next two.
             if (first && spin.hz>60 && spin.start<nativeTailUntil && sent>=2 && performance.now()-now>=4) return false;

@@ -424,8 +424,8 @@ func observeWindow(_ window: SCWindow, display: SCDisplay, screen: NSScreen?,
                     report("STOP duplicate plate handoff"); exit(3)
                 }
                 // A 12 ms floor can skip two display ticks around a
-                // single idle packet on 120 Hz cold-start trials.
-                let interval: Int64 = corner && hz >= 120 ? 8 : 12
+                // single idle packet on a 120 Hz display.
+                let interval: Int64 = hz >= 120 ? 8 : 12
                 config.minimumFrameInterval = CMTime(value:interval,timescale:1000)
                 do {
                     try await stream.updateConfiguration(config)

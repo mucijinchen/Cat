@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const noop = () => {};
-function desktop(windows=false,warmProbe) {
+function desktop(windows=false,warmProbe,encoderProbe) {
     let now = 1000, serial = 0, next, ball, pose, timer, retirement;
     const messages = [], listeners = [], visibility = [];
     const paint = new Proxy({}, {get: () => noop});
@@ -43,6 +43,7 @@ function desktop(windows=false,warmProbe) {
     run(read('Resources/bridge.js'));
     w.CatRig.draw = noop;
     if (warmProbe) w.document.createElement=()=>({...surface(),toDataURL:warmProbe});
+    if (encoderProbe) Object.assign(w,encoderProbe);
     run(read('Resources/desktopUI.js'));
     w.capture = p => { pose=p; };
     run('const realDrawYarn=drawYarn; drawYarn=(p,dt,t)=>{capture(p);realDrawYarn(p,dt,t)}');
@@ -611,6 +612,67 @@ for (const hz of [60,120]) {
     assert.deepEqual(d.pending(),[false,false]);
 }
 console.log('PASS bounded repeated-spin handoff and original deadlines');
+// Model the detached renderer and FileReader independently. Delayed
+// completions must not reorder poses, overfill a clip or survive stop.
+for (const mode of ['ordered','failed','lost','windows']) {
+    const jobs=[],readers=[];
+    let worker,terminated=0;
+    const d=desktop(mode==='windows',null,{
+        muciSpinSource:'local', Blob:class {}, URL:{createObjectURL:()=>'', revokeObjectURL:noop},
+        Worker:class {
+            constructor(){worker=this}
+            postMessage(m){jobs.push(m)}
+            terminate(){terminated++}
+        },
+        FileReader:class { readAsDataURL(){readers.push(this)} }
+    });
+    if (mode==='windows') { assert.equal(worker,undefined);continue; }
+    d.w.Worker=undefined; // This test exercises the encoder, not the timer.
+    d.w.muciDisplayHz=120;
+    d.w.document.hidden=false;
+    d.canvas.toDataURL=()=> 'data:image/png;base64,AA==';
+    const send=data=>worker.onmessage({data});
+    const complete=(i,payload='Ag==')=>{
+        readers[i].result='data:image/png;base64,'+payload;
+        readers[i].onloadend();
+    };
+    const frames=()=>d.messages.filter(m=>/^spin [0-9]/.test(m));
+    send({ready:true});
+    d.w.muciSettings({outlineBlack:mode==='lost'});
+    d.w.input(320,240,'black',.64,'',0,0); d.tick();
+    d.run("cat.trigger('spinFall')");
+    d.tick();
+    assert.equal(frames().length,1);
+    assert.equal(jobs.length,3);
+    for (const job of jobs) assert.equal(job.view.outline,mode==='lost');
+    send({error:true,id:jobs[0].id-1});
+    assert.equal(terminated,0);
+    if (mode==='ordered') {
+        for (const j of jobs) send({id:j.id,blob:{}});
+        complete(1);
+        assert.equal(frames().length,1);
+        complete(0,'AQ==');
+        assert.deepEqual(frames().map(m=>+m.split(' ')[1]),[0,1/60,2/60]);
+        assert.deepEqual(frames().map(m=>m.split(' ').at(-1)),['AA==','AQ==','Ag==']);
+        d.w.muciStop();
+        complete(2);
+        send({id:jobs[2].id,blob:{}});
+        assert.equal(readers.length,3);
+        assert.equal(frames().length,3);
+    } else {
+        if(mode==='failed') send({error:true});
+        else for(let i=0;i<10;i++) d.tick();
+        assert.equal(terminated,1);
+        assert.ok(jobs.length<=8);
+        d.tick();
+        assert.ok(+frames().at(-1).split(' ')[1]>0);
+        send({id:jobs[0].id,blob:{}});
+        assert.equal(readers.length,0);
+        d.w.muciStop();
+    }
+}
+console.log('PASS WebKit offscreen pose order, bounded queue, error, timeout, stop and Windows isolation');
+
 
 
 // Inspect encoded poses, not just their timestamps. The original clip's

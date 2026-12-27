@@ -38,6 +38,21 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
     var canRetry: Bool { !stopped && lastFailure != nil && setupError == nil }
     let extra: String
 
+    // The file-backed page cannot import scripts directly into an
+    // isolated worker. Reuse only the bundled drawing dependencies, in
+    // their normal load order, without exposing a file or network API.
+    private static func spinProgram(in resources: URL) -> String? {
+        let scripts = ["lib/pose","lib/rig","lib/clips","lib/dog","lib/hamster",
+                       "lib/rabbit","animals/cats","animals/spiders","animals/mouse","coats"]
+        let files = scripts.map { resources.appendingPathComponent("CatCursor/\($0).js") }
+            + [resources.appendingPathComponent("spinPreview.js")]
+        do {
+            let code = try files.map { try String(contentsOf:$0,encoding:.utf8) }.joined(separator:";\n")
+            let literal = try JSONEncoder().encode(code)
+            return "const muciSpinSource = " + String(decoding:literal,as:UTF8.self) + ";\n"
+        } catch { return nil }
+    }
+
     init(frame: CGRect, extra: String) {
         self.extra = extra
         let resources = Bundle.main.resourceURL!
@@ -69,7 +84,10 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
             }
             // WebKit evaluates each user script separately. Publish the
             // attachment's lexical declaration explicitly for later scripts.
-            let body = name == "paws" ? source + "\n;window.PawPrints = PawPrints;" : source
+            var body = name == "paws" ? source + "\n;window.PawPrints = PawPrints;" : source
+            if name == "desktopUI", let prefix = Self.spinProgram(in:resources) {
+                body = prefix + body
+            }
             let guarded = """
             try {
             \(body)
