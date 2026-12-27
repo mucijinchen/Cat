@@ -103,7 +103,15 @@ final class Sampler: NSObject, SCStreamOutput, SCStreamDelegate {
         // before reading this frame. Preserve its *original* PTS.
         if pipeline {
             if let previous { enqueue(previous) }
-            previous = pending
+            // A packet delayed by more than a 120 Hz refresh is
+            // usually already complete. Drain bursts in arrival order
+            // instead of holding the last surface until the next frame.
+            if reading.entry-reading.pts >= 10 {
+                previous = nil
+                enqueue(pending)
+            } else {
+                previous = pending
+            }
         } else {
             read(pending)
         }
@@ -166,7 +174,10 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--check-reader"]) {
         probe.queue.sync {
             for i in 1...2048 {
                 let status = i % 7 == 0 ? idle : complete
-                let sample = Reading(entry:ms(),pts:Double(i)*16.5,status:status)
+                let pts = Double(i)*16.5
+                // Exercise delayed bursts, their boundary and the held tail.
+                let lag = [0.0, 9.5, 10, 116, 61, 27, 3, 1][(i-1)%8]
+                let sample = Reading(entry:pts+lag,pts:pts,status:status)
                 var buffer: CVPixelBuffer?
                 precondition(CVPixelBufferCreate(nil,4,4,kCVPixelFormatType_32BGRA,nil,&buffer) == kCVReturnSuccess)
                 let image = buffer!
@@ -264,7 +275,7 @@ Task { @MainActor in
         // for the asynchronous reader and never synthesize missing PTS.
         config.minimumFrameInterval = .zero
         config.backgroundColor = CGColor.clear
-        config.queueDepth = independent || !highRefresh ? 7 : 6
+        config.queueDepth = independent ? 8 : (highRefresh ? 6 : 7)
         let sampler = Sampler(pipeline:true)
         let stream = SCStream(filter:filter,configuration:config,delegate:sampler)
         capture = stream

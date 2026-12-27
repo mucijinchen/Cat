@@ -40,13 +40,16 @@ final class PlateReader:NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var dropped=0
     var stop:((String)->Void)?
     init(_ r:CGRect) {rect=r;super.init()}
-    func startInput(hz:Int32)->Bool {
+    func startInput(hz:Int32,backing:CGFloat)->Bool {
         guard CGPreflightScreenCaptureAccess(),let input=AVCaptureScreenInput(displayID:designated) else { return false }
         input.cropRect=rect
         input.capturesMouseClicks=false
         input.capturesCursor=false
         input.minFrameDuration=CMTime(value:1,timescale:hz)
-        input.scaleFactor=0.5
+        // Crop before resampling. Half a pixel per point is sufficient
+        // for the 4 pt sweep and leaves the sampled area unchanged.
+        guard backing==1 || backing==2 else {return false}
+        input.scaleFactor=0.5/backing
         guard input.cropRect==rect,!input.capturesCursor,!input.capturesMouseClicks,session.canAddInput(input) else {return false}
         session.addInput(input)
         out.alwaysDiscardsLateVideoFrames=false
@@ -168,29 +171,33 @@ func readImage(src:UnsafeMutableRawPointer,w:Int,h:Int,stride:Int,scale:Double,c
 }
 
 if test {
-    let w=128,h=128
-    var buf=[UInt32](repeating:0xff593a95,count:w*h)
-    for y in 20..<h-20{for x in 20..<w-20{buf[y*w+x]=0xff227f92}}
-    func read()->(Int,UInt64,Int)?{
-        buf.withUnsafeMutableBytes{ bytes in readImage(src:bytes.baseAddress!,w:w,h:h,stride:w*4,scale:1,check:true)}
-    }
-    for x in 28..<42 {buf[w*13+x]=0xffffffff}
-    precondition(read()==nil)
-    for y in 35..<55{for x in 57..<67{buf[y*w+x]=0xff111111}}
-    let first=read()!
-    precondition(first.0==200)
-    for x in 28..<42 {buf[w*13+x]=0xff593a95}
-    precondition(read()==nil)
-    for x in 60..<74 {buf[w*13+x]=0xffffffff}
-    let next=read()!
-    precondition(next.0==first.0 && next.1==first.1 && next.2 != first.2)
-    buf[w*13+65]=0xff593a95
-    precondition(read()==nil)
-    buf[w*13+65]=0xffffffff
-    for index in [4*w+61,75*w+4,(h-5)*w+52,41*w+w-5,26*w+26] {
-        let old=buf[index];buf[index]=0xffffffff
+    for scale in [0.5,1.0,2.0] {
+        func px(_ points:Int)->Int {Int(Double(points)*scale)}
+        let w=px(128),h=w,border=px(20),gap=px(4)
+        var buf=[UInt32](repeating:0xff593a95,count:w*h)
+        for y in border..<h-border{for x in border..<w-border{buf[y*w+x]=0xff227f92}}
+        func read()->(Int,UInt64,Int)?{
+            buf.withUnsafeMutableBytes{ bytes in readImage(src:bytes.baseAddress!,w:w,h:h,stride:w*4,scale:scale,check:true)}
+        }
+        let marker=w*px(13)
+        for x in px(28)..<px(42) {buf[marker+x]=0xffffffff}
         precondition(read()==nil)
-        buf[index]=old
+        for y in px(36)..<px(56){for x in px(58)..<px(68){buf[y*w+x]=0xff111111}}
+        let first=read()!
+        precondition(first.0==(scale==0.5 ? 50 : 200))
+        for x in px(28)..<px(42) {buf[marker+x]=0xff593a95}
+        precondition(read()==nil)
+        for x in px(60)..<px(74) {buf[marker+x]=0xffffffff}
+        let next=read()!
+        precondition(next.0==first.0 && next.1==first.1 && next.2 != first.2)
+        buf[marker+px(65)]=0xff593a95
+        precondition(read()==nil)
+        buf[marker+px(65)]=0xffffffff
+        for index in [gap*w+px(62),px(76)*w+gap,(h-1-gap)*w+px(52),px(42)*w+w-1-gap,px(26)*w+px(26)] {
+            let old=buf[index];buf[index]=0xffffffff
+            precondition(read()==nil)
+            buf[index]=old
+        }
     }
     print("PASS plate bounds, uncovered, blank, independent sweep and occlusion tests")
     exit(0)
@@ -331,7 +338,7 @@ let observers=[NSApplication.didChangeScreenParametersNotification,NSWindow.didM
 }
 let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep,.latencyCritical],reason:"Check test plate timing")
 DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
-    guard aligned(), !stopping, inputReader.startInput(hz:Int32(max(30,min(120,screen.maximumFramesPerSecond)))) else {finish("setup or visible area");return}
+    guard aligned(), !stopping, inputReader.startInput(hz:Int32(max(30,min(120,screen.maximumFramesPerSecond))),backing:screen.backingScaleFactor) else {finish("setup or visible area");return}
     log("mode plate base="+String(format:"%.6f",start*1000)+" sweep=1")
     log("wall "+String(format:"%.4f",wall*1000))
     if !demo && pairedWindow() != target {finish("pair changed");return}
