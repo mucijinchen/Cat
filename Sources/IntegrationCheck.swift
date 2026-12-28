@@ -716,16 +716,20 @@ extension CatApp {
                         scene.run(.stretch)
                         await wait(0.24)
                         await test(surface,"CatRig.coat==='black' && held", "换回原宠物后可重新拖动")
-                        // Exercise the same WebKit hooks used on occlusion. Real
-                        // window minimization remains a separate manual check.
-                        scene.lostFocus()
-                        scene.displayVisibilityChanged(false)
+                        // Exercise the real AppKit occlusion path, including the
+                        // display link. Never force WebKit awake behind a hidden window.
+                        surface.send("window.hiddenBall=yarn; void 0")
+                        self.studio?.orderOut(nil)
+                        let hidden = await until { !scene.isDisplaying && !scene.hasActiveDemo }
+                        check(hidden, "隐藏试玩窗口时暂停原生演示")
                         surface.send("window.hiddenStamp=last; void 0")
                         await wait(0.24)
                         await test(surface,"sceneSuspended && !held && last===window.hiddenStamp", "试玩隐藏后停止抓取和绘制")
-                        scene.displayVisibilityChanged(true)
+                        self.studio?.orderFrontRegardless()
+                        let restored = await until { scene.isDisplaying && scene.window?.occlusionState.contains(.visible) == true }
+                        check(restored, "试玩窗口再次可见时恢复显示")
                         await wait(0.30)
-                        await test(surface,"!sceneSuspended && !held && last>window.hiddenStamp && !!yarn", "试玩恢复后重新绘制并保留球")
+                        await test(surface,"!sceneSuspended && !held && last>window.hiddenStamp && !!yarn && yarn===window.hiddenBall", "试玩恢复后重新绘制并保留球")
                         guard let panel = renderer(inspector:true) else { check(false, "试玩场缺少宠物选项"); continue }
                         await test(panel,"document.getElementById('side').clientWidth>260 && !canvas.clientWidth && CatRig.coat==='black'","同屏选择宠物，隐藏特写画布")
                         await test(panel,"""

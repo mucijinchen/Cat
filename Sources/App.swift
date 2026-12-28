@@ -136,7 +136,14 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
             window.contentMinSize = NSSize(width:830,height:619)
             window.contentView = NSHostingView(rootView:StudioView(model:model))
             window.center()
-            if !CommandLine.arguments.contains("--self-check") {
+            if CommandLine.arguments.contains("--self-check") {
+                // A covered window suspends WebKit. Keep only the test
+                // studio exposed without taking focus or intercepting clicks.
+                window.ignoresMouseEvents = true
+                window.hasShadow = false
+                window.alphaValue = 0.03
+                window.level = .floating
+            } else {
                 if !window.setFrameUsingName("MuciCat.Workbench") { window.center() }
                 window.setFrameAutosaveName("MuciCat.Workbench")
             }
