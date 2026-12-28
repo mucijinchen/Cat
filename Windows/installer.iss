@@ -54,13 +54,19 @@ Filename: "{app}\Cat.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+procedure RemoveOwnLogin(Name: String);
 var
   Command: String;
 begin
-  { Do not remove the startup setting of a portable copy or another program. }
-  if CurUninstallStep = usPostUninstall then
-    if RegQueryStringValue(HKCU, RunKey, 'Cat', Command) then
-      if CompareText(Command, ExpandConstant('"{app}\Cat.exe" --tray')) = 0 then
-        RegDeleteValue(HKCU, RunKey, 'Cat');
+  if RegQueryStringValue(HKCU, RunKey, Name, Command) then
+    if CompareText(Command, ExpandConstant('"{app}\Cat.exe" --tray')) = 0 then
+      RegDeleteValue(HKCU, RunKey, Name);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then begin
+    RemoveOwnLogin('mucijinchen.Cat');
+    RemoveOwnLogin('Cat');
+  end;
 end;

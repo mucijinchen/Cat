@@ -1452,7 +1452,13 @@ for(const win of [true,false]) {
     assert.equal(d.canvas.style.opacity,'0');
     assert.match(d.canvas.style.transition,/120ms/);
     d.input(675,390,.64,'left');d.input(675,390,.64,'hold');d.input(675,390,.64,'scroll');
-    for(let i=0;i<8;i++)assert(!/paw|roll|stretch/.test(d.tick().state));
+    // Track the controller even after the fade stops producing canvas frames.
+    for(let i=0;i<12;i++){
+        const frame=d.tick();
+        assert(!/paw|roll|stretch/.test(d.run('cat.state')));
+        if(i<7)assert(frame);
+        if(i>=8)assert.equal(frame,null);
+    }
     d.w.muciText(false);
     assert.equal(d.canvas.style.opacity,'1');
     const p=d.tick();

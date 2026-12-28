@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 process.chdir(fileURLToPath(new URL('..',import.meta.url)));
 const cache=path.resolve('.build/windows'),root=path.join(cache,'nativeCat/Cat'),target=path.join(root,'web');
 const py=process.platform==='win32'?'python':'python3';
+const guard=(...args)=>run(py,['-B','Scripts/package_guard.py',...args],{stdio:['ignore','ignore','inherit']});
+guard('inputs');
 const zig=process.env.ZIG|| (fs.existsSync(path.join(cache,'zig/zig'))?path.join(cache,'zig/zig'):'zig');
 const copy=(a,b)=>{fs.mkdirSync(path.dirname(b),{recursive:true});fs.copyFileSync(a,b)};
 const save=(f,v)=>fs.writeFileSync(f,v),read=f=>fs.readFileSync(f,'utf8');
@@ -49,6 +51,7 @@ const html=read('Resources/index.html').replace(' worker-src blob:;', '').replac
 for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','classic','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
+copy('THIRD-PARTY.md',path.join(root,'THIRD-PARTY.md'));
 copy('Windows/README.md',path.join(root,'README.md'));
 save(path.join(cache,'cat.res'),resources(fs.readFileSync('Windows/icon.png'),version));
 // Check the files needed to boot before creating a tray icon or an overlay.
@@ -65,6 +68,9 @@ compile('cat.cpp',path.join(root,'Cat.exe'));
 if(process.argv.includes('--test-stall'))compile('stalled-host.cpp',path.join(cache,'StallTest.exe'));
 fs.mkdirSync('dist',{recursive:true});
 const out=path.resolve('dist/Cat-Windows-x64.zip');
-run(py,['-c','import sys,shutil;shutil.make_archive(sys.argv[1][:-4],"zip",sys.argv[2],"Cat")',out,path.dirname(root)]);
+const staged=path.join(cache,'Cat-Windows-x64.zip');
+run(py,['-c','import sys,shutil;shutil.make_archive(sys.argv[1][:-4],"zip",sys.argv[2],"Cat")',staged,path.dirname(root)]);
+guard('windows',staged,path.dirname(root));
+fs.renameSync(staged,out);
 save(out+'.sha256',digest(out)+'  Cat-Windows-x64.zip\n');
 console.log(digest(out),fs.statSync(out).size);

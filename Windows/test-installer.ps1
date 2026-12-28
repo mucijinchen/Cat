@@ -11,8 +11,8 @@ if (-not $IsWindows -or -not [Environment]::Is64BitProcess -or $env:GITHUB_ACTIO
 $Installer = (Resolve-Path -LiteralPath $Installer).ProviderPath
 $Payload = (Resolve-Path -LiteralPath $Payload).ProviderPath
 $files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force)
-if ($files.Count -ne 40) { throw "Expected 40 release files, found $($files.Count)" }
-foreach ($name in 'CatCursor-LICENSE.txt', 'WebView2-LICENSE.txt') {
+if ($files.Count -ne 41) { throw "Expected 41 release files, found $($files.Count)" }
+foreach ($name in 'CatCursor-LICENSE.txt', 'WebView2-LICENSE.txt', 'THIRD-PARTY.md') {
     if (-not (Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "Missing $name" }
 }
 $app = Join-Path $env:LOCALAPPDATA 'Programs\Cat'
@@ -23,13 +23,13 @@ $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\mucijinc
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $silent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
 
-function Get-CatStartup {
-    if (Test-Path -LiteralPath $run) { (Get-Item -LiteralPath $run).GetValue('Cat') }
+function Get-CatStartup($name = "Cat") {
+    if (Test-Path -LiteralPath $run) { (Get-Item -LiteralPath $run).GetValue($name) }
 }
 foreach ($path in @($app, $menu, $desktop, $uninstall, $uninstall.Replace('HKCU:', 'HKLM:'))) {
     if (Test-Path -LiteralPath $path) { throw "Existing Cat installation or shortcut at $path" }
 }
-if ($null -ne (Get-CatStartup) -or (Get-Process -Name Cat -ErrorAction SilentlyContinue)) {
+if ($null -ne (Get-CatStartup "mucijinchen.Cat") -or $null -ne (Get-CatStartup) -or (Get-Process -Name Cat -ErrorAction SilentlyContinue)) {
     throw 'Existing Cat startup value or process. Refusing to run.'
 }
 
@@ -82,7 +82,7 @@ function Uninstall-Cat {
 }
 
 Install-Cat
-if ($null -ne (Get-CatStartup)) { throw 'Setup unexpectedly enabled login startup' }
+if ($null -ne (Get-CatStartup "mucijinchen.Cat") -or $null -ne (Get-CatStartup)) { throw 'Setup unexpectedly enabled login startup' }
 $check = Start-Process -FilePath $exe -ArgumentList '--self-check' -WorkingDirectory $work -PassThru
 if (!$check.WaitForExit(90000)) { $check.Kill(); throw 'Installed self-check timed out' }
 $report = Get-Content -LiteralPath (Join-Path $work 'selfcheck.txt') -Raw
@@ -117,14 +117,16 @@ if (!(Test-Path -LiteralPath $run)) { New-Item -Path $run | Out-Null }
 try {
     foreach ($value in @($own, $other)) {
         New-ItemProperty -LiteralPath $run -Name Cat -PropertyType String -Value $value | Out-Null
+        New-ItemProperty -LiteralPath $run -Name 'mucijinchen.Cat' -PropertyType String -Value $value | Out-Null
         Install-Cat
-        if ((Get-CatStartup) -cne $value) { throw 'Setup changed login startup' }
+        if ((Get-CatStartup "mucijinchen.Cat") -cne $value -or (Get-CatStartup) -cne $value) { throw 'Setup changed login startup' }
         Uninstall-Cat
         $expected = if ($value -eq $other) { $other } else { $null }
-        if ((Get-CatStartup) -cne $expected) { throw 'Uninstaller removed the wrong startup value or left its own' }
+        if ((Get-CatStartup "mucijinchen.Cat") -cne $expected -or (Get-CatStartup) -cne $expected) { throw 'Uninstaller removed the wrong startup value or left its own' }
     }
     Write-Host 'PASS repair, profile retention and path-specific login cleanup'
 } finally {
+    if ((Get-CatStartup "mucijinchen.Cat") -cin @($own, $other)) { Remove-ItemProperty -LiteralPath $run -Name 'mucijinchen.Cat' }
     if ((Get-CatStartup) -cin @($own, $other)) { Remove-ItemProperty -LiteralPath $run -Name Cat }
     if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
 }

@@ -54,6 +54,23 @@ function page(play = false, dpr = 2) {
   }
   return {run, w, main, appended, messages, point, step, jobs:()=>raf.size, resize:()=>{for(const f of listeners.resize||[]) f()}}
 }
+test('文本避让淡出后停绘，保留手动试听和恢复',()=>{
+  const p=page()
+  p.point()
+  p.run(`window.meows=[];sound.meow=(level,auto)=>window.meows.push([level,auto])
+    window.draws=0;const originalDraw=CatRig.draw
+    CatRig.draw=(...args)=>{draws++;return originalDraw(...args)}`)
+  p.w.muciText(true);p.step(12)
+  p.w.muciMeow(1,true);p.w.muciMeow(1,false);p.w.muciMeow(-1,true)
+  assert.equal(JSON.stringify(p.w.meows),'[[1,false]]')
+  p.run('draws=0');p.step(120)
+  assert.equal(p.main.style.opacity,'0')
+  assert.equal(p.w.draws,0)
+  assert(p.jobs()>0)
+  p.w.muciText(false);p.step(2)
+  assert.equal(p.main.style.opacity,'1')
+  assert(p.w.draws>0)
+})
 test('默认短毛猫 2× 画布',()=>{
   const p=page()
   p.point()

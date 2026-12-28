@@ -5,6 +5,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $stage = Join-Path $root '.build\installer'
 $zip = Join-Path $root 'dist\Cat-Windows-x64.zip'
 if (Test-Path -LiteralPath $stage) { throw "Use a clean staging directory: $stage" }
+python -B "$root/Scripts/package_guard.py" windows $zip
+if ($LASTEXITCODE) { throw 'Unexpected portable ZIP contents' }
 Expand-Archive -LiteralPath $zip -DestinationPath $stage
 $payload = Join-Path $stage 'Cat'
 foreach ($file in 'Cat.exe', 'web\icon.png', 'WebView2Loader.dll', 'web\model.js', 'web\paws.js', 'Exit Cat.cmd') {
@@ -41,6 +43,8 @@ try {
     foreach ($bytes in $images) { $writer.Write([byte[]]$bytes) }
 } finally { $writer.Dispose(); $icon.Dispose() }
 
+python -B "$root/Scripts/package_guard.py" windows $zip $stage
+if ($LASTEXITCODE) { throw 'Installer payload verification failed' }
 & $Compiler "$PSScriptRoot\installer.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup exited with $LASTEXITCODE" }
 Get-FileHash -Algorithm SHA256 -LiteralPath "$root\dist\Cat-Windows-x64-Setup.exe" | Format-List

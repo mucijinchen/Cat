@@ -22,7 +22,7 @@
  }
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
  reducedMotion.addEventListener?.('change',()=>{if(initialized)publish()});
- let saveIssue='',pendingUpdate,lastChecked=0,lastShown='';
+ let saveIssue='',pendingUpdate,lastChecked=0,lastShown='',pendingNotice='',sentNotice='';
  const motion=tracker(({x,y},action,dx,dy)=>receive({input:[x,y,action,dx,dy]}),p=>window.muciToyHit?.(p.x,p.y),
    ()=>cfg.dragBall&&!toy&&!cfg.off.includes('drag'));
  // The two WebViews can sit on different displays. Render at the panel's
@@ -115,11 +115,13 @@
      const meta=JSON.parse(localStorage.getItem('updateCheck'));
      if(Number.isFinite(meta?.checked))lastChecked=meta.checked;
      if(version(meta?.shown))lastShown=meta.shown;
+     if(version(meta?.pending)&&unseen(meta.pending))pendingNotice=meta.pending;
    }catch{} // An invalid scheduler cache must not discard valid preferences.
  }
  function cancelPress(){
    clearTimeout(holdTimer);
    motion.cancel(last);
+   if(last&&textCursor)receive({textCursor:avoid()});
  }
  function save(v){
    // Merge small edits here, against the latest state. Rapid toggles and colour
@@ -143,6 +145,10 @@
    const dragChanged=next.off.includes('drag')!==cfg.off.includes('drag');
    if(next.coat!==cfg.coat||(dragChanged&&!motion.onToy()))cancelPress();
    cfg=next;
+   if(!cfg.updates&&pendingNotice){
+     pendingNotice=sentNotice='';
+     persistUpdates();
+   }
    if(!cfg.updates&&pendingUpdate&&!pendingUpdate.manual){
      const previous=pendingUpdate;
      pendingUpdate=null;
@@ -152,7 +158,9 @@
    if(!hardware.test)try{
      const old=localStorage.getItem('preferences');
      if(old!==null&&wouldLose(old)){
-       const key='preferences.backup.'+Date.now();
+       // One recovery slot. A failed primary write must not consume
+       // more space on each retry, including after an app restart.
+       const key='preferences.backup.recovery';
        if(localStorage.getItem(key)!==old)localStorage.setItem(key,old);
      }
      localStorage.setItem('preferences',JSON.stringify({...cfg,paused:false}));
@@ -166,6 +174,20 @@
    return parts.every(Number.isSafeInteger)?parts:null;
  }
  function compare(a,b){return a[0]-b[0]||a[1]-b[1]||a[2]-b[2]}
+ function unseen(key){
+   const candidate=version(key),current=version(window.CatVersion),shown=version(lastShown);
+   return candidate&&current&&compare(candidate,current)>0&&(!shown||compare(candidate,shown)>0);
+ }
+ function persistUpdates(){
+   try{localStorage.setItem('updateCheck',JSON.stringify({
+     checked:lastChecked,shown:lastShown,pending:pendingNotice
+   }))}catch{}
+ }
+ function deliverNotice(){
+   if(locked||!cfg.updates||!pendingNotice||sentNotice||!unseen(pendingNotice))return;
+   sentNotice=pendingNotice;
+   post('available');
+ }
  async function latest(job){
    let best=null;
    const timeout=AbortSignal.timeout(10000);
@@ -192,9 +214,12 @@
    throw Error('No confirmed Windows release');
  }
  async function update(manual){
-   if(hardware.test)return;
+   if(hardware.test||locked)return;
    const elapsed=Date.now()-lastChecked;
-   if(!manual&&(!cfg.updates||(lastChecked>0&&elapsed>=0&&elapsed<86400000)))return;
+   if(!manual&&(!cfg.updates||(lastChecked>0&&elapsed>=0&&elapsed<86400000))){
+     deliverNotice();
+     return;
+   }
    if(pendingUpdate){if(manual)pendingUpdate.manual=true;return}
    const controller=typeof AbortController==='function'&&typeof AbortSignal?.any==='function'?new AbortController():null;
    const job=pendingUpdate={manual,cancelled:false,controller};
@@ -204,17 +229,30 @@
      const best=await latest(job);
      if(!job.manual&&(job.cancelled||!cfg.updates))return;
      const key=best.join('.'),newer=compare(best,current)>0;
-     const notify=newer&&(job.manual||lastShown!==key);
-     if(notify)lastShown=key;
      lastChecked=Date.now();
-     try{localStorage.setItem('updateCheck',JSON.stringify({checked:lastChecked,shown:lastShown}))}catch{}
-     if(notify)post(job.manual?'newer':'available');
-     else if(job.manual)post('current');
-   }catch{if(job.manual)post('offline')}
+     pendingNotice=unseen(key)?key:'';
+     if(job.manual&&newer&&!locked){
+       // The manual dialog also acknowledges after native presentation.
+       sentNotice=pendingNotice;
+       post('newer');
+     }else if(job.manual&&!locked)post('current');
+     else deliverNotice();
+     persistUpdates();
+   }catch{if(job.manual&&!locked)post('offline')}
    finally{if(pendingUpdate===job)pendingUpdate=null}
  }
  port.addEventListener('message',({data:m})=>{
    if(m.ping){post('pong');return}
+   if(typeof m.updatePresented==='boolean'){
+     if(m.updatePresented&&sentNotice&&unseen(sentNotice)){
+       lastShown=sentNotice;
+       if(pendingNotice===sentNotice)pendingNotice='';
+     }
+     sentNotice='';
+     persistUpdates();
+     return;
+   }
+   if(m.trayReady){deliverNotice();return}
    if(typeof m.cursorHidden==='boolean'){
      window.muciCursorHidden?.(active && m.cursorHidden);
      return;
@@ -260,7 +298,12 @@
    if(m.command==='toy'){cancelPress();toy=!toy;receive({toy});publish()}
    if(m.command==='updates')update(true);
    if('inside'in m){inside=!locked&&m.inside;publish()}
-   if('locked'in m){locked=m.locked;if(locked)inside=false;publish()}
+   if('locked'in m){
+     const unlocking=locked&&!m.locked;
+     locked=m.locked;if(locked)inside=false;
+     publish();
+     if(unlocking&&!hardware.test&&cfg.updates)update(false);
+   }
    if('voice'in m&&!locked&&!cfg.paused){
      const audible=cfg.audio&&cfg.volume>0,preview=m.preview===true;
      if(preview?audible:!cfg.off.includes('meow')){

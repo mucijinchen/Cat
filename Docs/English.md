@@ -32,7 +32,7 @@ The Mac build is ad hoc signed and has not been notarized by Apple. If macOS blo
 2. For a [portable copy](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip), extract the entire archive into a new folder. Run `Cat.exe` inside **Cat** and keep `WebView2Loader.dll` and the `web` folder alongside it. If prompted, install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 3. Click the cat in the system tray to open the playground. Right-click for settings, pause or quit. Closing the panel leaves the pet running.
 
-The Windows app and installer are unsigned. To uninstall, quit Cat and remove it under **Settings → Apps**. Your pet preferences are kept.
+The Windows app and installer are unsigned. To uninstall, quit Cat and remove it under **Settings → Apps**. Your pet preferences are kept. When switching folders, turn off **登录时启动** in the original copy before enabling it in the new one.
 
 ## Menu guide
 

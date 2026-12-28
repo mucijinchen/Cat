@@ -2,40 +2,70 @@ name: Cat desktop integration
 on:
   push:
     branches: [main, windows-port, integrate-r5]
+  pull_request:
+    branches: [main]
   workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan Git history locally with verified Gitleaks
+        run: |
+          file=gitleaks_8.24.3_linux_x64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/$file" -o "$RUNNER_TEMP/$file"
+          echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  $RUNNER_TEMP/$file" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --log-opts="--all" .
+      - name: Check release boundaries and the extracted source package
+        run: |
+          python3 -B Tests/package_test.py
+          python3 -B Scripts/source-release.py --source-only
+          sha256sum -c dist/Cat-source.zip.sha256
+          unzip -q dist/Cat-source.zip -d "$RUNNER_TEMP/source"
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 "$RUNNER_TEMP/source"
   macos:
+    needs: privacy
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Test the universal release archive
-        run: |
-          mkdir -p .build
-          ditto -x -k dist/Cat.zip .build
-          codesign --verify --deep --strict .build/Cat.app
-          .build/Cat.app/Contents/MacOS/Cat --self-check
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Build and test the current macOS sources
         run: |
           bash Scripts/test.sh
-          export OUTPUT_DIR="$RUNNER_TEMP/current-cat"
           SKIP_OVERVIEW=1 bash Scripts/build.sh
           bash Scripts/check-app.sh
+          python3 -B Scripts/source-release.py
+          shasum -a 256 -c dist/SHA256.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Cat-macOS-and-source
+          path: |
+            dist/Cat.zip
+            dist/Cat-source.zip
+            dist/SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Check AppKit compatibility mode
         if: ${{ !cancelled() }}
-        run: .build/Cat.app/Contents/MacOS/Cat --self-check -CatUseAppKitSpaces YES
+        run: dist/Cat.app/Contents/MacOS/Cat --self-check -CatUseAppKitSpaces YES
       - name: Verify focus, full-screen entry, space changes and return
         if: ${{ !cancelled() }}
         run: bash Tests/Continuity/run-continuity.sh --activation
   intel-focus:
+    needs: privacy
     runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
@@ -45,8 +75,10 @@ jobs:
       - name: Verify the x86_64 slice and native window changes
         run: |
           test "$(uname -m)" = x86_64
+          SKIP_OVERVIEW=1 bash Scripts/build.sh --native
           CONTINUITY_CASE=focus bash Tests/Continuity/run-continuity.sh --activation
   windows:
+    needs: privacy
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -78,6 +110,10 @@ jobs:
           "ZIG=$env:RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" >> $env:GITHUB_ENV
       - name: Check inputs and package Cat
         run: |
+          & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/startup-test.cpp -o startup-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\startup-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/input-test.cpp -o input-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\input-test.exe

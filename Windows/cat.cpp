@@ -14,6 +14,7 @@
 #include "pets.h"
 #include "runtime-files.h"
 #include "input.h"
+#include "startup.h"
 #include "guard.h"
 #include "recovery.h"
 #include "pcm.h"
@@ -139,26 +140,41 @@ template<class I,class A,class B> struct Handler final:I {
  ULONG STDMETHODCALLTYPE Release()override{return 1;}
  HRESULT STDMETHODCALLTYPE Invoke(A a,B b)override{return fn(a,b);}
 };
-enum Login { Off, Current, OtherFolder };
-Login startup(int set=-1){
- const auto key=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
- wchar_t cmd[MAX_PATH+32],v[MAX_PATH+32];DWORD n=sizeof(v);
- StringCchPrintfW(cmd,ARRAYSIZE(cmd),L"\"%s\" --tray",exe);
- if(set==1)RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Cat",REG_SZ,cmd,(lstrlenW(cmd)+1)*2);
- if(set==0)RegDeleteKeyValueW(HKEY_CURRENT_USER,key,L"Cat");
- if(RegGetValueW(HKEY_CURRENT_USER,key,L"Cat",RRF_RT_REG_SZ,nullptr,v,&n)!=ERROR_SUCCESS)return Off;
- if(!lstrcmpiW(v,cmd))return Current;
- constexpr wchar_t suffix[]=L"\\Cat.exe\" --tray";
- size_t len=lstrlenW(v),tail=ARRAYSIZE(suffix)-1;
- return v[0]==L'"'&&len>tail&&!lstrcmpiW(v+len-tail,suffix)?OtherFolder:Off;
-}
-void hardware(){
- wchar_t m[360];
- auto login=startup();
- StringCchPrintfW(m,ARRAYSIZE(m),L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s,\"oldLogin\":%s,\"locked\":%s,"
+struct LoginRegistry {
+ static constexpr auto key=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+ wchar_t cmd[MAX_PATH+32]{};
+ LoginRegistry(){StringCchPrintfW(cmd,ARRAYSIZE(cmd),L"\"%s\" --tray",exe);}
+ LoginEntry read(PCWSTR name){
+  wchar_t value[MAX_PATH+32]{};DWORD bytes=sizeof(value);
+  const auto result=RegGetValueW(HKEY_CURRENT_USER,key,name,RRF_RT_REG_SZ|RRF_NOEXPAND,nullptr,value,&bytes);
+  if(result==ERROR_FILE_NOT_FOUND)return LoginEntry::Missing;
+  if(result==ERROR_MORE_DATA||result==ERROR_UNSUPPORTED_TYPE)return LoginEntry::Foreign;
+  if(result!=ERROR_SUCCESS)return LoginEntry::Error;
+  const size_t n=lstrlenW(value);
+  if(bytes!=(n+1)*sizeof(wchar_t))return LoginEntry::Foreign;
+  if(!lstrcmpiW(value,cmd))return LoginEntry::Ours;
+  constexpr wchar_t suffix[]=L"\\Cat.exe\" --tray";
+  const size_t tail=ARRAYSIZE(suffix)-1;
+  return value[0]==L'"'&&n>tail&&!lstrcmpiW(value+n-tail,suffix)?LoginEntry::AnotherCat:LoginEntry::Foreign;
+ }
+ bool removeOwned(PCWSTR name){
+  return read(name)==LoginEntry::Ours&&RegDeleteKeyValueW(HKEY_CURRENT_USER,key,name)==ERROR_SUCCESS;
+ }
+ bool create(){
+  return read(loginName)==LoginEntry::Missing&&RegSetKeyValueW(HKEY_CURRENT_USER,key,loginName,REG_SZ,cmd,
+    (lstrlenW(cmd)+1)*sizeof(wchar_t))==ERROR_SUCCESS;
+ }
+};
+void hardware(int edit=-1){
+ wchar_t m[512];
+ LoginRegistry registry;
+ const auto result=testing?LoginState::Off:startup(registry,edit);
+ const auto login=result==LoginState::Failed&&edit>=0?startup(registry):result;
+ StringCchPrintfW(m,ARRAYSIZE(m),L"{\"hardware\":{\"test\":%s,\"mouse\":%s,\"volumeOK\":%s,\"login\":%s,\"oldLogin\":%s,\"loginConflict\":%s,\"loginFailed\":%s,\"locked\":%s,"
    L"\"resume\":{\"paused\":%s,\"toy\":%s,\"locked\":%s,\"inside\":%s}}}",
-   testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",login==Current?L"true":L"false",
-   login==OtherFolder?L"true":L"false",locked?L"true":L"false",
+   testing?L"true":L"false",mouseOK?L"true":L"false",output?L"true":L"false",login==LoginState::On?L"true":L"false",
+   login==LoginState::OtherFolder?L"true":L"false",login==LoginState::Conflict?L"true":L"false",
+   result==LoginState::Failed?L"true":L"false",locked?L"true":L"false",
    paused?L"true":L"false",toy?L"true":L"false",locked?L"true":L"false",insideStudio?L"true":L"false");
  desk.send(m);
 }
@@ -496,7 +512,7 @@ void message(bool main,PCWSTR s){
    wchar_t m[80];StringCchPrintfW(m,80,L"{\"markPreview\":%s}",s+12);desk.send(m);
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
     inside(s[7]=='t'&&desk.ready&&opened&&!locked&&!IsIconic(ui.h)&&GetForegroundWindow()==ui.h);
-  else if(!wcsncmp(s,L"login:",6)&&!testing){startup(s[6]=='t');hardware();}
+  else if(!wcsncmp(s,L"login:",6)&&!testing){hardware(s[6]=='t');}
   else if(!lstrcmpW(s,L"purr"))desk.send(L"{\"command\":\"purr\"}");
   else if(!lstrcmpW(s,L"voice"))desk.send(L"{\"voice\":1,\"preview\":true}");
   else if(!lstrcmpW(s,L"retrySave"))desk.send(L"{\"command\":\"retrySave\"}");
@@ -712,7 +728,10 @@ void updateIcon(bool add){
  // the pet is paused and no FPS messages are being sent.
  trayPresent=Shell_NotifyIconW(add?NIM_ADD:NIM_MODIFY,&tray)!=FALSE;
  if(add&&!trayPresent)trayPresent=Shell_NotifyIconW(NIM_MODIFY,&tray)!=FALSE;
- if(trayPresent)KillTimer(desk.h,TrayRetry);
+ if(trayPresent){
+  KillTimer(desk.h,TrayRetry);
+  if(add)desk.send(L"{\"trayReady\":true}");
+ }
  else SetTimer(desk.h,TrayRetry,5000,nullptr);
 }
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
@@ -810,7 +829,13 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   }
   return 0;
  case INFO:{
-  if(locked||dialogOpen)return 0;
+  const auto presented=[](bool ok){
+   desk.send(ok?L"{\"updatePresented\":true}":L"{\"updatePresented\":false}");
+  };
+  if(locked||dialogOpen){
+   if(w=='a'||w=='n')presented(false);
+   return 0;
+  }
   if(w=='a'){
    // A background check must never open a modal dialog over another app.
    if(trayPresent){
@@ -818,14 +843,21 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     notice.uFlags=NIF_INFO;notice.dwInfoFlags=NIIF_INFO;
     StringCchCopyW(notice.szInfoTitle,ARRAYSIZE(notice.szInfoTitle),L"Cat 有可用更新");
     StringCchCopyW(notice.szInfo,ARRAYSIZE(notice.szInfo),L"点击查看 Windows 版下载和更新说明。");
-    if(Shell_NotifyIconW(NIM_MODIFY,&notice))saveNotice=false;
+    if(Shell_NotifyIconW(NIM_MODIFY,&notice)){
+     saveNotice=false;
+     presented(true);
+     return 0;
+    }
    }
+   presented(false);
    return 0;
   }
   if(menuOpen){pendingInfo=w;return 0;}
   dialogOpen=true;
   auto text=w=='n'?L"发现新版 Cat，是否打开发布页？":w=='c'?L"目前没有更新的 Windows 版。是否查看发布页？":L"暂时无法检查更新。是否打开发布页？";
-  if(MessageBoxW(ui.h,text,L"Cat",MB_YESNO)==IDYES)
+  const int answer=MessageBoxW(ui.h,text,L"Cat",MB_YESNO);
+  if(w=='n')presented(answer!=0);
+  if(answer==IDYES)
     ShellExecuteW(nullptr,L"open",L"https://github.com/mucijinchen/Cat/releases",nullptr,nullptr,SW_SHOW);
   dialogOpen=false;
   return 0;}
