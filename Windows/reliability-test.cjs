@@ -15,7 +15,7 @@ function run({rows=[next],storage=new Map(),fail={},resume,version='1.9.6',netwo
    chrome:{webview:{postMessage:s=>sent.push(s),addEventListener:(k,f)=>incoming=data=>f({data})}},
    clearTimeout(){},setTimeout(f,n){if(n===30000)auto=f},setInterval(){},
    localStorage:{getItem:k=>storage.get(k)??null,setItem(k,v){if(fail.write)throw Error('quota');storage.set(k,v)}},
-   AbortSignal:{timeout:()=>({})},fetch:async url=>{calls++;return network?network(calls,url):{ok:true,json:async()=>rows}}};
+   AbortSignal:{timeout:()=>({})},fetch:async (url,options)=>{calls++;return network?network(calls,url,options):{ok:true,json:async()=>rows}}};
  load('host',c);c.catHost.receive(v=>frames.push(v));incoming({hardware:{test:false,resume}});
  return {send:incoming,sent,frames,auto,c,
    results:()=>sent.filter(s=>['offline','newer','current','available'].includes(s)),calls:()=>calls,
@@ -32,8 +32,10 @@ async function updates(){
    const app=run({rows});await app.manual();assert.deepEqual(app.results(),[expected]);
  }
  const newerBuild=run({version:'1.11.0'});await newerBuild.manual();assert.deepEqual(newerBuild.results(),['current']);
- const paged=run({network:(n,url)=>{
-   assert(url.endsWith('page='+n));
+ const paged=run({network:(n,url,options)=>{
+   assert.equal(url,'https://api.github.com/repos/mucijinchen/Cat/releases?per_page=100&page='+n);
+   assert.equal(options.credentials,'omit');assert.equal(options.referrerPolicy,'no-referrer');
+   assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
    return {ok:true,headers:{get:()=>n===1?'nextpage; rel="next"':null},json:async()=>n===1?[current]:[next]};
  }});
  await paged.manual();assert.equal(paged.calls(),2);assert.deepEqual(paged.results(),['newer']);
@@ -286,6 +288,11 @@ function studio(){
  incoming({page:'sheet'});
  incoming({state:config.clean({},animals),animals,saveIssue:'warn',oldLogin:true});
  assert(get('login').checked&&get('login').previousElementSibling.textContent.includes('其他目录'));
+ assert.equal(get('login').disabled,true);
+ incoming({state:config.clean({},animals),animals,saveIssue:'warn',loginConflict:true});
+ assert(get('login').disabled&&get('login').previousElementSibling.textContent.includes('其他程序'));
+ incoming({state:config.clean({},animals),animals,saveIssue:'warn',loginFailed:true});
+ assert(!get('login').disabled&&get('login').previousElementSibling.textContent.includes('失败'));
  assert.equal(c.document.body.dataset.page,'sheet');
  assert(!get('saveWarning').hidden);assert(get('forward').disabled&&get('export').disabled);
  assert(!get('stripes').hidden&&get('stripeOn').checked&&get('markControls').hidden);

@@ -69,8 +69,7 @@ if(process.argv.includes('--test-stall'))compile('stalled-host.cpp',path.join(ca
 fs.mkdirSync('dist',{recursive:true});
 const out=path.resolve('dist/Cat-Windows-x64.zip');
 const staged=path.join(cache,'Cat-Windows-x64.zip');
-run(py,['-c','import sys,shutil;shutil.make_archive(sys.argv[1][:-4],"zip",sys.argv[2],"Cat")',staged,path.dirname(root)]);
-guard('windows',staged,path.dirname(root));
+guard('package-windows',staged,path.dirname(root));
 fs.renameSync(staged,out);
 save(out+'.sha256',digest(out)+'  Cat-Windows-x64.zip\n');
 console.log(digest(out),fs.statSync(out).size);

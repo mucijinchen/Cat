@@ -195,7 +195,9 @@
    // Fetch only this repository. Never mistake a truncated history for "current".
    for(let page=1;page<=4;page++){
      if(job.cancelled)return null;
-     const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=100&page='+page,{credentials:'omit',signal});
+     const r=await fetch('https://api.github.com/repos/mucijinchen/Cat/releases?per_page=100&page='+page,{
+       credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal
+     });
      if(job.cancelled)return null;
      if(!r.ok)throw Error();
      const rows=await r.json();

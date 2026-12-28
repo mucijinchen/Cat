@@ -3,28 +3,19 @@
 import argparse
 import hashlib
 import re
-from package_guard import MAC, TICKET, source_snapshot, verify_zip
-import stat
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile
+
+from package_guard import MAC, TICKET, source_snapshot, verify_zip, write_archive
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 APP_ZIP = DIST / "Cat.zip"
 SOURCE_ZIP = DIST / "Cat-source.zip"
-
-def package(output, files):
-    with ZipFile(output, "w") as archive:
-        for name, data, executable in files:
-            entry = ZipInfo("Cat/" + name, (1980, 1, 1, 0, 0, 0))
-            entry.create_system = 3
-            mode = 0o755 if executable else 0o644
-            entry.external_attr = (stat.S_IFREG | mode) << 16
-            archive.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
 
 
 def verify_sources(output, files, temporary):
@@ -81,26 +72,31 @@ def main():
         temp = Path(directory)
         output = temp / SOURCE_ZIP.name
         files = list(source_snapshot())
-        package(output, files)
+        write_archive(output, (("Cat/" + name, data, mode) for name, data, mode in files))
         base = verify_sources(output, files, temp)
         links = verify_links(base)
-        paths = [output]
         app_files = 0
         if not args.source_only:
             expected = MAC | {TICKET} if (DIST / TICKET).is_file() else MAC
             verify_zip(APP_ZIP, expected, DIST)
             app_files = len(expected)
-            paths.insert(0, APP_ZIP)
-        checksums = temp / ("Cat-source.zip.sha256" if args.source_only else "SHA256.txt")
-        checksums.write_text("".join(
-            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  dist/{path.name}\n"
-            for path in paths
-        ), encoding="utf-8")
+        def digest(path):
+            return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  dist/{path.name}\n"
+
+        source_check = temp / "Cat-source.zip.sha256"
+        source_check.write_text(digest(output), encoding="utf-8")
+        checksums = temp / "SHA256.txt"
+        if not args.source_only:
+            checksums.write_text(digest(APP_ZIP) + digest(output), encoding="utf-8")
         # 在所有校验完成前不触碰当前交付包。
         output.replace(SOURCE_ZIP)
-        checksums.replace(DIST / checksums.name)
-    print(f"已核对 {len(files)} 个源码文件、{links} 个本地链接和 {app_files} 个应用文件。")
-    print(f"已生成 dist/Cat-source.zip 和 dist/{checksums.name}")
+        source_check.replace(DIST / source_check.name)
+        if not args.source_only:
+            checksums.replace(DIST / checksums.name)
+    print(f"已核对 {len(files)} 个源码文件、{links} 个本地链接。")
+    print("已生成 dist/Cat-source.zip 和 dist/Cat-source.zip.sha256")
+    if not args.source_only:
+        print(f"已核对 {app_files} 个 Mac 应用文件，已生成 dist/SHA256.txt。")
 
 
 if __name__ == "__main__":

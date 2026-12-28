@@ -11,6 +11,14 @@ dist/*
 .env.*
 .npmrc
 .netrc
+.git-credentials
+.pypirc
+.envrc
+.ssh/
+.aws/
+.gnupg/
+auth.json
+secrets.json
 *.pem
 *.key
 *.p8

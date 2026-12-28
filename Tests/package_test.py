@@ -66,7 +66,7 @@ class Packages(unittest.TestCase):
             self.source()
 
     def test_paths_and_links(self):
-        for name in ["Docs/.env.local", "Docs/KEY.PEM", "a.P12", "id_ed25519", "credentials.json",
+        for name in ["Docs/.env.local", ".aws/config", ".ssh/config", "secrets.json", "Docs/KEY.PEM", "a.P12", "id_ed25519", "credentials.json",
                      "Cat.zip", "../outside", "/tmp/out", "a//b", "a\\b", "a/../b", "a:b", ".git/config"]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.manifest(name)
@@ -85,7 +85,7 @@ class Packages(unittest.TestCase):
             self.source()
 
     def test_credential_and_home_detection_redacts_values(self):
-        samples = ["gh" + "p_" + "z" * 36, "-----BEGIN " + "PRIVATE KEY-----",
+        samples = ["pass" + "word=placeholder", "gh" + "p_" + "z" * 36, "-----BEGIN " + "PRIVATE KEY-----",
                    "client_" + 'secret="placeholder"', "https://" + "example:fixture@invalid.test",
                    "/" + "Users/" + "sample/file", "C:" + "\\Users\\" + "sample\\file"]
         for value in samples:
@@ -114,6 +114,18 @@ class Packages(unittest.TestCase):
             f.write("\n" + hashlib.sha256(extra.read_bytes()).hexdigest() + "  lib/extra.js\n")
         with self.assertRaises(ValueError):
             list(guard.vendor(self.root))
+
+    def test_portable_archive_has_no_local_metadata(self):
+        for name in guard.WINDOWS:
+            self.write(name)
+        first, second = self.work / "one.zip", self.work / "two.zip"
+        guard.package_windows(first, self.root)
+        self.write("Cat/Cat.exe").chmod(0o700)
+        guard.package_windows(second, self.root)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with ZipFile(first) as z:
+            self.assertEqual(z.namelist(), sorted(guard.WINDOWS))
+            self.assertTrue(all(not entry.extra and entry.date_time[0] == 1980 for entry in z.infolist()))
 
     def test_archive_and_installer_tree_must_match(self):
         for policy in (guard.MAC, guard.WINDOWS):

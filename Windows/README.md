@@ -68,7 +68,7 @@ Cat 用 Windows Raw Input 接收鼠标事件，不安装全局鼠标钩子，也
 
 ## 构建和验证
 
-从项目根目录执行。需要 Zig 0.14.1、Node.js 24、Python 3 和 curl。将 zig 加入 PATH 或设置 ZIG 为编译器的绝对路径。首次构建需联网下载微软 WebView2 SDK 1.0.3537.50。
+从项目根目录执行。需要 Zig 0.14.1、Node.js 24、Python 3.9+ 和 curl。将 zig 加入 PATH 或设置 ZIG 为编译器的绝对路径。首次构建需联网下载微软 WebView2 SDK 1.0.3537.50。
 
 ```sh
 node Windows/test.cjs

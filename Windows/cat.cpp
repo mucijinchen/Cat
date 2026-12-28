@@ -702,7 +702,9 @@ void menu(){
  int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,ui.h,nullptr);
  menuOpen=false;
  DestroyMenu(m);PostMessageW(ui.h,WM_NULL,0,0);
- if(pendingInfo&&!locked&&id!=10)PostMessageW(desk.h,INFO,pendingInfo,0);
+ // INFO also sends a negative acknowledgement if the session locked
+ // during the tray menu. Keep the pending version eligible for retry.
+ if(pendingInfo&&id!=10)PostMessageW(desk.h,INFO,pendingInfo,0);
  pendingInfo=0;
  switch(id){
   case 1:show(L"play");break;

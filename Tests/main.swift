@@ -396,6 +396,10 @@ let mac110 = CatRelease(tag_name:"v1.10.0",draft:false,prerelease:false,assets:[
 check(CatRelease.latestMac(in: [mac110] + releases)?.tag_name == "v1.10.0", "更新 · 独立于发布顺序的数字版本排序")
 check(CatRelease.latestMac(in: [releases[0]]) == nil && CatRelease.latestMac(in: []) == nil,
       "更新 · 无有效 Mac 版本时不推断已是当前版本")
+let releaseConfig = UpdateCheck.publicReleaseConfiguration()
+check(!releaseConfig.httpShouldSetCookies && releaseConfig.httpCookieStorage == nil &&
+      releaseConfig.urlCredentialStorage == nil && releaseConfig.urlCache == nil,
+      "更新 · 公共版本查询不使用 Cookie、凭据库或本地缓存")
 testMacUpdateState(check)
 var classic = DesktopGesture()
 _ = classic.sample("left",at:.zero,down:true,now:1,temporary:true)

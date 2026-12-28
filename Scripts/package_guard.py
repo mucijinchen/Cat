@@ -5,7 +5,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "Scripts/source-files.txt"
@@ -36,12 +36,14 @@ SENSITIVE = re.compile(
     rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
     rb"(?:gh[pousr]_|github_pat_|sk-proj-|xox[baprs]-)[a-zA-Z0-9_-]{20,}|"
     rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|https?://[^\s/:@]+:[^\s/@]+@|"
+    rb"\b(?:AIza[0-9A-Za-z_-]{35}|eyJ[a-zA-Z0-9_-]{6,}\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]{12,})\b|"
     rb"(?i:(?:[a-z]:[\\/]+Users[\\/]+|/(?:Users|home)/)[^\\/\s\x22']+[\\/])|"
     rb"(?i:\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|passwd)"
-    rb"[\x22']?\s*[:=]\s*[\x22'][^\x22'\r\n]{6,}[\x22'])"
+    rb"[\x22']?\s*[:=]\s*(?:[\x22'][^\x22'\r\n]{6,}[\x22']|[A-Za-z0-9+_./=-]{8,}))"
 )
 FORBIDDEN = re.compile(
     r"(?i)(?:^|/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.git(?:/.*)?|id_(?:rsa|ed25519).*|"
+    r"\.(?:ssh|aws|gnupg)(?:/.*)?|\.envrc|\.pypirc|\.git-credentials|(?:auth|secrets)\.json|"
     r"credentials(?:\..*)?|.*\.(?:p12|pfx|p8|pem|key|mobileprovision|provisionprofile|"
     r"keychain(?:-db)?|jks|keystore|log|zip|dmg))$"
 )
@@ -49,14 +51,18 @@ FORBIDDEN = re.compile(
 
 def scan(name, data):
     if SENSITIVE.search(data) or (b"\0" in data and SENSITIVE.search(data.replace(b"\0", b""))):
-        raise ValueError(f"疑似凭据，请在本机复核文件 {name}")
+        raise ValueError(f"疑似凭据或个人路径，请在本机复核文件 {name}")
+
+
+def is_link(path):
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
 
 
 def regular(root, name):
     path = root
     for part in PurePosixPath(name).parts:
         path = path / part
-        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        if is_link(path):
             raise ValueError(f"不允许符号链接 {name}")
     if not path.is_file():
         raise ValueError(f"缺少文件 {name}")
@@ -143,20 +149,39 @@ def stage_mac(dest, root=ROOT):
         (dest / name).write_bytes(data)
 
 
+def write_archive(archive, files):
+    # Fixed order, time and modes. No original owner, extra fields or comments.
+    with ZipFile(archive, "w") as z:
+        for name, data, executable in files:
+            entry = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
+            z.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+
+
+def package_windows(archive, base):
+    write_archive(archive, ((name, regular(base, name).read_bytes(), name == "Cat/Cat.exe")
+                            for name in sorted(WINDOWS)))
+    verify_zip(archive, WINDOWS, base)
+
+
 def verify_zip(archive, expected, base=None):
     directories = {str(p) + "/" for name in expected for p in PurePosixPath(name).parents if p.parts}
     allowed = expected | directories
     if base is not None:
         # The installer consumes the extracted directory recursively.
         # Reject stale files there even if the input archive itself is clean.
-        for top in {name.split("/")[0] for name in expected}:
-            payload = base / top
-            for path in [payload, *payload.rglob("*")]:
-                name = path.relative_to(base).as_posix()
-                if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
-                    raise ValueError("解压目录中含链接")
-                if (name + "/" if path.is_dir() else name) not in allowed:
-                    raise ValueError("解压目录含未授权文件")
+        pending = [base / top for top in {name.split("/")[0] for name in expected}]
+        while pending:
+            path = pending.pop()
+            if is_link(path):
+                raise ValueError("解压目录中含链接")
+            name = path.relative_to(base).as_posix()
+            directory = path.is_dir()
+            if (name + "/" if directory else name) not in allowed:
+                raise ValueError("解压目录含未授权文件")
+            if directory:
+                pending.extend(path.iterdir())
     with ZipFile(archive) as z:
         seen = set()
         for entry in z.infolist():
@@ -179,7 +204,7 @@ def verify_zip(archive, expected, base=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["sources", "inputs", "stage-mac", "mac", "windows"])
+    parser.add_argument("mode", choices=["sources", "inputs", "stage-mac", "mac", "windows", "package-windows"])
     parser.add_argument("paths", nargs="*", type=Path)
     args = parser.parse_args()
     if args.mode == "sources":
@@ -189,6 +214,8 @@ def main():
             print(name)
     elif args.mode == "stage-mac":
         stage_mac(*args.paths)
+    elif args.mode == "package-windows":
+        package_windows(*args.paths)
     else:
         archive, *base = args.paths
         expected = MAC if args.mode == "mac" else WINDOWS
