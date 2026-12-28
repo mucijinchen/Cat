@@ -15,7 +15,7 @@ MODULES = {f"lib/{name}.js" for name in
 MODULES.update({"animals/cats.js", "animals/mouse.js", "animals/spiders.js", "coats.js"})
 SHARED = MODULES | {"desktop.js", "mixer.js", "yarn.js"}
 MAC_RESOURCES = {"CatCursor/" + name for name in SHARED | {"index.html"}}
-MAC_RESOURCES.update({"Cat.icns", "CatCursor-LICENSE.txt", "THIRD-PARTY.md"})
+MAC_RESOURCES.update({"Cat.icns", "CatCursor-LICENSE.txt"})
 MAC_RESOURCES.update(name + ".js" for name in
                      "paws bridge desktopUI spinPreview play classic sheet measure".split())
 MAC = {"Cat.app/Contents/Resources/" + name for name in MAC_RESOURCES}
@@ -29,7 +29,7 @@ WEB.update(name + ".js" for name in
 WINDOWS = {"Cat/web/" + name for name in WEB}
 WINDOWS.update({"Cat/" + name for name in (
     "Cat.exe", "WebView2Loader.dll", "WebView2-LICENSE.txt", "CatCursor-LICENSE.txt",
-    "THIRD-PARTY.md", "README.md", "Exit Cat.cmd")})
+    "README.md", "Exit Cat.cmd")})
 
 # Fast offline checks for local builds. CI also runs Gitleaks. Never print the match.
 SENSITIVE = re.compile(
@@ -127,7 +127,7 @@ def vendor(root=ROOT):
 def build_inputs(root=ROOT):
     names = source_manifest(regular(root, MANIFEST).read_bytes())
     for name in names:
-        if name.startswith(("Resources/", "Sources/", "Windows/", "Vendor/")) or name == "THIRD-PARTY.md":
+        if name.startswith(("Resources/", "Sources/", "Windows/", "Vendor/")):
             scan(name, regular(root, name).read_bytes())
     list(vendor(root))
     return [name for name in names if name.startswith("Sources/") and name.endswith(".swift")]
@@ -143,7 +143,7 @@ def stage_mac(dest, root=ROOT):
         if name.removeprefix("CatCursor/") in MODULES:
             continue
         src = {"CatCursor/yarn.js": "Vendor/CatCursor/Resources/yarn.js",
-               "THIRD-PARTY.md": "THIRD-PARTY.md"}.get(name, "Resources/" + Path(name).name)
+               "CatCursor-LICENSE.txt": "Vendor/CatCursor/LICENSE"}.get(name, "Resources/" + Path(name).name)
         data = regular(root, src).read_bytes()
         scan(src, data)
         (dest / name).write_bytes(data)

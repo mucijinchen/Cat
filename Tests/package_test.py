@@ -97,13 +97,14 @@ class Packages(unittest.TestCase):
     def test_macos_resources_have_exact_members_and_hashes(self):
         for folder in ["Resources", "Vendor"]:
             shutil.copytree(ROOT / folder, self.root / folder)
-        shutil.copyfile(ROOT / "THIRD-PARTY.md", self.root / "THIRD-PARTY.md")
         self.write("Vendor/Original/lib/.env.local")
         self.write("Vendor/Original/animals/notes.txt")
         out = self.work / "out"
         guard.stage_mac(out, self.root)
         names = {f.relative_to(out).as_posix() for f in out.rglob("*") if f.is_file()}
         self.assertEqual(names, guard.MAC_RESOURCES)
+        self.assertEqual((out / "CatCursor-LICENSE.txt").read_bytes(),
+                         (ROOT / "Vendor/CatCursor/LICENSE").read_bytes())
         for name, data in guard.vendor(self.root):
             self.assertEqual((out / "CatCursor" / name).read_bytes(), data)
         self.write("Vendor/Original/lib/rig.js", b"changed")

@@ -51,7 +51,6 @@ const html=read('Resources/index.html').replace(' worker-src blob:;', '').replac
 for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','classic','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
-copy('THIRD-PARTY.md',path.join(root,'THIRD-PARTY.md'));
 copy('Windows/README.md',path.join(root,'README.md'));
 save(path.join(cache,'cat.res'),resources(fs.readFileSync('Windows/icon.png'),version));
 // Check the files needed to boot before creating a tray icon or an overlay.

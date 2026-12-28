@@ -26,7 +26,6 @@ cp .build/Cat-universal "$bin.next"
 mv -f "$bin.next" "$bin"
 cat Resources/Info.plist > "$contents/Info.plist"
 
-cmp Vendor/CatCursor/LICENSE Resources/CatCursor-LICENSE.txt
 python3 -B Scripts/package_guard.py stage-mac "$contents/Resources"
 plutil -lint "$contents/Info.plist"
 if [[ -n "${CAT_SIGN_ID:-}" ]]; then
