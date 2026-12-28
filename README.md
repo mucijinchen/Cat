@@ -30,4 +30,4 @@
 
 在「设置」里打开「输入文字时让开」，指针变成文本光标时，宠物就会淡出。
 
-[互动与设置](Docs/Guide.md#和宠物互动) · [常见问题](Docs/Guide.md#常见问题) · [反馈问题](https://github.com/mucijinchen/Cat/issues) · [构建与测试](Docs/Development.md) · [第三方声明](THIRD-PARTY.md)
+[互动与设置](Docs/Guide.md#和宠物互动) · [常见问题](Docs/Guide.md#常见问题) · [反馈问题](https://github.com/mucijinchen/Cat/issues) · [构建与测试](Docs/Development.md)
