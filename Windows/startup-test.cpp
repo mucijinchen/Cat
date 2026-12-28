@@ -1,6 +1,6 @@
 #include "startup.h"
-#include <cassert>
-#include <cstdio>
+#include <assert.h>
+#include <stdio.h>
 using E=LoginEntry;
 using S=LoginState;
 struct FakeRegistry {
