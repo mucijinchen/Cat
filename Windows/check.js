@@ -177,23 +177,29 @@
     }
     groups[0].click();
     const rig=inspector.contentWindow.CatRig,draw=rig.draw,origins=[];
+    const still=state.reduced||inspector.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    log('Close-up reduced motion='+still);
     rig.draw=function(g,p,o){
-     if(g.canvas.id==='hero')origins.push([o.x,o.y]);
+     if(g.canvas===hero)origins.push([o.x,o.y,o.scale]);
      return draw(g,p,o);
     };
     try{
      const control=classic.querySelector('#avoidText'),initial=control.checked;
-     await until(()=>origins.length>0);
+     // Reduced motion paints on demand. Measure each actual settings
+     // round trip instead of waiting for an idle animation to tick.
      for(const on of [!initial,initial]){
+      const before=origins.length;
       control.dispatchEvent(new PointerEvent('pointermove',{clientX:700,clientY:300,bubbles:true}));
       control.click();
-      await until(()=>state.avoidText===on);
+      await until(()=>state.avoidText===on&&origins.length>before);
      }
      const slider=classic.getElementById('size'),track=slider.getBoundingClientRect();
+     const base=origins.at(-1)[2];
      for(const size of [30,105,48]){
       const frames=origins.length;
+      const expected=base*(.7+.3*(size-30)/75)/(.7+.3*(48-30)/75);
       slider.value=size;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
-      await until(()=>state.size===size&&origins.length>frames+2);
+      await until(()=>state.size===size&&origins.length>=frames+(still?1:3)&&Math.abs(origins.at(-1)[2]-expected)<.01);
       const r=slider.getBoundingClientRect();
       if(track.x!==r.x||track.width!==r.width||track.y!==r.y)throw Error('Size track shifted');
      }
