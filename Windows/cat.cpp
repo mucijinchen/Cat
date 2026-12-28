@@ -908,19 +908,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   return PostMessageW(other,OPEN,0,0)?0:1;
  }
  StringCchCopyW(path,MAX_PATH,exe);PathRemoveFileSpecW(path);
- for(auto file:requiredFiles){
+ for(const auto& file:requiredFiles){
   WCHAR full[MAX_PATH];
   WIN32_FILE_ATTRIBUTE_DATA info{};
-  if(!PathCombineW(full,path,file.name)||!GetFileAttributesExW(full,GetFileExInfoStandard,&info)||
-     (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||info.nFileSizeHigh||info.nFileSizeLow!=file.size){
-   if(testing){report(L"FAIL incomplete package");report(file.name);}
+  PCWSTR problem;
+  PCWSTR advice=L"请重新运行安装程序修复，或将整个便携包解压到新文件夹。";
+  if(!PathCombineW(full,path,file.name)){
+   problem=L"无法定位运行文件";
+   advice=L"请将 Cat 解压到较短的目录。";
+  }else if(!GetFileAttributesExW(full,GetFileExInfoStandard,&info)){
+   const DWORD code=GetLastError();
+   if(code==ERROR_FILE_NOT_FOUND||code==ERROR_PATH_NOT_FOUND)problem=L"缺少运行文件";
    else{
-    WCHAR error[512];
-    StringCchPrintfW(error,ARRAYSIZE(error),L"缺少文件或版本不匹配：%s\n请将整个 Cat 压缩包解压到新目录，再打开 Cat.exe。",file.name);
-    MessageBoxW(nullptr,error,L"Cat",MB_ICONERROR);
+    problem=L"无法读取文件信息";
+    advice=L"请检查文件是否可访问，以及当前账户是否有读取权限。";
    }
-   return 3;
+  }else if(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)problem=L"运行文件被同名文件夹替代";
+  else if(info.nFileSizeHigh||info.nFileSizeLow!=file.size)problem=L"运行文件大小不符";
+  else continue;
+  if(testing){report(L"FAIL incomplete package");report(file.name);}
+  else{
+   WCHAR error[512];
+   StringCchPrintfW(error,ARRAYSIZE(error),L"%s：%s\n%s",problem,file.name,advice);
+   MessageBoxW(nullptr,error,L"Cat",MB_ICONERROR);
   }
+  return 3;
  }
  wchar_t loader[MAX_PATH];PathCombineW(loader,path,L"WebView2Loader.dll");PathAppendW(path,L"web");
  if(testing){

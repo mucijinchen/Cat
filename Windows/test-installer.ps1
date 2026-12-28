@@ -11,7 +11,7 @@ if (-not $IsWindows -or -not [Environment]::Is64BitProcess -or $env:GITHUB_ACTIO
 $Installer = (Resolve-Path -LiteralPath $Installer).ProviderPath
 $Payload = (Resolve-Path -LiteralPath $Payload).ProviderPath
 $files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force)
-if ($files.Count -ne 40) { throw "Expected 40 release files, found $($files.Count)" }
+if ($files.Count -ne 39) { throw "Expected 39 release files, found $($files.Count)" }
 foreach ($name in 'CatCursor-LICENSE.txt', 'WebView2-LICENSE.txt') {
     if (-not (Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "Missing $name" }
 }

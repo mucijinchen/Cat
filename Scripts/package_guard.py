@@ -23,7 +23,7 @@ MAC.update({"Cat.app/Contents/" + item for item in
             ("Info.plist", "MacOS/Cat", "_CodeSignature/CodeResources")})
 # stapler can add a separate ticket beside the code signature.
 TICKET = "Cat.app/Contents/CodeResources"
-WEB = SHARED | {"icon.png", "desktop.html", "scene.html", "studio.html", "studio.css"}
+WEB = SHARED | {"desktop.html", "scene.html", "studio.html", "studio.css"}
 WEB.update(name + ".js" for name in
            "studio scene desktop-client runtime pcm host check model paws bridge desktopUI play classic sheet".split())
 WINDOWS = {"Cat/web/" + name for name in WEB}

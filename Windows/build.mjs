@@ -28,7 +28,14 @@ fs.rmSync(root,{recursive:true,force:true});fs.mkdirSync(target,{recursive:true}
 copy(path.join(cache,'build/native/x64/WebView2Loader.dll'),path.join(root,'WebView2Loader.dll'));
 copy(path.join(cache,'LICENSE.txt'),path.join(root,'WebView2-LICENSE.txt'));
 import {resources} from './resources.mjs';
-for(const n of ['icon.png','studio.html','studio.js','studio.css','scene.js','desktop-client.js','runtime.js','pcm.js','host.js','check.js'])
+// The window and the native tray use the same PNG. Keep it independent of
+// loose files in web/, including stale icons left by an older installation.
+const icon=fs.readFileSync('Windows/icon.png');
+const studio=read('Windows/studio.html');
+const iconSrc='src="icon.png"';
+assert.equal(studio.split(iconSrc).length,2,'Expected one studio icon');
+save(path.join(target,'studio.html'),studio.replace(iconSrc,'src="data:image/png;base64,'+icon.toString('base64')+'"'));
+for(const n of ['studio.js','studio.css','scene.js','desktop-client.js','runtime.js','pcm.js','host.js','check.js'])
  copy('Windows/'+n,path.join(target,n));
 const animals=[...read('Sources/PetModel.swift').matchAll(/PetModel\(title:"([^"]+)",scale:([.\d]+),variants:\[([^\]]+)\]/g)].map(([,name,k,list])=>({
  name,scale:Number(k),variants:[...list.matchAll(/\("([^"]+)","([^"]+)"\)/g)].map(([,id,title])=>({id,title}))
@@ -52,7 +59,7 @@ for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));
-save(path.join(cache,'cat.res'),resources(fs.readFileSync('Windows/icon.png'),version));
+save(path.join(cache,'cat.res'),resources(icon,version));
 // Check the files needed to boot before creating a tray icon or an overlay.
 // Paths are relative to Cat.exe, never to the caller's working directory.
 const runtimeFiles=['WebView2Loader.dll',...fs.readdirSync(target,{recursive:true})

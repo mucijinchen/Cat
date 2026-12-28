@@ -153,20 +153,35 @@ jobs:
           $version = (Get-Item unpacked/Cat/Cat.exe).VersionInfo.ProductVersion
           if (!(Select-String -LiteralPath unpacked/Cat/web/model.js -SimpleMatch ('window.CatVersion="' + $version + '";'))) { throw 'Native and UI versions do not match' }
           if (Test-Path unpacked/Cat/StallTest.exe) { throw 'Test-only binary in release' }
-          foreach ($asset in 'model.js','paws.js') {
+          foreach ($asset in 'model.js','paws.js','studio.html') {
             $folder = "incomplete-$asset"
             Copy-Item -LiteralPath unpacked/Cat -Destination $folder -Recurse
-            Rename-Item -LiteralPath "$folder/web/$asset" -NewName "$asset.missing"
+            if ($asset -eq 'studio.html') {
+              Set-Content -LiteralPath "$folder/web/$asset" -Value '<html>'
+            } else {
+              Rename-Item -LiteralPath "$folder/web/$asset" -NewName "$asset.missing"
+            }
             $bad = Start-Process -FilePath "$PWD/$folder/Cat.exe" -WorkingDirectory "$PWD/$folder" -ArgumentList '--self-check' -PassThru
             if (!$bad.WaitForExit(8000)) { $bad.Kill(); throw 'Incomplete app stayed running' }
-            if ($bad.ExitCode -ne 3 -or !(Select-String -Path "$folder/selfcheck.txt" -SimpleMatch $asset)) { throw "Missing $asset was not diagnosed" }
-            Write-Output "PASS missing $asset refused before overlay startup"
+            if ($bad.ExitCode -ne 3 -or !(Select-String -Path "$folder/selfcheck.txt" -SimpleMatch $asset)) { throw "Incomplete $asset was not diagnosed" }
+            Write-Output "PASS incomplete $asset refused before overlay startup"
           }
-          $p = Start-Process -FilePath "$PWD/unpacked/Cat/Cat.exe" -WorkingDirectory "$PWD" -ArgumentList '--self-check' -PassThru
-          if (!$p.WaitForExit(75000)) { $p.Kill(); throw "Cat self-check timeout" }
-          if (Test-Path selfcheck.txt) { Get-Content selfcheck.txt }
-          if (!(Select-String -Path selfcheck.txt -Pattern 'startup bitmap=.*aligned=1')) { throw 'Startup pixels were not checked' }
-          if ($p.ExitCode -ne 0 -or !(Test-Path selfcheck.txt) -or !(Select-String -Path selfcheck.txt -Pattern '^PASS$')) { throw "Cat self-check failed" }
+          if (Test-Path -LiteralPath unpacked/Cat/web/icon.png) { throw 'Unexpected loose studio icon' }
+          foreach ($case in 'clean', 'stale-icon') {
+            $folder = "$PWD/unpacked/Cat"
+            if ($case -eq 'stale-icon') {
+              $folder = "$PWD/stale-icon"
+              Copy-Item -LiteralPath unpacked/Cat -Destination $folder -Recurse
+              Set-Content -LiteralPath "$folder/web/icon.png" -Value 'not a PNG'
+            }
+            $p = Start-Process -FilePath "$folder/Cat.exe" -WorkingDirectory "$PWD" -ArgumentList '--self-check' -PassThru
+            if (!$p.WaitForExit(75000)) { $p.Kill(); throw "Cat self-check timeout ($case)" }
+            Get-Content selfcheck.txt
+            if ($p.ExitCode -ne 0 -or !(Select-String -Path selfcheck.txt -Pattern '^PASS$')) { throw "Cat self-check failed ($case)" }
+            if (!(Select-String -Path selfcheck.txt -Pattern 'startup bitmap=.*aligned=1')) { throw 'Startup pixels were not checked' }
+            if (!(Select-String -Path selfcheck.txt -SimpleMatch 'Embedded studio icon OK')) { throw "Icon check failed ($case)" }
+            Write-Output "PASS embedded studio icon ($case)"
+          }
       - name: Verify background clicks, independent quit and hung pump recovery
         shell: pwsh
         run: |

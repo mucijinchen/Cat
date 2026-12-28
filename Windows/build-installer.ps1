@@ -9,14 +9,14 @@ python -B "$root/Scripts/package_guard.py" windows $zip
 if ($LASTEXITCODE) { throw 'Unexpected portable ZIP contents' }
 Expand-Archive -LiteralPath $zip -DestinationPath $stage
 $payload = Join-Path $stage 'Cat'
-foreach ($file in 'Cat.exe', 'web\icon.png', 'WebView2Loader.dll', 'web\model.js', 'web\paws.js', 'Exit Cat.cmd') {
+foreach ($file in 'Cat.exe', 'web\studio.html', 'WebView2Loader.dll', 'web\model.js', 'web\paws.js', 'Exit Cat.cmd') {
     if (!(Test-Path -LiteralPath (Join-Path $payload $file) -PathType Leaf)) { throw "Missing $file" }
 }
 if (Test-Path -LiteralPath "$payload\StallTest.exe") { throw 'Unexpected test binary' }
 
-# Reuse the app's PNG at multiple Windows shell icon sizes.
+# Use the same build input as Cat.exe and the embedded studio icon.
 Add-Type -AssemblyName System.Drawing
-$icon = [Drawing.Bitmap]::new("$payload\web\icon.png")
+$icon = [Drawing.Bitmap]::new("$PSScriptRoot\icon.png")
 $sizes = @(16, 24, 32, 48, 64, 128, 256)
 $writer = [IO.BinaryWriter]::new([IO.File]::Create("$stage\Cat.ico"))
 try {

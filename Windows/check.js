@@ -116,6 +116,11 @@
     log('WinMM nonzero PCM packets: roll='+loops+' voice='+hits);
     log('43 decoded, volume up/down OK, muted='+sound.diagnostics().muted);
    }else{
+    const icon=document.querySelector('.brand img');
+    await icon.decode();
+    if(!icon.currentSrc.startsWith('data:image/png;base64,')||!icon.naturalWidth||!icon.naturalHeight)
+     throw Error('Invalid embedded studio icon');
+    log('Embedded studio icon OK');
     await wait(16000);
     const pixels=()=>{
      const c=scene.contentDocument?.querySelector('canvas');
