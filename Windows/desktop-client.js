@@ -1,15 +1,23 @@
 (()=>{
- let state;
+ let state,overControls=false;
+ function apply(){
+   if(state)desktopOptions(overControls?{...state,mark:'system',replaceArrow:false}:state);
+ }
  catHost.receive(m=>{
    if(m.stop){window.muciBusy(false);muciStop();if(!m.state)sound.set(false)}
    // stopCat clears the old viewport. Install the target dimensions after
    // that reset and before the host's first pointer sample starts the RAF.
    if(m.viewport)window.muciExpectedViewport=m.viewport;
+   if('controls' in m){
+     overControls=m.controls;
+     document.documentElement.style.visibility=overControls?'hidden':'';
+     apply();
+   }
    if(m.state){
      state=m.state; window.muciScale=state.scale;
-     desktopOptions(state);
+     apply();
    }
-   if(m.input){
+   if(m.input&&!overControls){
      const [x,y,a,dx,dy]=m.input;
      input(x,y,state.coat,state.scale,a,dx,dy);
    }

@@ -150,6 +150,13 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         studio?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
     }
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === studio else { return }
+        model.insideControls = window.contentView?.frame.contains(window.mouseLocationOutsideOfEventStream) == true
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        if notification.object as? NSWindow === studio { model.insideControls = false }
+    }
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === studio else { return }
         // Let the outgoing WebView release focus before resuming the desktop.
@@ -157,6 +164,9 @@ final class CatApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDel
         model.lab = nil
         model.labWindow = nil
         model.insideLab = false
+        model.insideInspector = false
+        model.insideControls = false
+        model.closeUp = false
         NSCursor.arrow.set()
         studio = nil
     }

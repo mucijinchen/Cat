@@ -63,7 +63,9 @@ struct CatConfig: Codable, Equatable {
     var black = false
     var outlineBlack = false
     var variant: String?
-    var size: CGFloat = 48
+    static let defaultSize: CGFloat = 48
+    var size = CatConfig.defaultSize
+    var sizeLabel: String { "\(Int((size * 100 / Self.defaultSize).rounded()))%" }
     var distance: CGFloat = 9
     var speed: CGFloat = 1
     var chase = false

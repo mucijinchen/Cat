@@ -7,7 +7,7 @@
     const pads = ['legFL', 'legFR', 'legBL', 'legBR'];
     const strikes = {pawLeft: ['legFL'], pawRight: ['legFR'], pawBoth: pads.slice(0, 2),
                      stretch: pads.slice(0, 2)};
-    let coat, scale, guides, debug, press, strike, dragging, chase, latest, pending;
+    let coat, scale, configuredSize, guides, debug, press, strike, dragging, chase, latest, pending;
     let previousState, sample, previousBall, previousFeet, reportBelow = false;
     // An idle studio window must not start a second set of sleep loops.
     let settingsCache, audible=false;
@@ -31,11 +31,24 @@
         ink.setTransform(d, 0, 0, d, 0, 0);
     }
 
+    // Use the rig's own scale for the mechanism view. This keeps the body,
+    // contacts and hit targets in the same coordinates at every pixel ratio.
+    // Leave room for a raised tail, the foot readout and the path legend.
+    function sceneScale() {
+        if (!guides || innerWidth <= 0 || innerHeight <= 0) return configuredSize;
+        return Math.min(configuredSize * 2.5, innerWidth / 360, innerHeight / 250, 2.1);
+    }
+
     function resize() {
         // Minimized and detached WebViews can briefly report zero size.
         // Feeding that into bounds() permanently moves the toy to a corner.
         if (innerWidth <= 0 || innerHeight <= 0) return;
         syncPointerBounds();
+        const nextScale = sceneScale();
+        if (guides && scale !== nextScale) {
+            scale = nextScale;
+            if (cat) applyImmediateScale(scaleGoal = scale);
+        }
         yarn?.bounds(0, innerWidth, 0, innerHeight, scale, false);
         previousBall = null;
         syncGuidePixels();
@@ -43,10 +56,46 @@
     }
     window.addEventListener('resize', resize);
 
+    // The desktop rig scales about its input hotspot. In the playground
+    // this is a stale pointer, often several dozen pixels from a sleeping
+    // pet. Anchor the rendered feet until the next real interaction. Keep
+    // controller coordinates, physics, gesture history and yarn untouched.
+    let anchor, offset, resumeAt;
+    function alignBody(p) {
+        if (anchor) {
+            offset = {x:anchor.x-p.x, y:anchor.y-p.y};
+            anchor = null;
+            resumeAt = null;
+        }
+        if (!offset) return;
+        const t = resumeAt == null ? 0 : Math.min(1,(performance.now()-resumeAt)/115);
+        if (t >= 1 || held || p.grip) { offset = null; return }
+        const k = 1-t*t*(3-2*t);
+        p.x += offset.x*k;
+        p.y += offset.y*k;
+        if (resumeAt == null) {
+            p.hotspot = {x:p.hotspot.x+offset.x, y:p.hotspot.y+offset.y};
+        }
+    }
+    // Stable rig-space margins across poses. Project the body and its guides
+    // together without moving the real pointer, strike target or controller.
+    const topRoom = 116, footRoom = 44, sideRoom = 105;
+    function align(p) {
+        alignBody(p);
+        if (!guides) return;
+        const dx = sideRoom * p.scale;
+        p.x = Math.max(dx, Math.min(innerWidth - dx, p.x));
+        p.y = Math.max(topRoom * p.scale, Math.min(innerHeight - 36 - footRoom * p.scale, p.y));
+    }
+    function resumeFollow() {
+        anchor = null;
+        if (offset && resumeAt == null) resumeAt = performance.now();
+    }
     function configure(color, size, layers, settings) {
         coat = color;
-        scale = size;
+        configuredSize = size;
         guides = layers;
+        scale = sceneScale();
         debug = !guides && settings.debug;
         settingsCache=settings;
         muciSettings({...settings,audio:settings.audio && audible});
@@ -55,7 +104,11 @@
         const old = CatRig.animal;
         CatRig.coat = coat;
         CatClips.animal = CatRig.animal;
-        if(cat && old !== CatRig.animal) place(lastMove.x,lastMove.y,true);
+        const changePet = cat && old !== CatRig.animal;
+        const pin = latest && !held && !press && !dragging && chase == null &&
+            !latest.grip && (changePet || scale !== scaleNow) ? {x:latest.x,y:latest.y} : null;
+        if (changePet) place(lastMove.x,lastMove.y,true);
+        if (pin) anchor = pin;
         // No pointer event is guaranteed after a slider update. Refresh the
         // body scale, canvas allocation and marker together on this frame.
         if (cat) applyImmediateScale(scaleGoal = scale);
@@ -76,6 +129,7 @@
         if (held && yarn) releaseYarn(performance.now(),true);
         const toy = !resetToy && yarn;
         if (cat) stopCat();
+        anchor = offset = resumeAt = null;
         latest = pending = press = strike = chase = null;
         sample = previousState = previousBall = previousFeet = null;
         dragging = reportBelow = false;
@@ -99,6 +153,7 @@
 
     function down(x, y, side) {
         if (sceneSuspended) return;
+        resumeFollow();
         chase = null;
         if (press) release(false);
         press = {x, y, side, since:performance.now(), allowed:window.muciAction('drag')};
@@ -111,6 +166,7 @@
     }
     function move(x, y, drag = false) {
         if (sceneSuspended) return;
+        resumeFollow();
         chase = null;
         input(x, y, coat, scale);
         if (!drag || !press || dragging) return;
@@ -211,11 +267,14 @@
         }
         if (!guides?.joints || now - (previousFeet?.time ?? -Infinity) < 40) return;
         const lift = pads.map(key => feet[key].grounded ? -1 : Math.round(feet[key].lift * 10));
-        const below = p.y < innerHeight * (reportBelow ? .46 : .32);
+        // Move the readout before a tall silhouette reaches it. Hysteresis
+        // keeps the bar on one side while the feet settle around the boundary.
+        const showBelow = p.y - topRoom * p.scale < (reportBelow ? 82 : 62)
+                       && p.y + footRoom * p.scale < innerHeight - 84;
         const code = lift.join(',');
-        if (previousFeet?.code !== code || reportBelow !== below) post({lift, below});
+        if (previousFeet?.code !== code || reportBelow !== showBelow) post({lift, below:showBelow});
         previousFeet = {time: now, code};
-        reportBelow = below;
+        reportBelow = showBelow;
     }
 
     // desktop.js calls this hook once per rendered pose, after CatRig.draw.
@@ -245,7 +304,7 @@
     };
 
     window.muciPlay = {
-        configure, place, down, move, audioFocus,
+        configure, place, down, move, audioFocus, align,
         visible(value) {
             if (!value) {
                 window.muciPlay.cancel();
@@ -261,7 +320,7 @@
             if (!dragging && press?.side === 'left') press = null;
             cat?.pointerLeave(); trail = [];
         },
-        scroll(x, y, dx, dy) { if (sceneSuspended) return; chase = null; input(x, y, coat, scale, 'scroll', dx, dy); },
+        scroll(x, y, dx, dy) { if (sceneSuspended) return; resumeFollow(); chase = null; input(x, y, coat, scale, 'scroll', dx, dy); },
         trigger(action) {
             if (sceneSuspended) return;
             if (!window.muciDemoEnabled(action)) return;

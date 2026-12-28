@@ -12,7 +12,7 @@
  const animals=window.CatModels,{clean,tracker}=window.CatConfig;
  let cfg=clean({},animals),initialized=false,active=false,inside=false,locked=false,toy=false,hardware={},last,holdTimer;
  let audibleVolume=cfg.volume;
- let busy=false,textCursor=false;
+ let busy=false,textCursor=false,overControls=false;
  const avoid=()=>cfg.avoidText && textCursor && !toy && !motion.pressed();
  function syncCursor(){
    if(last){
@@ -50,6 +50,7 @@
  function desktopSound(m){
    if(!active||((!cfg.audio||!cfg.volume)&&m.voice!==-1))return;
    if(last){
+     if(overControls&&m.preview){sound.meow(m.voice);return}
      if(m.command==='purr')sound.preview();else receive(m);
      return;
    }
@@ -287,6 +288,11 @@
      previewDpr=m.markPreview>=.5&&m.markPreview<=8?m.markPreview:0;
      lastPreview='';previewMark();
    }
+   if(typeof m.controls==='boolean'&&m.controls!==overControls){
+     if(m.controls)cancelPress();
+     overControls=m.controls;
+     receive({controls:overControls});
+   }
    if(m.settings)save(m.settings);
    if(m.command==='defaults'){
      const {size,chase,sensitivity,speed,rest,distance,fullRoll,petting,dragBall,debug}=window.CatConfig.defaults;
@@ -334,6 +340,7 @@
        if(Date.now()<expires)desktopSound(message);
      }
 
+     if(overControls){if(fresh&&toy)receive({toy});return}
      motion.step(last,avoid()?'':a,dx,dy);
      if(a==='left'){
        clearTimeout(holdTimer);

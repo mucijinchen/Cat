@@ -7,6 +7,7 @@
      if(e.source!==parent)return;
      const m=e.data;
      if('blocked' in m)muciClassic.suspend(m.blocked);
+     if(m.layout)muciClassic.layout(m.layout.closeUp,m.layout.showSide,300);
      if(m.animals)models=m.animals;
      if(m.state&&models)muciClassic.configure(m.state,models,notify);
    });
@@ -56,7 +57,7 @@
   }else if(progressTimer==null)progressTimer=setInterval(progress,60);
   muciSheet({width:innerWidth,height:innerHeight,elapsed,endHold:endHold(),playing:active,rate,action:index,direction,black:state.coat,joints:bone,outlineBlack:state.outlineBlack,stripes:state.stripes});
  }
- function reset(){muciPlay.place(innerWidth*.43,innerHeight*.5,true)}
+ function reset(){muciPlay.place(innerWidth*.43,innerHeight*(page==='joints' ? .66 : .5),true)}
  function cancelDrag(){
    const id=capture;
    capture=null;buttonMask=0;

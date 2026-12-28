@@ -27,13 +27,21 @@ extension CatConfig {
               var merged = try? JSONSerialization.jsonObject(with:prior) as? [String:Any] else { return }
         var edit = raw
         if let audio = raw["audio"] { edit["soundEnabled"] = audio }
-        for key in ["size","mark","soundEnabled","avoidText","busyCursor"] {
+        for key in ["size","mark","soundEnabled","avoidText","busyCursor","outlineBlack"] {
             if let value = edit[key] { merged[key] = value }
         }
         for key in ["last","ink","stripes"] {
             guard let value = raw[key] as? [String:Any] else { continue }
             var rows = merged[key] as? [String:Any] ?? [:]
-            rows.merge(value) { _,new in new }
+            rows.merge(value) { current,new in
+                // A checkbox only updates the on/off state. Preserve any
+                // custom ink saved by earlier versions for this coat.
+                if key == "stripes", var stripe = current as? [String:Any], let patch = new as? [String:Any] {
+                    stripe.merge(patch) { _, latest in latest }
+                    return stripe
+                }
+                return new
+            }
             merged[key] = rows
         }
         guard let bytes = try? JSONSerialization.data(withJSONObject:merged),
@@ -52,41 +60,55 @@ extension CatConfig {
     }
 }
 
-struct ClassicPage: NSViewRepresentable {
+struct PetInspector: NSViewRepresentable {
+    static let width: CGFloat = 300
+    final class Coordinator {
+        weak var model: AppModel?
+        var config: CatConfig?
+        var paused: Bool?
+        var layout: String?
+        init(_ model: AppModel) { self.model = model }
+
+        func sync(_ web: CursorWeb, force: Bool = false) {
+            guard let model, web.isReady else { return }
+            let layout = "muciClassic.layout(\(model.closeUp),\(model.showInspector),\(Int(PetInspector.width)))"
+            if force || layout != self.layout {
+                self.layout = layout
+                if !model.closeUp && !model.showInspector { model.insideInspector = false }
+                web.send(layout)
+            }
+            if force || config != model.config || paused != model.paused {
+                config = model.config
+                paused = model.paused
+                web.send(model.config.classicSnapshot(paused:model.paused))
+            }
+        }
+    }
+
     @ObservedObject var model: AppModel
-    func makeCoordinator() -> AppModel { model }
+    func makeCoordinator() -> Coordinator { Coordinator(model) }
     func makeNSView(context: Context) -> CursorWeb {
         let web = CursorWeb(frame:.zero,extra:"classic")
-        web.onReady = { [weak web, weak model] in
-            guard let model else { return }
-            web?.send(model.config.classicSnapshot(paused:model.paused))
+        let coordinator = context.coordinator
+        web.onReady = { [weak web, weak coordinator] in
+            if let web { coordinator?.sync(web, force: true) }
         }
-        web.onMessage = { [weak model, weak web] message in
-            guard let model, let web, model.page == .classic else { return }
+        web.onMessage = { [weak model] message in
+            guard let model, model.page == .playground else { return }
             if message.hasPrefix("edit ") {
                 model.config.classicEdit(String(message.dropFirst(5)))
             } else if message == "inside" || message == "outside" {
-                model.insideLab = message == "inside"
-            } else if message == "eyedropper" && !model.picking {
-                model.picking = true
-                let sampler = NSColorSampler()
-                sampler.show { [weak model, weak web] colour in
-                    model?.picking = false
-                    guard let c = colour?.usingColorSpace(.sRGB) else { web?.send("muciClassic.picked(null)"); return }
-                    let hex = [c.redComponent,c.greenComponent,c.blueComponent].map {
-                        String(format:"%02x",Int((min(1,max(0,$0))*255).rounded()))
-                    }.joined()
-                    web?.send("muciClassic.picked('#\(hex)')")
-                }
+                model.insideInspector = message == "inside" && (model.closeUp || model.showInspector)
             }
         }
         return web
     }
     func updateNSView(_ web: CursorWeb, context: Context) {
-        web.send(model.config.classicSnapshot(paused:model.paused))
+        context.coordinator.sync(web)
     }
-    static func dismantleNSView(_ web: CursorWeb, coordinator: AppModel) {
-        coordinator.insideLab = false
+    static func dismantleNSView(_ web: CursorWeb, coordinator: Coordinator) {
+        coordinator.model?.insideInspector = false
+        web.onReady = nil
         web.onMessage = nil
         web.stopRecovery()
     }

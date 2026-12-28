@@ -4,7 +4,7 @@ const state={...require('./state.cjs').defaults,coat:'black',audio:true,volume:.
 let deliver,route;
 const elements={};
 const blank=()=>({dataset:{},previousElementSibling:{},classList:{toggle(){}},append(){},replaceChildren(){},
- replaceWith(next){elements.scene=next},contentWindow:{postMessage:m=>sent.push(m)}});
+ replaceWith(next){elements[next.id]=next},contentWindow:{postMessage:m=>sent.push(m)}});
 const context=vm.createContext({
  catHost:{send:(...m)=>host.push(m),receive:f=>deliver=f},
  chrome:{webview:{postMessage:v=>host.push(v)}},Option:class {},
@@ -41,6 +41,44 @@ for(let i=0;i<100;i++){
  route(next,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
 }
 console.log('PASS 100 studio page cycles with delayed focus and audio messages');
+// A close-up only pauses the virtual desktop. It keeps both documents,
+// rejects stale frames and separates preference edits from scene messages.
+deliver({page:'play'});
+const live=elements.scene.contentWindow,inspector=elements.inspector.contentWindow,panels=[];
+inspector.postMessage=m=>panels.push(m);
+route(inspector,{loaded:'classic'});
+route(live,{loaded:'play'});
+assert.equal(panels.at(-1).layout.closeUp,false);
+assert.equal(panels.at(-1).layout.showSide,true);
+route(live,{inside:true});
+route(inspector,{inside:true});route(live,{inside:false});
+assert.deepEqual(host.at(-1),['inside',true]);
+route(inspector,{inside:false});
+assert.deepEqual(host.at(-1),['inside',false]);
+for(let index=0;index<60;index++){
+ elements.closeup.onclick();
+ assert.equal(sent.at(-1).blocked,true);
+ assert.equal(panels.at(-1).layout.closeUp,true);
+ const mark=host.length;
+ route(live,{inside:true});route(live,{pcm:'pcm:1:late'});route(live,{edit:{audio:true}});
+ route(inspector,{pcm:'pcm:1:late'});route(inspector,{edit:{coat:'dog'},route:'?old'});
+ assert.equal(host.length,mark);
+ route(inspector,{edit:{coat:'dog'}});assert.deepEqual(host.at(-1),['settings',{coat:'dog'}]);
+ elements.showInspector.onclick();assert.equal(panels.at(-1).layout.showSide,false);
+ deliver({blocked:true});elements.closeup.onclick();
+ assert.equal(sent.at(-1).blocked,true);assert.equal(panels.at(-1).layout.closeUp,false);
+ deliver({blocked:false});assert.equal(sent.at(-1).blocked,false);
+ const hidden=host.length;
+ route(inspector,{edit:{coat:'orange'}});assert.equal(host.length,hidden);
+ elements.showInspector.onclick();
+ assert.equal(elements.scene.contentWindow,live);
+ assert.equal(elements.inspector.contentWindow,inspector);
+}
+deliver({page:'sheet'});deliver({page:'play'});
+const previous=host.length;
+route(inspector,{edit:{coat:'dog'}});route(inspector,{inside:true});
+assert.equal(host.length,previous);
+console.log('PASS 60 close-up cycles, exclusive edit/audio routing and hidden or stale inspector rejection');
 // Action buttons and the volume slider are outside the play iframe.
 {
  const events={},calls=[],timers=new Set();

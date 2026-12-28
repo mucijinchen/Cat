@@ -317,6 +317,7 @@ function paintCat(p) {
     const ox=p.x-p.hotspot.x, oy=p.y-p.hotspot.y;
     const back = Math.min(.4,12*p.scale/(Math.hypot(ox,oy)||1))*(1-(p.grip?.g||0));
     p.x += ox*back; p.y += oy*back;
+    window.muciPlay?.align?.(p);
     // Project to whole device pixels using the DMG overlay camera.
     const k=Math.max(p.scale,scaleGoal)*ratio;
     const width=Math.ceil(250*k), height=Math.ceil(235*k);

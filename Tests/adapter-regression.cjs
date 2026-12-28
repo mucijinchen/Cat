@@ -542,6 +542,32 @@ test('闲置降帧被新输入唤醒，停止时取消定时器',()=>{
  p.step(120);assert.equal(jobs.size,1)
  p.w.muciStop();assert.equal(jobs.size,0)
 })
+test('图鉴首屏能区分三种挥爪、转晕和呼噜，导出与首屏使用同一姿势',()=>{
+ const {w}=page(true)
+ const {names}=w.CatClips
+ const grid={width:890,height:513,direction:5,black:'black',playing:false,rate:1,action:-1,elapsed:0}
+ const poses=[]
+ w.CatRig.draw=(_,pose)=>poses.push(pose)
+ w.muciSheet(grid)
+ const first=poses.splice(0)
+ assert.equal(first.length,16)
+ const byName=Object.fromEntries(names.map((n,i)=>[n,first[i]]))
+ assert.equal(new Set(first.map(p=>JSON.stringify(p))).size,16)
+ for(const [n,left,right] of [['pawLeft',true,false],['pawRight',false,true],['pawBoth',true,true]]){
+   assert.equal(byName[n].legFL.y>40,left,n)
+   assert.equal(byName[n].legFR.y>40,right,n)
+ }
+ assert(byName.spinFall.fx.stars>0 && byName.spinFall.eyes.dizzy>0)
+ assert(byName.purr360.fx.hearts>0 && byName.meow.fx.meow>0)
+ w.muciSheet({...grid,playing:true})
+ assert.deepEqual(poses.splice(0),first)
+ w.muciSheet({...grid,elapsed:.18})
+ assert.notDeepEqual(poses.splice(0),first)
+ const surface=w.document.createElement
+ w.document.createElement=()=>({...surface(),toDataURL:()=>'png'})
+ w.muciOverview(names.map(n=>[n,n]))
+ assert.deepEqual(poses.filter((_,i)=>i%2),first)
+})
 test('图鉴逐帧覆盖 16 个动作的 446 帧，8 个单次动作均可停在结束姿势',()=>{
  const {w}=page(true)
  const {names,clips}=w.CatClips
@@ -590,6 +616,51 @@ test('图鉴条纹跟随设置，导出成功或失败均不改变当前品种�
  check()
 })
 // Repeat each gesture with the actual bridge and controller, including cancellation.
+test('动作原理放大不改变试玩场大小，关节、脚掌和指针在缩放和四角移动后仍对齐',()=>{
+ const p=page(true),w=p.w,a=w.muciPlay
+ const layers={joints:true,path:true,targets:true}
+ let body,overlay
+ const draw=w.CatRig.draw,joints=w.muciJoints
+ w.CatRig.draw=(g,pose,opts)=>{
+   const xy=p.main.style.transform.match(/translate3d\(([^p]+)px,([^p]+)px/)
+   body={x:+xy[1]+opts.x,y:+xy[2]+opts.y,scale:opts.scale,pose}
+   return draw(g,pose,opts)
+ }
+ w.muciJoints=(g,pose,opts)=>{
+   overlay={...opts,pose,feet:joints(g,pose,opts)}
+   return overlay.feet
+ }
+ for(const [width,height,dpr] of [[890,489,2],[790,424,1.25],[1080,567,1.75]]){
+   Object.assign(w,{innerWidth:width,innerHeight:height,devicePixelRatio:dpr});p.resize()
+   for(const size of [.4,.64,1.4]){
+     a.configure('black',size,layers,{audio:false})
+     a.place(width*.43,height*.66,true);p.step(3)
+     assert(body.scale>size)
+     if(size===.64)assert.equal(body.scale,1.6)
+     const k=body.scale
+     for(const x of [1,width-1])for(const y of [1,height-1]){
+       a.move(x,y);p.step(44)
+       assert.equal(w.probeHot.x,x);assert.equal(w.probeHot.y,y)
+       assert.equal(body.scale,k);assert.equal(body.scale,overlay.scale)
+       assert.equal(body.pose,overlay.pose)
+       assert(Math.hypot(body.x-overlay.x,body.y-overlay.y)<1e-6)
+       const rig=w.CatRig.solve(body.pose)
+       for(const joint of [rig.earL.tip,rig.earR.tip,rig.head,...rig.tail]){
+         const j=w.CatRig.project(joint),u=body.x+j.x*k,v=body.y+j.y*k
+         assert(u>0&&u<width&&v>0&&v<height)
+       }
+       for(const [leg,foot] of Object.entries(overlay.feet)){
+         const j=w.CatRig.project(rig[leg].foot)
+         assert(Math.hypot(body.x+j.x*k-foot.x,body.y+j.y*k-foot.y)<1e-6)
+       }
+     }
+     a.configure('black',size,{...layers,joints:false},{audio:false})
+     p.step();assert.equal(body.scale,k)
+   }
+ }
+ a.configure('black',.64,null,{audio:false});a.place(300,200,true);p.step()
+ assert.equal(body.scale,.64)
+})
 test('试玩场改大小无需再移动，模型、爪印和画布一起刷新',()=>{
  const p=page(true),a=p.w.muciPlay
  for(const [size,body,mark] of [[.64,320,81],[.4,200,65],[1.4,700,121],[.64,320,81]]){
@@ -926,6 +997,28 @@ test('试玩场持球时调整大小，双爪抓握高度随半径变化',()=>{
  assert(Math.abs(before*2-p.w.gripOffset)<1e-6)
  assert(p.run('held'))
  a.cancel()
+})
+test('试玩场静止和睡眠中连续调节大小固定落点，恢复互动后定位不偏移',()=>{
+ for(const delay of [150,1100]){
+  const p=page(true),a=p.w.muciPlay
+  a.configure('black',.64,null,{audio:false});a.place(320,260,true)
+  p.run('const beforePaint=paintCat;paintCat=p=>{beforePaint(p);window.projection=[p.x,p.y,p.state,p.scale]}')
+  p.step(delay)
+  const [x,y]=p.w.projection
+  if(delay===1100)assert.equal(p.w.projection[2],'sleep')
+  for(const size of [48.75,105,30,51,50,49,48,35,71,37,105]){
+    a.configure('black',size/75,null,{audio:false})
+    p.step(3)
+    const [cx,cy,,k]=p.w.projection
+    assert(Math.hypot(cx-x,cy-y)<.001,'stationary scale drift')
+    assert.equal(k,size/75)
+  }
+  a.move(470,290);p.step(30)
+  assert.equal(p.w.probeHot.x,470);assert.equal(p.w.probeHot.y,290)
+  assert(Math.hypot(p.w.projection[0]-x,p.w.projection[1]-y)>50)
+  a.down(410,275,'left');a.up(410,275);p.step(4)
+  assert.equal(p.w.probeHot.x,410);assert.equal(p.w.probeHot.y,275)
+ }
 })
 console.log('Passed',total-failed,'of',total)
 if(failed) process.exitCode=1

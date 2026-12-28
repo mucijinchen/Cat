@@ -9,6 +9,7 @@ typealias LabState<Value> = SwiftUI.State<Value>
 class LabDisplayView: NSView {
     private var frameClock: FrameClock?
     private var requestedFPS = 60
+    var covered = false { didSet { if oldValue != covered { updateVisibility() } } }
     private weak var observedWindow: NSWindow?
     private(set) var hasInteractionFocus = false
     private(set) var isDisplaying = false
@@ -73,7 +74,7 @@ class LabDisplayView: NSView {
     private func updateVisibility() {
         guard let observedWindow else { return }
         guard observedWindow.occlusionState.contains(.visible), !observedWindow.isMiniaturized,
-              !isHiddenOrHasHiddenAncestor else {
+              !covered, !isHiddenOrHasHiddenAncestor else {
             suspend()
             return
         }
@@ -184,6 +185,7 @@ private struct LabSurface: NSViewRepresentable {
         return scene
     }
     func updateNSView(_ scene: LabCanvas, context: Context) {
+        scene.covered = guides == nil && model.closeUp
         scene.configure(guides: guides, immersive: immersive && !model.paused)
     }
     static func dismantleNSView(_ scene: LabCanvas, coordinator: ()) {
@@ -195,20 +197,22 @@ private struct DemoButton: View {
     let item: LabDemo
     let active: Bool
     let available: Bool
+    let compact: Bool
     let run: () -> Void
     @LabState private var hover = false
 
     var body: some View {
         Button(action: run) {
-            HStack(spacing: 7) {
+            let stack = compact ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 7))
+            stack {
                 Image(systemName: item.symbol)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Color(nsColor: LabInk.orange))
                     .frame(width: 18)
-                Text(item.title).font(.system(size: 13, weight: .medium))
+                Text(item.title).font(.system(size: compact ? 12 : 13, weight: .medium))
                     .lineLimit(1).minimumScaleFactor(0.82)
             }
-            .frame(maxWidth: .infinity).frame(height: 38)
+            .frame(maxWidth: .infinity).frame(height: compact ? 52 : 38)
             .background {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(active ? Color(nsColor: LabInk.orange).opacity(0.15)
@@ -233,7 +237,7 @@ private struct ActionLabel: View {
         HStack(spacing: 7) {
             Circle().fill(Color(nsColor: LabInk.orange)).frame(width: 7, height: 7)
             Text(action.title).font(.system(size: 13, weight: .semibold))
-        }.frame(minWidth: 70, alignment: .leading)
+        }.frame(width: 76, alignment: .leading).lineLimit(1)
     }
 }
 
@@ -243,17 +247,58 @@ struct PlaygroundPage: View {
     @LabState private var immersive = false
     var body: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                ActionLabel(action: session.status.action)
-                Text(session.active?.tip ?? "双击 meow.txt，或拖动毛线球抛给猫咪")
-                    .lineLimit(1).font(.callout).foregroundStyle(.secondary)
-                Spacer()
-                Toggle("只看猫咪", isOn: $immersive).disabled(model.paused)
-                    .help("在试玩场里隐藏箭头，移出画布或暂停桌面即恢复")
-                Button { session.scene?.reset() } label: { Label("复位", systemImage: "arrow.counterclockwise") }
-                Button { LabOverview.save(config: model.config) } label: { Image(systemName: "square.and.arrow.up") }
-                    .help("导出双毛色动作总览")
+            HStack(spacing: 10) {
+                if model.closeUp {
+                    Label("宠物特写", systemImage: "viewfinder").fontWeight(.semibold)
+                    Text("移动指针对视，点地面伸爪，悬停卡片预览动作").lineLimit(1).foregroundStyle(.secondary)
+                } else {
+                    ActionLabel(action: session.status.action)
+                    Text(session.active?.tip ?? "双击 meow.txt，或拖动毛线球")
+                        .lineLimit(1).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if !model.closeUp {
+                    Toggle("只看宠物", isOn: $immersive).disabled(model.paused)
+                        .help("在试玩场里隐藏箭头，移出画布或暂停桌面即恢复")
+                    Button { session.scene?.reset() } label: { Label("复位", systemImage: "arrow.counterclockwise") }
+                    Button { LabOverview.save(config: model.config) } label: { Image(systemName: "square.and.arrow.up") }
+                        .help("导出双毛色动作总览")
+                }
+                Button { model.closeUp.toggle() } label: {
+                    Label(model.closeUp ? "返回桌面" : "宠物特写", systemImage: model.closeUp ? "arrow.backward" : "viewfinder")
+                        .frame(width:78)
+                }
+                Button { model.showInspector.toggle() } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .accessibilityLabel(model.showInspector ? "收起宠物选项" : "展开宠物选项")
+                .help(model.showInspector ? "收起宠物选项" : "展开宠物选项")
             }.frame(height: 28)
+            GeometryReader { geo in
+                let width = geo.size.width - (model.showInspector ? PetInspector.width + 14 : 0)
+                let panelVisible = model.closeUp || model.showInspector
+                // Keep both renderers mounted. A close-up covers the desktop
+                // without replacing its virtual files, ball or volume slider.
+                ZStack(alignment: .trailing) {
+                    desktop(compact: width < 640)
+                        .frame(width: max(0,width), height: geo.size.height)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(model.closeUp ? 0 : 1)
+                        .allowsHitTesting(!model.closeUp)
+                        .accessibilityHidden(model.closeUp)
+                    PetInspector(model: model)
+                        .frame(width: model.closeUp ? geo.size.width : PetInspector.width, height: geo.size.height)
+                        .opacity(panelVisible ? 1 : 0)
+                        .allowsHitTesting(panelVisible)
+                        .accessibilityHidden(!panelVisible)
+                }
+            }
+        }
+        .onChange(of: model.paused) { _, paused in if paused { immersive = false } }
+    }
+
+    private func desktop(compact: Bool) -> some View {
+        VStack(spacing: 12) {
             LabSurface(model: model, session: session, guides: nil, immersive: immersive)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -263,7 +308,8 @@ struct PlaygroundPage: View {
                     HStack(spacing: 8) {
                         ForEach(0..<6) { column in
                             let item = LabDemo.allCases[row * 6 + column]
-                            DemoButton(item: item, active: session.active == item, available: item.available(in: model.config)) {
+                            DemoButton(item: item, active: session.active == item,
+                                       available: item.available(in: model.config), compact: compact) {
                                 session.scene?.run(item)
                             }
                         }
@@ -271,7 +317,6 @@ struct PlaygroundPage: View {
                 }
             }
         }
-        .onChange(of: model.paused) { _, paused in if paused { immersive = false } }
     }
 }
 
@@ -320,6 +365,7 @@ struct MechanismPage: View {
                     session.scene?.toggleSlowWalk()
                 } label: {
                     Label(slowWalk ? "停止" : "慢走", systemImage: slowWalk ? "stop.fill" : "play.fill")
+                        .frame(width:52)
                 }.help("用连续的小幅移动演示步态，系统指针停在原处")
                 Button { session.scene?.reset() } label: { Label("复位", systemImage: "arrow.counterclockwise") }
             }.frame(height: 28)

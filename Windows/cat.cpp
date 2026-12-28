@@ -72,6 +72,7 @@ void inside(bool value){
  desk.send(value?L"{\"inside\":true}":L"{\"inside\":false}");
 }
 void deactivateStudio(){
+ desk.send(L"{\"controls\":false}");
  ui.send(L"{\"cancel\":true,\"deactivate\":true}");
  for(int i=0;i<2;i++)if(!owner[i])channels[i].stop();
  inside(false);
@@ -510,6 +511,9 @@ void message(bool main,PCWSTR s){
    wchar_t m[4140];StringCchPrintfW(m,4140,L"{\"settings\":%s}",s+9);desk.send(m);
   }else if(!wcsncmp(s,L"markPreview:",12)&&wcslen(s)<48){
    wchar_t m[80];StringCchPrintfW(m,80,L"{\"markPreview\":%s}",s+12);desk.send(m);
+  }else if(!wcsncmp(s,L"controls:",9)&&!testing){
+   bool over=s[9]=='t'&&desk.ready&&opened&&!locked&&!IsIconic(ui.h)&&GetForegroundWindow()==ui.h;
+   desk.send(over?L"{\"controls\":true}":L"{\"controls\":false}");
   }else if(!wcsncmp(s,L"inside:",7)&&!testing)
     inside(s[7]=='t'&&desk.ready&&opened&&!locked&&!IsIconic(ui.h)&&GetForegroundWindow()==ui.h);
   else if(!wcsncmp(s,L"login:",6)&&!testing){hardware(s[6]=='t');}

@@ -33,11 +33,11 @@ extension CatApp {
                 let result = try? await view.evaluateJavaScript(js)
                 check(result as? Bool == true,label)
             }
-            @MainActor func child<T:NSView>(_ view:NSView?, _:T.Type) -> T? {
+            @MainActor func child<T:NSView>(_ view:NSView?, _:T.Type, matching: (T) -> Bool = { _ in true }) -> T? {
                 guard let view else { return nil }
-                if let hit = view as? T { return hit }
+                if let hit = view as? T, matching(hit) { return hit }
                 for sub in view.subviews {
-                    if let hit = child(sub,T.self) { return hit }
+                    if let hit = child(sub,T.self,matching:matching) { return hit }
                 }
                 return nil
             }
@@ -623,33 +623,18 @@ extension CatApp {
                 self.studio?.contentView?.layoutSubtreeIfNeeded()
                 check(self.studio?.isVisible == true, page.title)
                 if page == .settings { continue }
-                let loaded = await until(seconds: 33) { child(self.studio?.contentView,CursorWeb.self)?.isReady == true }
-                guard loaded, let surface = child(self.studio?.contentView,CursorWeb.self) else {
+                @MainActor func renderer(inspector: Bool = false) -> CursorWeb? {
+                    child(self.studio?.contentView, CursorWeb.self) { ($0.extra == "classic") == inspector }
+                }
+                let loaded = await until(seconds: 33) {
+                    renderer()?.isReady == true && (page != .playground || renderer(inspector:true)?.isReady == true)
+                }
+                guard loaded, let surface = renderer() else {
                     check(false, page.title+" 加载"); continue
                 }
                 await wait(0.38)
                 await test(surface,pixels,page.title+" 猫咪画布有实际像素")
                 await saveCanvas(surface,page.title)
-                if page == .classic {
-                    await test(surface,"document.querySelectorAll('#moves button').length===6 && document.querySelectorAll('#pets button').length===3 && muciClassic.colour('28, 127, 196')==='#1c7fc4'", "经典试玩、悬停卡片和 RGB 色值")
-                    await test(surface,"""
-                    (() => {
-                        if (document.querySelector('#prefs,#read,#load,#replaceArrow') || window.muciClassic.migrate) return false;
-                        const buttons = [...document.querySelectorAll('#groups button')];
-                        for (const group of buttons) {
-                            group.click();
-                            const pets = [...document.querySelectorAll('#pets canvas')];
-                            if (pets.length !== 3 || pets.some(p => !p.width || !p.height ||
-                                Math.abs(p.width/p.height - p.clientWidth/p.clientHeight) > .02)) return false;
-                        }
-                        return buttons.length === 4;
-                    })()
-                    ""","12 张缩略图首帧等比，旧导入入口已移除")
-                    surface.send("document.querySelector('#groups button:nth-child(3)').click(); document.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'))")
-                    await wait(0.25)
-                    await test(surface,"document.querySelector('#groups button:nth-child(3)').getAttribute('aria-pressed')==='true' && "+pixels,"经典蜘蛛组和摇晃预览")
-                    continue
-                }
                 check(surface.hitTest(.zero) == nil,"画布事件透传给原生控件")
                 if page == .sheet {
                     await test(surface,"typeof muciSheet==='function' && canvas.width>600 && CatClips.names.length===16","图鉴实际加载全部 16 个动作")
@@ -741,6 +726,123 @@ extension CatApp {
                         scene.displayVisibilityChanged(true)
                         await wait(0.30)
                         await test(surface,"!sceneSuspended && !held && last>window.hiddenStamp && !!yarn", "试玩恢复后重新绘制并保留球")
+                        guard let panel = renderer(inspector:true) else { check(false, "试玩场缺少宠物选项"); continue }
+                        await test(panel,"document.getElementById('side').clientWidth>260 && !canvas.clientWidth && CatRig.coat==='black'","同屏选择宠物，隐藏特写画布")
+                        await test(panel,"""
+                        (() => {
+                            const slider = document.getElementById('size');
+                            const track = slider.getBoundingClientRect();
+                            for (let x=30; x<=105; x+=0.5) {
+                                slider.value=x;
+                                slider.dispatchEvent(new Event('input'));
+                                const r=slider.getBoundingClientRect();
+                                if (track.x!==r.x || track.width!==r.width || track.y!==r.y) return false;
+                            }
+                            slider.dispatchEvent(new Event('change'));
+                            return document.getElementById('amount').textContent==='219%';
+                        })()
+                        ""","151 个大小读数不挤动滑轨")
+                        let large = await until { model.config.size == 105 }
+                        check(large,"右栏提交最大尺寸")
+                        panel.send("document.getElementById('amount').click()")
+                        let reset = await until { model.config.size == CatConfig.defaultSize }
+                        check(reset && model.config.sizeLabel == "100%","点击百分比恢复默认大小")
+                        let beforeDetails = model.config
+                        await test(panel,"""
+                        (() => {
+                            const q=id=>document.getElementById(id);
+                            const label=q('summary');
+                            if (label.getBoundingClientRect().bottom > q('preset').getBoundingClientRect().top ||
+                                q('summarySize').textContent!=='100%' || q('preset').textContent!=='恢复默认') return false;
+                            window.detailGeometry=()=>[...document.querySelectorAll('#side button, #side input, #summary span')].map(el=>{
+                                const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]
+                            });
+                            window.originalDetailGeometry=JSON.stringify(detailGeometry());
+                            q('stripeOn').click();
+                            q('outlineBlack').click();
+                            return true;
+                        })()
+                        ""","恢复默认上方显示实时摘要")
+                        let toggled = await until {
+                            model.config.stripe(for:"black").on != beforeDetails.stripe(for:"black").on &&
+                            model.config.outlineBlack != beforeDetails.outlineBlack
+                        }
+                        check(toggled, "试玩场条纹和描边可独立切换")
+                        await wait(0.12)
+                        await test(panel,"""
+                        (() => {
+                            const q=id=>document.getElementById(id);
+                            return q('stripeOn').checked===!!CatRig.COATS.black.stripe &&
+                                q('outlineBlack').checked===muciCoatOutline('black') &&
+                                q('summaryStripe').textContent==='条纹'+(q('stripeOn').checked?'开启':'关闭') &&
+                                q('summaryOutline').textContent==='描边'+(q('outlineBlack').checked?'开启':'关闭') &&
+                                JSON.stringify(detailGeometry())===originalDetailGeometry;
+                        })()
+                        ""","外观开关同步画布和摘要，按钮及文字位置稳定")
+                        model.config = beforeDetails
+                        await wait(0.12)
+                        // A hidden panel must never sit over the desktop's right edge.
+                        @MainActor func receivesClick(_ view: NSView, at fraction: CGFloat) -> Bool {
+                            guard let root = self.studio?.contentView else { return false }
+                            let p = CGPoint(x: view.bounds.width * fraction, y: view.bounds.midY)
+                            guard let hit = root.hitTest(view.convert(p, to:root.superview)) else { return false }
+                            return hit === view || hit.isDescendant(of:view)
+                        }
+                        check(receivesClick(scene, at:0.92) && receivesClick(panel, at:0.5),"左右两栏分别接收鼠标事件")
+                        scene.run(.stretch)
+                        await wait(0.25)
+                        await test(surface,"held && !!(window.parkedYarn=yarn) && !!(window.parkedCat=cat)","记录试玩场景")
+                        model.closeUp = true
+                        await wait(0.42)
+                        check(!scene.hasActiveDemo && receivesClick(panel, at:0.3),"特写覆盖试玩区并接管指针")
+                        await test(surface,"sceneSuspended && !held","特写时暂停虚拟桌面并释放拖动")
+                        await test(panel,"canvas.clientWidth>370 && "+pixels,"特写和宠物选项同时显示")
+                        await saveCanvas(panel,"宠物特写")
+                        await test(panel,"document.querySelectorAll('#moves button').length===6 && document.querySelectorAll('#pets button').length===3 && !document.querySelector('#target,#code,#drop,#wheel')", "特写和动作卡片，移除调色控件")
+                        await test(panel,"""
+                        (() => {
+                            if (document.querySelector('#prefs,#read,#load,#replaceArrow') || window.muciClassic.migrate) return false;
+                            const buttons = [...document.querySelectorAll('#groups button')];
+                            for (const group of buttons) {
+                                group.click();
+                                const pets = [...document.querySelectorAll('#pets canvas')];
+                                if (pets.length !== 3 || pets.some(p => !p.width || !p.height ||
+                                    Math.abs(p.width/p.height - p.clientWidth/p.clientHeight) > .02)) return false;
+                            }
+                            return buttons.length === 4;
+                        })()
+                        ""","12 张缩略图首帧等比，旧导入入口已移除")
+                        panel.send("document.querySelector('#groups button:nth-child(3)').click(); document.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'))")
+                        await wait(0.25)
+                        await test(panel,"document.querySelector('#groups button:nth-child(3)').getAttribute('aria-pressed')==='true' && "+pixels,"特写蜘蛛组和摇晃预览")
+                        model.showInspector = false
+                        await wait(0.23)
+                        await test(panel,"!document.getElementById('side').clientWidth && canvas.clientWidth>700","收起选项后放大特写")
+                        model.closeUp = false
+                        await wait(0.3)
+                        await test(surface,"!sceneSuspended && yarn===window.parkedYarn && cat===window.parkedCat && innerWidth>700","返回大桌面保留原宠物和毛线球")
+                        check(receivesClick(scene, at:0.92),"右栏收起后原区域可互动")
+                        model.showInspector = true
+                        await wait(0.3)
+                        await test(panel,"document.querySelector('#groups button:nth-child(3)').getAttribute('aria-pressed')==='true' && !canvas.clientWidth","重新展开保留浏览的宠物组")
+                        panel.send("document.querySelector('#groups button:nth-child(2)').click();document.querySelector('#pets button').click()")
+                        let applied = await until { scene.configuredPet == "dog" }
+                        check(applied,"右栏选宠物同步到试玩场")
+                        await wait(0.1)
+                        await test(panel,"document.getElementById('stripeOn').disabled && document.getElementById('outlineBlack').disabled && document.getElementById('summaryPet').textContent.includes('小狗')", "非短毛猫禁用特殊外观并更新摘要")
+                        await wait(0.25)
+                        await test(surface,"CatRig.coat==='dog' && !!yarn && !held && !sceneSuspended","右栏切换后画布可以继续操作")
+                        if let window = self.studio {
+                            let size = window.contentLayoutRect.size
+                            window.setContentSize(window.contentMinSize)
+                            await wait(0.26)
+                            check(scene.bounds.width >= 460 && scene.bounds.height >= 300 &&
+                                  receivesClick(scene, at:0.8) && receivesClick(panel, at:0.5),"最小窗口保留试玩空间和右栏")
+                            await test(panel,"document.getElementById('side').scrollWidth<=document.getElementById('side').clientWidth","最小窗口的宠物选项不横向溢出")
+                            window.setContentSize(size)
+                            await wait(0.2)
+                        }
+                        model.config.select("black")
                     } else {
                         scene.toggleSlowWalk()
                         await wait(0.65)

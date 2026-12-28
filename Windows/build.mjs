@@ -55,8 +55,11 @@ copy('Vendor/CatCursor/LICENSE',path.join(root,'CatCursor-LICENSE.txt'));
 for(const n of ['desktop','mixer','paws','bridge','desktopUI','play','classic','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
 // WebView2 has no Mac frame deadline worker. Keep its original local-only CSP.
 const html=read('Resources/index.html').replace(' worker-src blob:;', '').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
+// Match the outer studio's color scheme before the first paint. Otherwise
+// Chromium inserts a white backing between a dark host and its clear canvas.
+const scene=html.replace('<style>', '<meta name="color-scheme" content="light dark">\n<style>');
 for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','classic','scene']}))
- save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):html)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
+ save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):scene)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));
 save(path.join(cache,'cat.res'),resources(icon,version));

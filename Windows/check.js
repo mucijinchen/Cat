@@ -145,12 +145,28 @@
       message({index:15,bone:true,rate:.25,step:1});await wait(200);await until(pixels);
      }
     }
-    changePage('classic');
-    await until(()=>ready&&scene.contentDocument?.querySelectorAll('#moves button').length===6&&pixels());
-    const classic=scene.contentDocument, dashboard=scene.contentWindow.muciClassic;
-    if(dashboard.colour('#18c')!=='#1188cc'||dashboard.colour('28,127,196')!=='#1c7fc4')throw Error('Classic inks');
-    if(classic.querySelector('#prefs,#load,#read,#replaceArrow')||dashboard.migrate||dashboard.imported)
-     throw Error('Retired controls still available');
+    await until(()=>inspectorReady&&inspector.contentDocument?.querySelectorAll('#pets button').length===3);
+    const live=scene.contentWindow,classic=inspector.contentDocument,dashboard=inspector.contentWindow.muciClassic;
+    const hero=classic.getElementById('hero');
+    if(hero.clientWidth||!classic.getElementById('side').clientWidth||$('tricks').children.length!==12)
+      throw Error('Missing unified playground controls');
+    $('closeup').click();
+    await until(()=>hero.clientWidth>320&&hero.width>0&&hero.getContext('2d').getImageData(0,0,hero.width,hero.height).data.some(x=>x));
+    if(classic.querySelector('#prefs,#load,#read,#replaceArrow,#target,#wheel,#code,#drop')||dashboard.migrate||dashboard.imported||
+       document.querySelector('#settings #pets,#settings #coat,#settings #stripes'))throw Error('Retired controls still available');
+    const control=id=>classic.getElementById(id);
+    if(control('preset').textContent!=='恢复默认'||control('summary').getBoundingClientRect().bottom>control('preset').getBoundingClientRect().top)
+     throw Error('Missing current settings');
+    const baseline=control('preset').getBoundingClientRect();
+    for(const key of ['stripeOn','outlineBlack']){
+     const toggle=control(key),initial=toggle.checked;
+     for(const expected of [!initial,initial]){
+      toggle.click();
+      await until(()=>(key==='stripeOn'?state.stripes.black.on:state.outlineBlack)===expected&&
+       control(key==='stripeOn'?'summaryStripe':'summaryOutline').textContent.endsWith(expected?'开启':'关闭'));
+      if(control('preset').getBoundingClientRect().top!==baseline.top)throw Error('Details shifted');
+     }
+    }
     const groups=classic.querySelectorAll('#groups button');
     if(groups.length!==4)throw Error('Missing species group');
     for(const group of groups){
@@ -160,7 +176,7 @@
        Math.abs(c.width/c.height-c.clientWidth/c.clientHeight)>.02))throw Error('Distorted pet thumbnail');
     }
     groups[0].click();
-    const rig=scene.contentWindow.CatRig,draw=rig.draw,origins=[];
+    const rig=inspector.contentWindow.CatRig,draw=rig.draw,origins=[];
     rig.draw=function(g,p,o){
      if(g.canvas.id==='hero')origins.push([o.x,o.y]);
      return draw(g,p,o);
@@ -173,6 +189,15 @@
       control.click();
       await until(()=>state.avoidText===on);
      }
+     const slider=classic.getElementById('size'),track=slider.getBoundingClientRect();
+     for(const size of [30,105,48]){
+      const frames=origins.length;
+      slider.value=size;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
+      await until(()=>state.size===size&&origins.length>frames+2);
+      const r=slider.getBoundingClientRect();
+      if(track.x!==r.x||track.width!==r.width||track.y!==r.y)throw Error('Size track shifted');
+     }
+     if(classic.getElementById('amount').textContent!=='100%')throw Error('Expected default size');
      for(const button of classic.querySelectorAll('#moves button')){
       const before=origins.length;
       button.click();
@@ -186,9 +211,18 @@
     classic.querySelector('#moves button:nth-child(4)').dispatchEvent(new Event('pointerenter'));
     await until(()=>classic.querySelector('#moves button:nth-child(4)').getAttribute('aria-pressed')==='true');
     classic.querySelector('#pets button').click();
-    await until(()=>state.coat==='jumping'&&pixels());
+    await until(()=>state.coat==='jumping'&&rig.coat==='jumping');
+    const small=hero.clientWidth;
+    $('showInspector').click();
+    await until(()=>hero.clientWidth>small&&!classic.getElementById('side').clientWidth);
+    $('closeup').click();
+    await until(()=>!hero.clientWidth&&live.CatRig.coat==='jumping'&&pixels());
+    $('showInspector').click();
+    await until(()=>classic.getElementById('side').clientWidth>0&&pixels());
+    if(live!==scene.contentWindow||classic!==inspector.contentDocument)throw Error('Replaced playground during close-up');
+    log('Playground and inspector stayed mounted through close-up and resizing');
     save({coat:'black'});await until(()=>state.coat==='black');
-    log('Classic preview, species, inks OK');
+    log('Classic preview, species, coat details and summary OK');
     changePage('settings');await until(()=>$('settings').offsetWidth>0);
     // Exercise the actual settings -> native -> overlay -> panel round trip.
     // Test preferences are isolated, so the user's choice never changes.

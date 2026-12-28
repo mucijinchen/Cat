@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 import WebKit
 
 enum Page: Int, CaseIterable {
-    case playground, sheet, mechanism, settings, classic
-    var title: String { ["试玩场","动作图鉴","动作原理","设置","经典"][rawValue] }
+    case playground, sheet, mechanism, settings
+    var title: String { ["试玩场","动作图鉴","动作原理","设置"][rawValue] }
 }
 
 final class AppModel: ObservableObject {
@@ -17,9 +17,17 @@ final class AppModel: ObservableObject {
     weak var lab: LabCanvas?
     weak var labWindow: NSWindow?
     weak var desktop: DesktopController?
-    var picking = false { didSet { desktop?.refresh() } }
+
     var insideLab = false { didSet { if oldValue != insideLab { desktop?.refresh() } } }
-    @Published var page: Page = .playground
+    // The preview and the virtual desktop can independently own the pointer.
+    var insideInspector = false { didSet { if oldValue != insideInspector { desktop?.refresh() } } }
+    var insideControls = false { didSet { if oldValue != insideControls { desktop?.refresh() } } }
+    var insideStudio: Bool { insideLab || insideInspector || insideControls }
+    @Published var closeUp = false
+    @Published var showInspector = true
+    @Published var page: Page = .playground {
+        didSet { if page != .playground && closeUp { closeUp = false } }
+    }
     @Published var autoPaused = false {
         didSet { if oldValue && !autoPaused && !paused { sound.resumeReactions() } }
     }
@@ -27,7 +35,7 @@ final class AppModel: ObservableObject {
         didSet {
             if paused {
                 desktop?.hideToy()
-                if insideLab { NSCursor.arrow.set() }
+                if insideStudio { NSCursor.arrow.set() }
             } else if oldValue && !autoPaused {
                 sound.resumeReactions()
             }
@@ -107,15 +115,32 @@ private struct ControlRow: View {
     let range: ClosedRange<CGFloat>
     let step: CGFloat
     let text: String
-    init(_ title: String,_ value: Binding<CGFloat>,_ range: ClosedRange<CGFloat>,_ step: CGFloat,_ text:String) {
+    let reset: (() -> Void)?
+    init(_ title: String,_ value: Binding<CGFloat>,_ range: ClosedRange<CGFloat>,_ step: CGFloat,_ text:String,
+         reset: (() -> Void)? = nil) {
+        self.reset = reset
         self.title = title; self.value = value; self.range = range; self.step = step; self.text = text
     }
     var body: some View {
         HStack(spacing:12) {
             Text(title).frame(width:80,alignment:.leading)
-            Slider(value:value,in:range,step:step).accessibilityLabel(title)
-            Text(text).foregroundStyle(.secondary).monospacedDigit().frame(width:58,alignment:.trailing)
-        }
+            Slider(value:Binding(get:{ value.wrappedValue }, set:{ raw in
+                let next = range.lowerBound + ((raw - range.lowerBound) / step).rounded() * step
+                let clipped = min(range.upperBound,max(range.lowerBound,next))
+                if abs(clipped - value.wrappedValue) > 0.000001 { value.wrappedValue = clipped }
+            }),in:range)
+                .accessibilityLabel(title).accessibilityValue(text)
+                .accessibilityAdjustableAction { direction in
+                    let delta = direction == .increment ? step : -step
+                    value.wrappedValue = min(range.upperBound,max(range.lowerBound,value.wrappedValue + delta))
+                }
+            Group {
+                if let reset {
+                    Button(text, action:reset).buttonStyle(.plain).help("恢复到 100%")
+                        .accessibilityLabel("将宠物大小恢复到 100%")
+                } else { Text(text) }
+            }.foregroundStyle(.secondary).monospacedDigit().lineLimit(1).frame(width:58,alignment:.trailing)
+        }.frame(height:18)
     }
 }
 
@@ -124,8 +149,6 @@ private struct InkPicker: View {
     @Binding var ink: String?
     let fallback: String
     let presets: [(name: String, hex: String)]
-    static let stripes: [(name: String, hex: String)] = [("炭灰","#2B2B2E"),("白色","#F7F4EE"),("棕色","#5B3E2A"),("橙色","#E2711D"),
-                          ("金色","#E2B21D"),("红色","#D63C32"),("蓝色","#1C7FC4"),("粉色","#D94A8C")]
     static let marks: [(name: String, hex: String)] = [("炭灰","#2B2B2E"),("红色","#D63C32"),("橙色","#E2711D"),("芥黄","#B98200"),
                         ("绿色","#2E9150"),("蓝色","#1C7FC4"),("紫色","#7650C9"),("粉色","#D94A8C")]
 
@@ -161,43 +184,6 @@ private struct InkPicker: View {
                     .accessibilityLabel(item.name).accessibilityValue(chosen ? "已选" : "未选")
             }
         }
-    }
-}
-
-private struct AppearanceControls: View {
-    @ObservedObject var model: AppModel
-    // Initial picker swatches match the short-hair tabby colours in coats.js.
-    private static let tabby = ["black":"#414141", "orange":"#C55F14", "cat-grey":"#626B76",
-                                "cat-white":"#B5ADA2", "cat-cream":"#B08D61", "cat-brown":"#5B3E2A"]
-    private func stripeBinding(_ coat: String) -> Binding<CatStripe> {
-        Binding(get: { model.config.stripe(for: coat) }, set: { model.config.stripes[coat] = $0 })
-    }
-    var body: some View {
-        let coat = model.config.choice
-        let pet = model.config.pet
-        Picker("宠物", selection: Binding(get: { model.config.pet.id }, set: { key in
-            guard let target = PetModel.all.first(where: { $0.id == key }) else { return }
-            let id = model.config.choice(for: target)
-            model.config.select(id)
-        })) {
-            ForEach(PetModel.all, id: \.id) { item in Text(item.title).tag(item.id) }
-        }
-        Picker("毛色", selection: Binding(get: { model.config.choice }, set: { model.config.select($0) })) {
-            ForEach(pet.variants, id: \.id) { option in Text(option.title).tag(option.id) }
-        }
-        if let automatic = Self.tabby[coat] {
-            let stripe = stripeBinding(coat)
-            Toggle("为当前毛色显示条纹", isOn: stripe.on)
-            if stripe.wrappedValue.on {
-                InkPicker(title: "条纹颜色", ink: stripe.ink, fallback: automatic,
-                          presets: InkPicker.stripes).id(coat)
-            }
-            Button("恢复当前毛色的默认条纹") { model.config.stripes[coat] = nil }
-                .disabled(model.config.stripes[coat] == nil)
-        }
-        Toggle("黑色短毛猫显示浅色描边", isOn: $model.config.outlineBlack)
-        Text("每种宠物记住上次的毛色，短毛猫的六种毛色可分别设置条纹。")
-            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -240,36 +226,38 @@ private struct MarkControls: View {
     }
 
     var body: some View {
-        let key = model.config.mark.rawValue
+        let system = model.config.mark == .system
+        let key = system ? CursorMark.paw.rawValue : model.config.mark.rawValue
         Picker("光标标记", selection: $model.config.mark) {
             Text("仅系统指针").tag(CursorMark.system)
             Text("爪印").tag(CursorMark.paw)
             Text("圆点").tag(CursorMark.dot)
         }.pickerStyle(.segmented).labelsHidden()
-        if let script = model.config.markerPreviewScript(displayScale:scale) {
-            let request = "\(model.desktopGeneration) " + script
-            let current = preview?.key == request ? preview : nil
-            InkPicker(title: "标记颜色", ink: Binding(get: { model.config.ink[key] },
-                                                  set: { model.config.ink[key] = $0 }),
-                      fallback: current?.match ?? "#2B2B2E", presets: InkPicker.marks).id(key)
-            HStack(spacing: 8) {
-                ForEach([false, true], id: \.self) { dark in
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color(white: dark ? 0.15 : 0.96))
-                        .frame(height: 70)
-                        .overlay {
-                            if let current {
-                                Image(nsImage:current.image).interpolation(.none)
-                            }
-                        }
-                }
+        let script = model.config.markerPreviewScript(displayScale:scale)
+        let request = "\(model.desktopGeneration) " + (script ?? "system")
+        let current = preview?.key == request ? preview : nil
+        InkPicker(title:"标记颜色", ink:Binding(get:{ model.config.ink[key] },
+                                              set:{ model.config.ink[key] = $0 }),
+                  fallback:current?.match ?? "#2B2B2E", presets:InkPicker.marks).id(key)
+            .disabled(system).opacity(system ? 0.45 : 1)
+        HStack(spacing:8) {
+            ForEach([false,true], id:\.self) { dark in
+                RoundedRectangle(cornerRadius:8)
+                    .fill(Color(white:dark ? 0.15 : 0.96))
+                    .frame(height:70)
+                    .overlay {
+                        if system { Image(nsImage:NSCursor.arrow.image) }
+                        else if let current { Image(nsImage:current.image).interpolation(.none) }
+                    }
             }
-            .accessibilityElement(children:.ignore)
-            .accessibilityLabel("深浅底色上的标记实际大小")
-            .task(id:request) { await loadPreview(script, request:request, displayScale:scale) }
-            Text(current == nil ? "等待标记预览" : "实际大小 · 浅色和深色背景")
-                .font(.caption).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("深浅底色上的光标预览")
+        .task(id:request) {
+            if let script { await loadPreview(script,request:request,displayScale:scale) }
+        }
+        Text(system ? "仅系统指针 · 选择爪印或圆点后可调色" : (current == nil ? "等待标记预览" : "实际大小 · 浅色和深色背景"))
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         Toggle("输入文字时让开", isOn:$model.config.avoidText)
         Toggle("跟随系统忙碌光标", isOn:$model.config.busyCursor)
         Text("爪印和圆点会替换普通箭头。输入文字、调整窗口大小时仍显示系统指针。")
@@ -310,86 +298,92 @@ private struct PreferencesPage: View {
             .overlay(RoundedRectangle(cornerRadius:15).stroke(.primary.opacity(0.06)))
     }
     var body: some View {
-        ScrollView {
-            HStack(alignment:.top,spacing:14) {
-                VStack(spacing:14) {
-                    card("跟随方式","cursorarrow.motionlines") {
-                        Picker("模式",selection:$model.config.chase) {
-                            Text("贴近光标").tag(false)
-                            Text("追随").tag(true)
-                        }.pickerStyle(.segmented).labelsHidden()
-                        ControlRow("猫咪大小",$model.config.size,30...105,1,"\(Int(c.size)) pt")
-                        ControlRow("跟随距离",$model.config.distance,0...60,1,"\(Int(c.distance)) pt")
-                        ControlRow("跟随速度",$model.config.speed,0.5...2,0.05,String(format:"%.2f×",c.speed))
-                        ControlRow("摇晃灵敏度",$model.config.sensitivity,0.65...1.7,0.05,String(format:"%.2f×",c.sensitivity))
-                    }
-                    card("宠物外观","pawprint") { AppearanceControls(model: model) }
-                    card("光标标记","cursorarrow") { MarkControls(model: model) }
-                    card("休息与互动","moon.stars") {
-                        if c.enabled(.rest) {
-                            ControlRow("休息时间",Binding(get:{ CGFloat(c.rest) },set:{ model.config.rest = Double($0) }),
-                                   0.5...4,0.1,String(format:"%.1f×",c.rest))
-                            Text(String(format:"静止后 %.1f 秒坐下，%.1f 秒趴下，%.1f 秒入睡。",c.sitDelay,c.lieDelay,c.sleepDelay))
-                            .font(.callout).foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            let columnWidth = max(0,(geometry.size.width - 14) / 2)
+            ScrollView {
+                HStack(alignment:.top,spacing:14) {
+                    VStack(spacing:14) {
+                        card("跟随方式","cursorarrow.motionlines") {
+                            Picker("模式",selection:$model.config.chase) {
+                                Text("贴近光标").tag(false)
+                                Text("追随").tag(true)
+                            }.pickerStyle(.segmented).labelsHidden()
+                            ControlRow("宠物大小",$model.config.size,30...105,0.5,c.sizeLabel) {
+                                model.config.size = CatConfig.defaultSize
+                            }
+                            ControlRow("跟随距离",$model.config.distance,0...60,1,"\(Int(c.distance)) pt")
+                            ControlRow("跟随速度",$model.config.speed,0.5...2,0.05,String(format:"%.2f×",c.speed))
+                            ControlRow("摇晃灵敏度",$model.config.sensitivity,0.65...1.7,0.05,String(format:"%.2f×",c.sensitivity))
                         }
-                        Toggle("打开应用时短暂显示加载动作",isOn:$model.config.launchReaction)
-                        Toggle("始终完整翻滚",isOn:Binding(get:{ c.fullRoll == true },
-                                                 set:{ model.config.fullRoll = $0 ? true : nil }))
-                            .help("打开后使用完整动作，包括连续翻滚。关闭时跟随系统的「减少动态效果」。")
-                        Toggle("显示点击点与落爪十字",isOn:$model.config.debug)
-                    }
-                    Button("恢复互动默认值") {
-                        model.config.resetInteraction()
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                }
-                VStack(spacing:14) {
-                    card("互动开关","hand.tap") { ReactionControls(model: model) }
-                    card("声音","speaker.wave.2") {
-                        HStack {
-                            Toggle("启用音效",isOn:$model.config.soundEnabled)
-                            Spacer()
-                            Button("叫一声") {
-                                if model.paused { model.desktop?.previewSound(false) } else { model.desktop?.meow() }
-                            }.disabled(!c.soundEnabled || c.volume == 0)
-                            Button("呼噜") { model.desktop?.previewSound(true) }.disabled(!c.soundEnabled || c.volume == 0)
+                        card("光标标记","cursorarrow") { MarkControls(model: model) }
+                        card("休息与互动","moon.stars") {
+                            Group {
+                                ControlRow("休息时间",Binding(get:{ CGFloat(c.rest) },set:{ model.config.rest = Double($0) }),
+                                       0.5...4,0.1,String(format:"%.1f×",c.rest))
+                                Text(String(format:"静止后 %.1f 秒坐下，%.1f 秒趴下，%.1f 秒入睡。",c.sitDelay,c.lieDelay,c.sleepDelay))
+                                .font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.86)
+                            }.disabled(!c.enabled(.rest))
+                            Toggle("打开应用时短暂显示加载动作",isOn:$model.config.launchReaction)
+                            Toggle("始终完整翻滚",isOn:Binding(get:{ c.fullRoll == true },
+                                                     set:{ model.config.fullRoll = $0 ? true : nil }))
+                                .help("打开后使用完整动作，包括连续翻滚。关闭时跟随系统的「减少动态效果」。")
+                            Toggle("显示点击点与落爪十字",isOn:$model.config.debug)
                         }
-                        ControlRow("音效音量",Binding(get:{ CGFloat(c.volume) },set:{ model.config.volume = Double($0) }),
-                                   0...1,0.01,"\(Int((c.volume*100).rounded()))%")
-                        Text(audioNote)
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    }
-                    card("桌面与启动","macwindow") {
-                        if !model.recoveryNote.isEmpty {
-                            Text(model.recoveryNote).font(.callout).fixedSize(horizontal:false,vertical:true)
-                        }
-                        Toggle("登录时自动启动",isOn:Binding(get:{ model.loginEnabled },set:{ model.login($0) }))
-                        if !model.loginNote.isEmpty {
-                            Text(model.loginNote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                            Button("打开登录项") { SMAppService.openSystemSettingsLoginItems() }
-                        }
-                        HStack {
-                            Text("在指定应用中暂停")
-                            Spacer()
-                            Button(action:model.chooseApp) { Label("添加应用",systemImage:"plus") }
-                        }
-                        if c.excluded.isEmpty {
-                            Text("切离指定应用时，桌面互动自动恢复。").foregroundStyle(.secondary).font(.callout)
-                        }
-                        ForEach(c.excluded.keys.sorted(),id:\.self) { id in
+                        Button("恢复互动默认值") {
+                            model.config.resetInteraction()
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.frame(width:columnWidth,alignment:.topLeading)
+                    VStack(spacing:14) {
+                        card("互动开关","hand.tap") { ReactionControls(model: model) }
+                        card("声音","speaker.wave.2") {
                             HStack {
-                                Text(c.excluded[id] ?? id).lineLimit(1)
+                                Toggle("启用音效",isOn:$model.config.soundEnabled)
                                 Spacer()
-                                Button { model.config.excluded[id] = nil } label: { Image(systemName:"minus.circle") }.help("移除应用")
+                                Button("叫一声") {
+                                    if model.paused || model.insideStudio { model.desktop?.previewSound(false) } else { model.desktop?.meow() }
+                                }.disabled(!c.soundEnabled || c.volume == 0)
+                                Button("呼噜") { model.desktop?.previewSound(true) }.disabled(!c.soundEnabled || c.volume == 0)
+                            }
+                            ControlRow("音效音量",Binding(get:{ CGFloat(c.volume) },set:{ model.config.volume = Double($0) }),
+                                       0...1,0.01,"\(Int((c.volume*100).rounded()))%")
+                            Text(audioNote)
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(2,reservesSpace:true)
+                        }
+                        card("桌面与启动","macwindow") {
+                            if !model.recoveryNote.isEmpty {
+                                Text(model.recoveryNote).font(.callout).fixedSize(horizontal:false,vertical:true)
+                            }
+                            Toggle("登录时自动启动",isOn:Binding(get:{ model.loginEnabled },set:{ model.login($0) }))
+                            if !model.loginNote.isEmpty {
+                                Text(model.loginNote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                                Button("打开登录项") { SMAppService.openSystemSettingsLoginItems() }
+                            }
+                            HStack {
+                                Text("在指定应用中暂停")
+                                Spacer()
+                                Button(action:model.chooseApp) { Label("添加应用",systemImage:"plus") }
+                            }
+                            if c.excluded.isEmpty {
+                                Text("切离指定应用时，桌面互动自动恢复。").foregroundStyle(.secondary).font(.callout).frame(height:24)
+                            }
+                            ForEach(c.excluded.keys.sorted(),id:\.self) { id in
+                                HStack {
+                                    Text(c.excluded[id] ?? id).lineLimit(1)
+                                    Spacer()
+                                    Button { model.config.excluded[id] = nil } label: {
+                                        Image(systemName:"minus.circle").frame(width:18)
+                                    }.help("移除应用").accessibilityLabel("移除应用")
+                                }.frame(height:24)
                             }
                         }
-                    }
-                    card("输入状态","hand.point.up.left") {
-                        Text(model.inputStatus).fixedSize(horizontal:false,vertical:true)
-                        Text("系统指针始终保留。桌面猫不接收点击，不读取键盘、屏幕或剪贴板。")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    }
-                }
-            }.padding(.vertical,2)
+                        card("输入状态","hand.point.up.left") {
+                            Text(model.inputStatus).fixedSize(horizontal:false,vertical:true)
+                            Text("桌面宠物不拦截点击，不读取键盘、屏幕或剪贴板。")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        }
+                    }.frame(width:columnWidth,alignment:.topLeading)
+                }.padding(.vertical,2)
+            }
         }.onAppear { model.reloadLogin() }
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
                 // Approval can change while this page is still open behind System Settings.
@@ -402,52 +396,26 @@ struct StudioView: View {
     @ObservedObject var model: AppModel
     private var header: some View {
         HStack(spacing:10) {
-            Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:34,height:34)
-            Text("Cat").font(.system(size:18,weight:.bold,design:.rounded))
+            HStack(spacing:10) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:34,height:34)
+                Text("Cat").font(.system(size:18,weight:.bold,design:.rounded))
+            }.frame(width:86,alignment:.leading)
             Spacer()
             HStack(spacing:3) {
                 ForEach(Page.allCases,id:\.rawValue) { tab in
                     Button { model.page = tab } label: {
                         Text(tab.title).font(.system(size:13,weight:model.page == tab ? .semibold : .regular))
-                            .padding(.horizontal,14).frame(height:30)
+                            .frame(width:tab.title.count == 2 ? 58 : tab.title.count == 3 ? 72 : 84,height:30)
                             .background(Capsule().fill(model.page == tab ? Color(nsColor:.controlBackgroundColor) : .clear))
                             .contentShape(Capsule())
                     }.buttonStyle(.plain)
                 }
             }.padding(3).background(Capsule().fill(.primary.opacity(0.055)))
             Spacer()
-            Button { model.config.swapCat() } label: {
-                HStack(spacing:6) {
-                    Circle().fill(model.config.black ? Color(red:0.12,green:0.12,blue:0.15) : Color(nsColor:LabInk.orange))
-                        .frame(width:12,height:12).overlay(Circle().stroke(.primary.opacity(0.22)))
-                    Text(model.config.petTitle)
-                    Image(systemName:"arrow.left.arrow.right").font(.caption)
-                }.frame(height:23)
-            }.help("一键切换黑猫和橘猫")
-            Menu {
-                ForEach(PetModel.all, id: \.title) { pet in
-                    Menu(pet.title) {
-                        if let saved = model.config.last[pet.id], saved != model.config.choice,
-                           let option = pet.variants.first(where: { $0.id == saved }) {
-                            Button("上次使用 · \(option.title)") { model.config.select(saved) }
-                            Divider()
-                        }
-                        ForEach(pet.variants, id: \.id) { option in
-                            Button {
-                                model.config.select(option.id)
-                            } label: {
-                                if model.config.choice == option.id {
-                                    Label(option.title, systemImage:"checkmark")
-                                } else { Text(option.title) }
-                            }
-                        }
-                    }
-                }
-            } label: { Image(systemName:"pawprint.fill") }
-            .fixedSize().help("选择宠物和外观")
             Button { model.paused.toggle() } label: {
                 Image(systemName:model.paused ? "play.fill" : "pause.fill").frame(width:16,height:23)
             }.help(model.paused ? "继续桌面互动" : "暂停桌面互动并恢复指针")
+                .frame(width:86,alignment:.trailing)
         }.padding(.horizontal,20).frame(height:60)
     }
     var body: some View {
@@ -460,12 +428,15 @@ struct StudioView: View {
                 case .sheet: SheetPage(model:model)
                 case .mechanism: MechanismPage(model:model)
                 case .settings: PreferencesPage(model:model)
-                case .classic: ClassicPage(model:model)
                 }
             }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         }.frame(minWidth:830,minHeight:619)
             .background(Color(nsColor:.windowBackgroundColor))
             .tint(Color(nsColor:LabInk.orange))
+            .onHover { inside in
+                model.insideControls = inside && model.labWindow?.isKeyWindow == true
+            }
+            .onDisappear { model.insideControls = false }
     }
 }

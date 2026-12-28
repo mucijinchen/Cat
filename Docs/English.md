@@ -38,13 +38,13 @@ The Windows app and installer are unsigned. To uninstall, quit Cat and remove it
 
 | In the app | What it does |
 | --- | --- |
-| 试玩场 · Playground | Fling a ball of yarn, try the action buttons or simulate a volume change. |
+| 试玩场 · Playground | Fling a ball of yarn, try actions or simulate a volume change. The right sidebar lets you choose a pet and pointer, toggle shorthair stripes and outline the black shorthair. Check your current choices above **恢复默认**. |
 | 选择宠物 · Choose a pet | Pick a species and a look. Cat remembers the last look for each pet. |
 | 放出毛线球 · Bring out the yarn | Drag the ball or its loose end on the desktop. Choose **收起毛线球** to put it away. |
 | 动作图鉴 · Animation gallery | Inspect 16 actions from eight angles, play them in slow motion or step through individual frames. |
 | 动作原理 · How it moves | Follow the joints, paw positions and movement path. |
 | 设置 · Settings | Adjust size, distance, speed and sound. Enable **输入文字时让开** to hide the pet over a text cursor. |
-| 经典 · Classic | Preview moves, edit RGB or hex colours, or replace the standard arrow with a paw or a dot. |
+| 宠物特写 · Close-up | In the playground, hover over a move or click the floor. Use **返回桌面** to return to the same virtual desktop. |
 | 退出 Cat · Quit | Close the pet and its control panel. |
 
 ## Everyday tips

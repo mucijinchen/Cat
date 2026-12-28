@@ -475,22 +475,23 @@ struct SheetPage: View {
             HStack(spacing: 12) {
                 if let action {
                     Button { choose(nil) } label: { Label("全部动作", systemImage: "chevron.left") }
-                    Text(String(format: "%02d   ", action.id + 1) + action.title).font(.headline)
+                    Text(String(format: "%02d   ", action.id + 1) + action.title)
+                        .font(.headline.monospacedDigit()).lineLimit(1).frame(width:98, alignment:.leading)
                     Button { choose(CatAction.allCases[(action.id + 15) % 16]) } label: { Image(systemName: "chevron.left") }
                         .help("上一个动作")
                     Button { choose(CatAction.allCases[(action.id + 1) % 16]) } label: { Image(systemName: "chevron.right") }
                         .help("下一个动作")
                 } else {
                     Text("全部动作").font(.headline)
-                    Text(playing ? "点击任意动作，放大并循环播放" : "点击任意动作，放大后可播放或逐帧查看").foregroundStyle(.secondary)
+                    Text(playing ? "点击任意动作，放大并循环播放" : "点击任意动作，放大后可播放或逐帧查看").foregroundStyle(.secondary).lineLimit(1)
                 }
+                Spacer(minLength: 0)
                 Picker("朝向", selection: $direction) {
                     ForEach(SheetPlayback.headings.indices, id: \.self) { d in
                         Text(SheetPlayback.headings[d]).tag(d)
                     }
                 }.frame(width: 124)
-                Spacer()
-                Toggle("关节", isOn: $joints)
+                Toggle("显示关节", isOn: $joints)
                 Button { LabOverview.save(config: model.config) } label: { Label("导出双毛色总览", systemImage: "square.and.arrow.up") }
             }.frame(height: 28)
             LabFrames(playback: playback, progress: progress, black: model.config.choice,

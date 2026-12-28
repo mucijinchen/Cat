@@ -74,6 +74,17 @@
 
     const clipAt = index => CatClips.clips[CatClips.names[index]];
 
+    // Most one-shot clips share a neutral first frame. Start each tile at
+    // its signature pose (raised paws before contact, stars after the fall).
+    // Advance from that phase on the grid's clock. Detail keeps frame zero.
+    const previewPhase = {
+        idle: 0, walk: .24, run: .36, sit: .64, loading: .28,
+        lieDown: .60, sleep: .60, wake: .44,
+        pawLeft: .24, pawRight: .24, pawBoth: .27, spinFall: .71,
+        purr360: .32, stretch: .55, meow: .35, roll: .87
+    };
+    const previewStart = index => (previewPhase[CatClips.names[index]] ?? 0) * clipAt(index).duration;
+
     // CatCursor's yaw is measured from the viewer (+z), while the first item
     // of Cat's picker is right (+x) and the next item is upper right.
     const yawFor = direction => ((direction + 6) % 8 - 4) * Math.PI / 4;
@@ -184,7 +195,7 @@
             previous[i] = bucket;
             const r = tile(i, 1, 1, width - 2, height - 2, 8);
             if (!force) brush.clearRect(r.x, r.y, r.width, r.height);
-            drawClip(brush, i, elapsed, direction, black, joints,
+            drawClip(brush, i, elapsed + previewStart(i), direction, black, joints,
                      {x: r.x + 5, y: r.y + 3, width: r.width - 10, height: r.height - 26});
         }
     }
@@ -254,8 +265,6 @@
         text('Cat', 32, 52, 32, 700, '#242424');
         text('动作图鉴', 182, 53, 24, 500, '#242424');
         text('橘猫   /   黑猫      ·      16 个动作', 1408, 53, 17, 500, '#666', 'right');
-        const fractions = [.3, .14, .22, .64, .46, .7, .6, .46,
-                           .48, .48, .48, .63, .19, .55, .35, .46];
         for (let i = 0; i < CatClips.names.length; ++i) {
             const r = tile(i, 32, 102, 1376, 874, 14);
             ctx.beginPath();
@@ -266,7 +275,7 @@
             text(labels[i][0], r.x + 48, r.y + 23, 17, 600, '#242424');
             text(labels[i][1], r.x + r.width - 16, r.y + 23, 13, 400, '#666', 'right');
             for (const black of [false, true]) {
-                drawClip(ctx, i, fractions[i] * clipAt(i).duration, 5, black, false,
+                drawClip(ctx, i, previewStart(i), 5, black, false,
                          {x: r.x + r.width / 2 + (black ? 0 : -158), y: r.y + 39,
                           width: 158, height: r.height - 47}, outlineBlack);
             }

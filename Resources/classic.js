@@ -10,18 +10,9 @@
         ['休息', [['lieDown',1,'rest'],['sleep',1,'rest'],['wake',1,'rest']], .4],
         ['音量键', [['meow',1,'meow']], .4]
     ];
-    function colour(text) {
-        if (typeof text !== 'string') return null;
-        const hex = text.trim().replace(/^#/,'').toLowerCase();
-        if (/^[0-9a-f]{6}$/.test(hex)) return '#'+hex;
-        if (/^[0-9a-f]{3}$/.test(hex)) return '#'+hex.replace(/./g,'$&$&');
-        const rgb = text.trim().replace(/^rgb\((.*)\)$/i,'$1').trim().split(/(?:\s*,\s*|\s+)/);
-        if (rgb.length!==3 || !rgb.every(v=>/^\d{1,3}$/.test(v) && Number(v)<256)) return null;
-        return '#'+rgb.map(v=>Number(v).toString(16).padStart(2,'0')).join('');
-    }
-    const api = window.muciClassic = {colour,configure,suspend,picked};
+    const api = window.muciClassic = {configure,suspend,layout};
     const $ = id=>document.getElementById(id);
-    let state, models, save, group, buttons, selected, hovering, aim, pickTarget;
+    let state, models, save, group, buttons, selected, hovering, aim;
     let suspended=false, raf, timeout, previousTime, active=-1, queue=[], clip, stillTimer;
     let prior, shown, blend=1, gaze=[0,0,0], resting=1, scale=0, lastWidth=0, lastHeight=0, cards=[];
     const C=()=>CatClips.clips;
@@ -32,36 +23,127 @@
     const enabled=i=>demos[i][1].filter(([, ,key])=>!key || !state.off.includes(key));
     const calm=()=>state.reduced || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const limit=(v,min=-1,max=1)=>Math.max(min,Math.min(max,v));
+    let closeUp=false, showSide=true, panelWidth=300;
+    function applyLayout(root) {
+        root.style.setProperty('--panel',panelWidth+'px');
+        root.dataset.focus=String(closeUp);
+        root.dataset.side=String(showSide);
+        root.inert=!closeUp && !showSide;
+    }
+    function layout(focus,side,width) {
+        if (focus===closeUp && side===showSide && width===panelWidth) return;
+        closeUp=focus; showSide=side; panelWidth=width;
+        if (!state) return;
+        const root=$('classic');
+        applyLayout(root);
+        aim=hovering=null; gaze=[0,0,0]; previousTime=0;
+        if (!closeUp) play(-1);
+        if (showSide) paintPets();
+        if (closeUp) paintMoves();
+        if (root.inert || !root.matches(':hover')) interact(false);
+        kick();
+    }
+    // The range and its readout have independent fixed tracks. Keep
+    // asynchronous settings replies from moving the thumb mid-drag.
+    let sizing=false, sizeFrame, pendingSize;
+    function showSize(size) {
+        const label=Math.round(size*100/48)+'%';
+        $('amount').textContent=$('summarySize').textContent=label;
+        $('size').setAttribute('aria-valuetext',label);
+        if (api.interact) $('size').style.setProperty('--progress',((size-30)*100/75)+'%');
+    }
+    function commitSize() {
+        sizeFrame=null;
+        if (pendingSize == null) return;
+        const size=pendingSize;
+        pendingSize=null;
+        save({size});
+    }
     function mount() {
         const style=document.createElement('style');
-        style.textContent=[
-          ':root{font:13px -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color-scheme:light dark;--fg:#25251f;--muted:#64645c;--bg:#f3f3ef;--card:#fff;--line:#deded6;--accent:#eaac35}',
-          '@media(prefers-color-scheme:dark){:root{--fg:#f6f5ed;--muted:#bcbdb3;--bg:#242523;--card:#333533;--line:#50524f}}',
-          '*{box-sizing:border-box}body{color:var(--fg)}#classic{display:grid;grid-template-columns:minmax(340px,1fr) minmax(296px,36%);padding:12px;height:100vh;gap:16px;background:var(--bg);border-radius:16px;overflow:auto}',
-          '#stage{display:grid;grid-template-rows:auto 1fr auto;min-width:0;min-height:300px;padding:6px}h2{font-size:19px;margin:3px 0 6px}p{margin:4px 0 9px;color:var(--muted);line-height:1.55}',
-          '#floor{position:relative;min-height:150px;cursor:pointer}canvas{position:static;display:block;width:100%;height:60px}#hero{position:absolute;inset:0;width:100%;height:100%}',
-          '#side{overflow:auto;background:var(--card);border-radius:12px;padding:14px}#side>div,#moves{display:flex;gap:6px;align-items:center;margin:7px 0}#moves{display:grid;grid-template-columns:repeat(6,1fr)}',
-          'button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0;accent-color:var(--accent)}button{cursor:pointer;flex:1}button:hover{border-color:var(--accent)}button:disabled{opacity:.42;cursor:default}button[aria-pressed=true]{background:#ffebbd;color:#4e3718;border-color:var(--accent)}',
-          '#side>#pets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}#classic{user-select:none;-webkit-user-select:none}#code{user-select:text;-webkit-user-select:text}#moves button,#pets button{font-size:12px;padding:2px 0 8px}#pets canvas{height:69px}#side label{display:flex;align-items:center;gap:6px;margin:6px 0}#side select,#size,#code{flex:1}input[aria-invalid=true]{border-color:#da4b39}#wheel{width:40px;height:30px;padding:2px}',
-          'hr{border:none;border-bottom:1px solid var(--line);margin:12px 0}#status{color:var(--muted);min-height:18px;margin-top:7px}#chip{width:14px;height:14px;border-radius:50%;border:1px solid var(--line)}',
-          '@media(max-width:745px){#classic{padding:4px;gap:5px;grid-template-columns:minmax(280px,1fr) 270px}#moves{grid-template-columns:repeat(3,1fr)}#moves canvas{height:37px}#side{padding:9px}}'
-        ].join('\n');
+        style.textContent=`
+          :root{font:13px -apple-system,"Segoe UI","Microsoft YaHei UI",sans-serif;color-scheme:light dark;
+            --fg:#262626;--muted:#797979;--bg:#f5f4f0;--card:#fff;--line:#00000012;--rail:#ededed;
+            --accent:#ee792c;--on:#fff8f4;--ink:#e96d22}
+          @media(prefers-color-scheme:dark){:root{--fg:#f4f4f4;--muted:#bdbdbd;--bg:#242523;--card:#2d2e30;--line:#ffffff1a;--rail:#48494b;--on:#463328;--ink:#ffad76}}
+          *{box-sizing:border-box}body{margin:0;color:var(--fg)}
+          #classic{display:grid;grid-template-columns:minmax(0,1fr) var(--panel);grid-template-rows:minmax(0,1fr);height:100vh;gap:14px;overflow:hidden;user-select:none;-webkit-user-select:none}
+          #classic[data-focus=false],#classic[data-side=false]{grid-template-columns:minmax(0,1fr)}
+          [data-focus=false] #stage,[data-side=false] #side{display:none}
+          #stage{display:grid;grid-template-rows:1fr auto;min-width:0;padding:12px;border-radius:16px;background:var(--bg);border:1px solid var(--line)}
+          #floor{position:relative;min-height:0;cursor:pointer}
+          canvas{position:static;display:block;width:100%;height:60px}#hero{position:absolute;inset:0;width:100%;height:100%}
+          #moves{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+          #side{overflow:auto;display:flex;flex-direction:column;gap:10px;min-width:0;overscroll-behavior:contain;overflow-anchor:none}
+          #side article{border:1px solid var(--line);border-radius:15px;padding:12px 14px;display:grid;gap:9px;flex:none;background:var(--card);grid-template-columns:minmax(0,1fr)}
+          h2{display:flex;align-items:center;gap:8px;font-size:13px;line-height:19px;margin:0;font-weight:650}
+          h2 svg{height:15px;width:15px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;fill:none}
+          button,input,select{font:inherit;color:inherit;border:1px solid transparent;border-radius:6px;min-width:0;padding:0;margin:0;accent-color:var(--accent)}
+          button,select{cursor:pointer;color:var(--ink);background:var(--on);padding:0 9px;height:25px;white-space:nowrap}
+          button:hover,select:hover{border-color:var(--accent)}button:disabled{opacity:.42;cursor:default}
+          select{appearance:none;-webkit-appearance:none;width:100%;padding-right:23px}
+          .menu{position:relative;display:block;min-width:0}
+          .menu:before,.menu:after{content:"";position:absolute;right:10px;border:solid var(--ink);border-width:1.5px 1.5px 0 0;width:4px;height:4px;pointer-events:none}
+          .menu:before{top:6px;transform:rotate(-45deg)}.menu:after{bottom:6px;transform:rotate(135deg)}
+          .checks{display:flex;align-items:center;justify-content:space-between;gap:5px}
+          .checks label{display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer}
+          .checks label:has(:disabled){opacity:.5;cursor:default}
+          #side .setting{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:center;gap:8px}
+          .size{display:grid;grid-template-columns:minmax(0,1fr) 43px;gap:7px;align-items:center}
+          #size{display:block;width:100%;height:20px;cursor:pointer;padding:0;background:transparent}
+          #amount{font-variant-numeric:tabular-nums;text-align:right;color:var(--muted);width:43px;padding:0;background:none;border:0;height:22px}
+          #amount:hover{color:var(--ink)}
+          @media(forced-colors:none){
+            .windows #size{appearance:none;background:linear-gradient(to right,var(--accent) var(--progress),var(--rail) var(--progress)) center/100% 6px no-repeat}
+            .windows #size::-webkit-slider-thumb{appearance:none;width:17px;height:17px;background:#fff;border-radius:50%;box-shadow:0 1px 4px #0003;border:1px solid #0001}
+          }
+          #groups,.segmented{display:flex;background:var(--rail);height:25px;border-radius:6px}
+          #groups button,.segmented button{flex:1;padding:0;color:var(--fg);background:none;border-radius:6px}
+          #groups [aria-pressed=true],.segmented [aria-pressed=true]{background:var(--accent);color:white}
+          #pets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+          #moves button,#pets button{color:var(--fg);font-size:12px;padding:1px 0 6px;border-radius:10px;height:auto;background:var(--card);border-color:var(--line)}
+          #moves button:is(:hover,[aria-pressed=true]),#pets button:is(:hover,[aria-pressed=true]){background:var(--on);border-color:var(--accent)}
+          #pets canvas{height:54px}input[type=checkbox]{width:16px;height:16px;flex:none;cursor:pointer}
+          .checks :disabled{cursor:default}
+          #summary{border-top:1px solid var(--line);padding-top:7px;font-size:11.5px;color:var(--muted);display:grid;
+            grid-template-columns:minmax(0,1fr) 28% 30%;line-height:17px;white-space:nowrap;font-variant-numeric:tabular-nums}
+          #summary span:nth-child(3n+2){text-align:center}#summary span:nth-child(3n){text-align:right}
+          #summary span:nth-child(-n+3){color:var(--fg);font-weight:500}
+          #preset{height:27px}
+          #side article{flex-grow:1;align-content:space-between}
+          #side article:first-child{max-height:310px}
+          #side article:nth-child(2){max-height:140px}
+          #side article:last-child{max-height:210px}
+          @media(min-height:596px){#side{gap:12px}#side article{gap:10px;padding:14px}#pets canvas{height:61px}}
+          @media(max-height:554px){#side{gap:8px}#side article{padding:10px 12px;gap:7px}#pets canvas{height:47px}#summary{padding-top:5px}}
+          @media(max-height:504px){#side article{padding:8px 12px;gap:6px}#pets canvas{height:40px}#summary{line-height:16px}}
+        `;
         document.head.append(style);
         const root=document.createElement('main');
         root.id='classic';
         root.innerHTML=[
-          '<section id="stage"><div><h2>经典试玩</h2><p>移动指针和它对视，点一下地面让它伸爪。把指针停在动作上即可预览。</p></div>',
+          '<section id="stage" aria-label="宠物特写">',
           '<div id="floor"><div id="place"></div></div><div id="moves"></div></section>',
-          '<section id="side"><b>选择宠物</b><div id="groups"></div><div id="pets"></div>',
-          '<label>外观<select id="variant"></select></label><label>大小<input type="range" id="size" min="30" max="105" step=".75"><output id="amount"></output></label>',
-          '<hr><label>光标样式<select id="mark"><option value="system">仅系统指针</option><option value="paw">爪印</option><option value="dot">圆点</option></select></label>',
-          '<label><input type="checkbox" id="avoidText">经过文字光标时让开</label>',
-          '<label><input type="checkbox" id="audio">启用音效</label><hr>',
-          '<div><span id="chip"></span><select id="target" aria-label="调色对象"><option value="paw">爪印</option><option value="dot">圆点</option><option value="stripe">条纹</option></select><button id="match">随毛色</button></div>',
-          '<div><input type="color" id="wheel" aria-label="色板"><input id="code" placeholder="#18c 或 28, 127, 196" aria-label="颜色代码" maxlength="32"><button id="apply">应用</button><button id="drop">吸管</button></div>',
-          '<hr><button id="preset">原版默认</button><p>黑猫、48、爪印替换箭头、文字避让、音效关。保留你的自定义配色和互动设置。</p>',
-          '<div id="status" role="status"></div></section>'
+          '<section id="side" aria-label="宠物设置"><article>',
+          '<h2><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="5" cy="10" rx="2.1" ry="3"/><ellipse cx="10" cy="5.4" rx="2" ry="3"/><ellipse cx="16" cy="5.8" rx="2" ry="3"/><ellipse cx="20" cy="11.3" rx="2" ry="3"/><path d="M5 18q0-2 3-4l2-3c1-1.7 4-1.7 5 0l2 3c5 4 1 9-3 7q-2-1-4 0c-2 1-5 0-5-3Z"/></svg>选择宠物</h2>',
+          '<div id="groups" role="group" aria-label="宠物类别"></div><div id="pets"></div>',
+          '<label class="setting">毛色<span class="menu"><select id="variant"></select></span></label>',
+          '<div class="setting"><label for="size">宠物大小</label><div class="size"><input type="range" id="size" min="30" max="105" step=".5"><button id="amount" title="恢复到 100%" aria-label="将宠物大小恢复到 100%"></button></div></div></article>',
+          '<article><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2v17l5-5 4.2 8 2.7-1.4-4.2-8L19 12Z" fill="currentColor"/></svg>光标标记</h2>',
+          '<div id="mark" class="segmented" role="group" aria-label="光标标记"><button value="system">仅系统指针</button><button value="paw">爪印</button><button value="dot">圆点</button></div>',
+          '<div class="checks"><label><input type="checkbox" id="avoidText">输入文字时让开</label>',
+          '<label><input type="checkbox" id="audio">启用音效</label></div></article>',
+          '<article><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h3m4 0h13M2 12h11m4 0h5M2 19h5m4 0h11"/><circle cx="7" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></svg>外观细节</h2>',
+          '<div class="checks"><label title="为当前短毛猫的毛色显示条纹"><input type="checkbox" id="stripeOn">显示条纹</label>',
+          '<label title="为黑色短毛猫显示浅色描边"><input type="checkbox" id="outlineBlack">显示描边</label></div>',
+          '<small id="summary" role="group" aria-label="当前设置">',
+          '<span id="summaryPet"></span><span id="summarySize"></span><span id="summaryMark"></span>',
+          '<span id="summaryAvoid"></span><span id="summaryAudio"></span><span id="summaryFollow"></span>',
+          '<span id="summaryStripe"></span><span id="summaryOutline"></span><span id="summaryActions"></span></small>',
+          '<button id="preset" title="恢复黑色短毛猫、100% 大小和爪印，开启文字避让，关闭音效。保留配色和互动设置。">恢复默认</button></article></section>'
         ].join('');
+        applyLayout(root);
+        if(api.interact)root.classList.add('windows');
         document.body.append(root);
         ballCanvas.remove();
         canvas.id='hero';
@@ -85,37 +167,42 @@
             if (!calm()) kick();
         };
         $('floor').onpointerleave=()=>{aim=null;gaze=[0,0,0];kick()};
-        root.onpointerleave=()=>{aim=null; if(!pickTarget) interact(false)};
+        root.onpointerleave=()=>{aim=null; interact(false)};
         root.onpointerenter=()=>interact(true);
-        window.addEventListener('blur',()=>{ if(!pickTarget) interact(false) });
+        window.addEventListener('blur',()=>{ interact(false) });
         window.addEventListener('focus',()=>{if(root.matches(':hover'))interact(true)});
         $('variant').onchange=e=>save({coat:e.target.value});
-        $('size').oninput=e=>{ $('amount').value=Math.round(+e.target.value/48*100)+'%' };
-        $('size').onchange=e=>save({size:+e.target.value});
+        const slider=$('size');
+        slider.oninput=()=>{
+            sizing=true;
+            showSize(pendingSize=+slider.value);
+            if (!sizeFrame) sizeFrame=requestAnimationFrame(commitSize);
+        };
+        slider.onchange=()=>{
+            if (sizeFrame) cancelAnimationFrame(sizeFrame);
+            pendingSize=+slider.value;
+            commitSize();
+            sizing=false;
+            showSize(+slider.value);
+        };
+        slider.onpointercancel=slider.onblur=()=>{if(sizing) slider.onchange()};
+        $('amount').onclick=()=>save({size:48});
         for (const key of ['audio','avoidText']) $(key).onchange=e=>save({[key]:e.target.checked});
-        $('mark').onchange=e=>{
-            if (e.target.value!=='system') $('target').value=e.target.value;
-            save({mark:e.target.value});
+        for (const b of $('mark').children) b.onclick=()=>save({mark:b.value});
+        $('stripeOn').onchange=e=>{
+            if (selected!=='cat') return;
+            const id=state.coat;
+            save({stripes:{[id]:{on:e.target.checked}}});
         };
-        $('preset').onclick=()=>save({coat:'black',size:48,mark:'paw',audio:false,avoidText:true,busyCursor:true});
-        $('target').onchange=syncColour;
-        $('match').onclick=()=>setColour(destination(),null);
-        $('wheel').onchange=e=>setColour(destination(),e.target.value);
-        $('code').oninput=e=>e.target.setAttribute('aria-invalid',!colour(e.target.value));
-        $('code').onkeydown=e=>{if(e.key==='Enter') $('apply').click()};
-        $('apply').onclick=()=>{
-            const c=colour($('code').value);
-            if (c) setColour(destination(),c);
-            else $('status').textContent='请输入三位或六位色值，或 0 到 255 的 RGB 三个分量。';
+        $('outlineBlack').onchange=e=>{
+            if (state.coat==='black') save({outlineBlack:e.target.checked});
         };
-        $('drop').hidden=!!api.interact&&!window.EyeDropper;
-        $('drop').onclick=async()=>{
-            if(pickTarget) return;
-            pickTarget=destination();
-            if (!api.interact) return muciPostStatus('eyedropper');
-            interact(true);
-            try { picked((await new EyeDropper().open()).sRGBHex) }
-            catch { picked(null) }
+        $('preset').onclick=()=>{
+            // Also return the browser to the matching group if the coat
+            // is already black and the host has no changes to echo back.
+            group=sets().findIndex(list=>list.includes('cat'));
+            showCards();
+            save({coat:'black',size:48,mark:'paw',audio:false,avoidText:true,busyCursor:true});
         };
         const resize=new ResizeObserver(()=>{if(state){paintPets();paintMoves();kick()}});
         for (const area of [canvas,$('pets'),$('moves')]) resize.observe(area);
@@ -126,23 +213,27 @@
         if (api.interact) api.interact(on);
         else muciPostStatus(on?'inside':'outside');
     }
-    function destination() { return {key:$('target').value,id:state.coat} }
-    function setColour({key,id},ink) {
-        if(key==='stripe') save({stripes:{[id]:{on:true,ink}}});
-        else save({ink:{[key]:ink}});
-        $('status').textContent='';
-    }
-    function syncColour() {
-        const {key,id}=destination();
-        const value=key==='stripe' ? state.stripes[id]?.ink || CatRig.COATS[id].tabby : state.ink[key] || PawPrints.match(id);
-        $('wheel').value=$('code').value=colour(value) || '#2b2b2e';
-        $('chip').style.background=$('code').value;
-        $('code').removeAttribute('aria-invalid');
-    }
-    function picked(c) {
-        if (pickTarget && colour(c)) setColour(pickTarget,colour(c));
-        pickTarget=null;
-        if (!$('classic').matches(':hover') || !document.hasFocus()) interact(false);
+    function syncDetails() {
+        const id=state.coat, short=selected==='cat', black=id==='black';
+        const stripe=$('stripeOn'), outline=$('outlineBlack');
+        stripe.disabled=!short;
+        stripe.checked=short && !!CatRig.COATS[id].stripe;
+        outline.disabled=!black;
+        outline.checked=black && state.outlineBlack;
+        const animal=models.find(m=>m.variants.some(v=>v.id===id));
+        const coat=animal.variants.find(v=>v.id===id);
+        const status=(on,available=true)=>available ? (on?'开启':'关闭') : '不适用';
+        $('summaryPet').textContent=coat.title+animal.name;
+        $('summaryMark').textContent=$('mark').querySelector('[aria-pressed=true]').textContent;
+        $('summaryAvoid').textContent='文字避让'+status(state.avoidText);
+        $('summaryAudio').textContent='音效'+(state.audio && state.volume===0?'静音':status(state.audio));
+        $('summaryFollow').textContent=state.chase?'追随':'贴近光标';
+        $('summaryStripe').textContent='条纹'+status(stripe.checked,short);
+        $('summaryOutline').textContent='描边'+status(outline.checked,black);
+        const actions={click:'点击',drag:'拖动',scroll:'滚动',shake:'摇晃',purr:'轻抚',rest:'休息',meow:'音量变化'};
+        const active=Object.keys(actions).filter(key=>!state.off.includes(key));
+        $('summaryActions').textContent='互动 '+active.length+'/'+Object.keys(actions).length;
+        $('summaryActions').title=active.length ? '已开启：'+active.map(key=>actions[key]).join('、') : '互动已关闭';
     }
     function card(parent,name) {
         const b=document.createElement('button');
@@ -167,6 +258,7 @@
     function paintPets() {
         // Measure after every sibling has joined the row. A partially built
         // row gives each early canvas a wider bitmap than its final box.
+        if (!showSide) return;
         for (const {button,key} of cards) paint(button,wears(key),'sit',0);
     }
     function configure(settings,animals,notify=edit=>muciPostStatus('edit '+JSON.stringify(edit))) {
@@ -181,18 +273,22 @@
         CatRig.coat=state.coat;
         CatClips.animal=selected;
         muciSettings({...state,audio:false});
-        $('size').value=state.size;
-        $('amount').value=Math.round(state.size/48*100)+'%';
-        $('variant').replaceChildren(...variants(selected).map(v=>new Option(v.title,v.id)));
-        $('variant').value=state.coat;
-        $('mark').value=state.mark;
+        if (!sizing) {
+            $('size').value=state.size;
+            showSize(state.size);
+        }
+        if (changed) $('variant').replaceChildren(...variants(selected).map(v=>new Option(v.title,v.id)));
+        if (before?.coat!==state.coat) $('variant').value=state.coat;
+        for (const b of $('mark').children) b.setAttribute('aria-pressed',b.value===state.mark);
         for (const key of ['audio','avoidText']) $(key).checked=state[key];
 
-        $('target').options[2].disabled=selected!=='cat';
-        if (before?.mark!==state.mark || (selected!=='cat' && $('target').value==='stripe'))
-            $('target').value=state.mark==='dot'?'dot':'paw';
-        if (!before || before.coat!==state.coat || before.mark!==state.mark ||
-            JSON.stringify([before.ink,before.stripes])!==JSON.stringify([state.ink,state.stripes])) syncColour();
+        syncDetails();
+        if (before && before.coat===state.coat && before.paused===state.paused &&
+            before.reduced===state.reduced && before.off.join()===state.off.join() &&
+            before.outlineBlack===state.outlineBlack && JSON.stringify(before.stripes)===JSON.stringify(state.stripes)) {
+            kick();
+            return;
+        }
         if (!cards.length || changed) showCards();
         else {
             for (const {button,key} of cards) button.setAttribute('aria-pressed',key===selected);
@@ -229,6 +325,7 @@
         CatRig.draw(g,pose(coat,name,phase),{coat,x:w*.54,y:h*(CatNoun(species(coat))==='spider'?.73:.82),scale:size,shadow:false});
     }
     function paintMoves() {
+        if (!closeUp) return;
         buttons.forEach((b,i)=>{
             const options=enabled(i);
             b.disabled=!options.length;
@@ -257,7 +354,7 @@
     function suspend(value) { suspended=!!value;kick() }
     function kick() {
         clearTimeout(timeout);
-        if (suspended || document.hidden || !state || !clip) {
+        if (suspended || document.hidden || !state || !clip || (!closeUp && (!hovering || !showSide))) {
             if(raf) cancelAnimationFrame(raf);
             raf=null;
         } else if(!raf) raf=requestAnimationFrame(draw);
@@ -266,6 +363,14 @@
         raf=null;
         const dt=limit((now-(previousTime||now))/1000,0,.05), still=calm();
         previousTime=now;
+        if (!closeUp) {
+            if (hovering && showSide && !still) {
+                const card=cards.find(c=>c.key===hovering);
+                if (card) paint(card.button,wears(hovering),'sit',(now/4000)%1);
+                timeout=setTimeout(kick,40);
+            }
+            return;
+        }
         const {w,h,g}=fit(canvas);
         if(!w || !h) return;
         if (!still) {
@@ -278,11 +383,15 @@
         blend=still?1:Math.min(1,blend+dt/.2);
         if(prior && blend<1) p=CatPose.lerp(prior,p,blend*blend*(3-2*blend));
         shown=structuredClone(p);
-        const desired=Math.min(h/165,w/220,5)*(.7+.3*(state.size-30)/75)*CatRig.ANIMALS[selected].scale;
+        const fitScale=Math.min(h/165,w/220,5);
+        const desired=fitScale*(.7+.3*(state.size-30)/75)*CatRig.ANIMALS[selected].scale;
         const resized=lastWidth!==w || lastHeight!==h;
         scale=!scale || still || resized ? desired : scale+(desired-scale)*(1-Math.exp(-dt/.08));
         lastWidth=w; lastHeight=h;
-        const x=w/2,y=h/2+30*scale, sn=Math.sin(CatRig.ELEVATION);
+        // Place the stage once at the default 100% scale. Size changes
+        // affect the illustration, never the floor or the gaze origin.
+        const base=fitScale*(.7+.3*(48-30)/75);
+        const x=w/2,y=h/2+30*base, sn=Math.sin(CatRig.ELEVATION);
         const target=aim && !still ? [limit((aim[0]-x)/320),limit((aim[1]-y+62*scale)/260),1] : [0,0,0];
         const factor=1-Math.exp(-dt/.1);
         gaze=gaze.map((v,i)=>v+(target[i]-v)*factor);
@@ -294,10 +403,10 @@
         p.eyes.lookX+=k*gaze[0]*.8;
         p.eyes.lookY-=k*gaze[1]*.6;
         g.fillStyle=state.paused?'#b9bab6':'#efb646';
-        g.beginPath();g.ellipse(x,y,88*scale,88*scale*sn,0,0,7);g.fill();
+        g.beginPath();g.ellipse(x,y,88*base,88*base*sn,0,0,7);g.fill();
         // Rig and tap target share a fixed origin. Neither gaze nor a
         // transition between poses should move the stage underneath them.
-        const unit=scale*Math.SQRT1_2, ox=x+15*unit, oy=y-15*unit*sn;
+        const unit=scale*Math.SQRT1_2, ox=x+15*base*Math.SQRT1_2, oy=y-15*base*Math.SQRT1_2*sn;
         if(!state.paused && state.mark!=='system'){
             const {reach,hit}=C().pawLeft;
             const press=clip.name==='pawLeft'?Math.max(0,1-Math.abs(phase-hit)/.2):0;
@@ -306,7 +415,7 @@
         }
         CatRig.draw(g,p,{x:ox,y:oy,scale,view:[0,0,w,h]});
         if(still) return;
-        for (const {button,key} of cards) if(key===selected || key===hovering)
+        for (const {button,key} of cards) if(showSide && (key===selected || key===hovering))
             paint(button,wears(key),'sit',(now/4000)%1);
         const moving=gaze.some((v,i)=>Math.abs(v-target[i])>.01);
         if(active>=0 || moving || blend<1 || Math.abs(scale-desired)>.002) kick();

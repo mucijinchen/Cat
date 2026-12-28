@@ -275,7 +275,12 @@ do {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes:nil, pixelsWide:2,pixelsHigh:2,
         bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,
         bytesPerRow:0,bitsPerPixel:0)!
-    bitmap.setColor(.red,atX:0,y:0)
+    // Use the bitmap's own RGB space. Without a display profile, converting
+    // NSColor.red can silently leave this animation fixture transparent.
+    bitmap.setColor(NSColor(deviceRed:1,green:0,blue:0,alpha:1),atX:0,y:0)
+    var pixel = [Int](repeating:0,count:4)
+    bitmap.getPixel(&pixel,atX:0,y:0)
+    check(pixel == [255,0,0,255],"转晕测试图包含不透明的红色像素")
     let png = bitmap.representation(using:.png,properties:[:])!.base64EncodedString()
     let now = CACurrentMediaTime()
     var progress = 0.0
@@ -405,6 +410,7 @@ var classic = DesktopGesture()
 _ = classic.sample("left",at:.zero,down:true,now:1,temporary:true)
 check(classic.sample("",at:CGPoint(x:6,y:0),down:true,now:1.1) == "drag" &&
       classic.sample("",at:CGPoint(x:6,y:0),down:false,now:1.2) == "drop", "兼容模式保留普通拖动带出毛线球")
+check(CatConfig().sizeLabel == "100%" && CatConfig.defaultSize == 48, "宠物默认大小为 100%")
 let migrated = CatConfig.recover(Data(#"{"petting":true,"size":48}"#.utf8))
 check(migrated.config.dragBall && !migrated.backup && !CatConfig().dragBall,"已有设置保留原拖动，新安装采用抓握")
 testSound(check)
@@ -634,6 +640,16 @@ do {
     check(c==recovered && recovered.mark == .paw && recovered.replaceArrow,"经典模式跨启动保留")
     c.classicEdit(#"{"mark":"system","replaceArrow":true}"#)
     check(!c.replaceArrow && c.mark == .system,"系统样式始终恢复指针")
+    c.stripes["orange"] = CatStripe(on:true, ink:"#1C7FC4")
+    c.classicEdit(##"{"coat":"black","outlineBlack":true,"stripes":{"black":{"on":true,"ink":"#AA22BB"}}}"##)
+    check(c.outlineBlack && c.stripe(for:"black") == CatStripe(on:true, ink:"#AA22BB") &&
+        c.stripe(for:"orange") == CatStripe(on:true, ink:"#1C7FC4"), "试玩场外观细节 · 保留其他毛色和已有配色")
+    c.classicEdit(#"{"stripes":{"black":{"on":false}},"outlineBlack":false}"#)
+    check(!c.outlineBlack && c.stripe(for:"black") == CatStripe(on:false, ink:"#AA22BB"), "仅切换条纹时保留该毛色保存的条纹色")
+    c.classicEdit(#"{"coat":"black","size":48,"mark":"paw","audio":false,"avoidText":true,"busyCursor":true}"#)
+    check(c.choice=="black" && c.sizeLabel=="100%" && c.avoidText && c.mark == .paw && !c.soundEnabled &&
+          c.dragBall && c.distance==32 && c.excluded==["keep":"保留"] && c.stripe(for:"black").ink=="#AA22BB",
+          "恢复默认保留自定义颜色、互动参数和应用设置")
 }
 print("Swift",count-failed,"/",count)
 exit(failed == 0 ? 0 : 1)

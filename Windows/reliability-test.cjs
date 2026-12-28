@@ -199,6 +199,20 @@ function preferencesFromReference(){
  console.log('PASS Windows 7 reactions, old profiles, size, remembered coats, marker and stripe preferences');
 }
 function busyAndVoice(){
+ {
+  const test=run(),notes=[];
+  test.c.sound={meow:v=>notes.push(v),preview:()=>notes.push('purr')};
+  test.send({point:[120,70,'',0,0]});
+  test.send({controls:true});
+  const count=test.frames.length;
+  test.send({point:[122,71,'left',0,0]});test.send({point:[300,76,'up',0,0]});
+  assert.equal(test.frames.length,count);
+  test.send({voice:1,preview:true});test.send({command:'purr'});
+  assert.deepEqual(notes,[1,'purr']);
+  test.send({controls:false});test.send({point:[222,95,'',0,0]});
+  assert.equal(test.frames.at(-1).input[0],222);
+  console.log('PASS Windows controls ignore desktop clicks, allow manual sounds and resume outside');
+ }
  const app=run(),point={point:[13,23,'',0,0]};
  app.send(point);app.send({busy:true});app.send({busy:true});
  assert.equal(app.frames.filter(m=>m.busy).length,1);
@@ -220,6 +234,13 @@ function busyAndVoice(){
    sound:{set(){}},muciMeow:(v,p)=>log.push([v,p])};
  load('desktop-client',c);incoming({busy:true});incoming({stop:true});incoming({voice:1,preview:true});incoming({voice:-1});
  assert.deepEqual(log,[true,false,'stop',[1,true],[-1,false]]);
+ c.document={documentElement:{style:{}}};
+ c.desktopOptions=cfg=>log.push(cfg.mark);c.input=()=>log.push('move');
+ incoming({state:{mark:'paw'}});incoming({controls:true});
+ assert.equal(c.document.documentElement.style.visibility,'hidden');
+ incoming({input:[10,10]});assert.equal(log.at(-1),'system');
+ incoming({controls:false});assert.equal(log.at(-1),'paw');
+ assert.equal(c.document.documentElement.style.visibility,'');
  console.log('PASS Windows busy cursor transitions, monitor change, lock, preview and independent mute/voice');
 }
 function resume(){
@@ -273,13 +294,13 @@ function dragSwitch(){
 }
 function studio(){
  let incoming,childMessage,resize,dpiChanged;
- const elements=new Map(),out=[],commands=[],buttons=[];
+ const elements=new Map(),out=[],commands=[],buttons=[],modes=['near','chase'].map(value=>({value,setAttribute(_,v){this.active=v}})),marks=['system','paw','dot'].map(value=>({value,setAttribute(){}}));
  const element=()=>({classList:{toggle(){}},append(){},replaceChildren(){},value:'1',previousElementSibling:{},
-   replaceWith(frame){elements.set('scene',frame)},contentWindow:{postMessage:m=>out.push(m)}});
+   replaceWith(frame){elements.set(frame.id,frame)},contentWindow:{postMessage:m=>out.push(m)}});
  function get(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)}
  get('tricks').append=b=>buttons.push(b);
  const child=()=>get('scene').contentWindow;
- const c={document:{getElementById:get,createElement:element,querySelectorAll:()=>[],body:{dataset:{}}},
+ const c={document:{getElementById:get,createElement:element,querySelectorAll:s=>s==='#mark button'?marks:s==='#followMode button'?modes:[],body:{dataset:{}}},
    matchMedia:()=>({addEventListener:(name,fn)=>{if(name==='change')dpiChanged=fn},removeEventListener(){}}),
    Option:function(){},catHost:{send:(k,v)=>commands.push([k,v]),receive:f=>incoming=f},addEventListener:(k,f)=>{if(k==='message')childMessage=f;else if(k==='resize')resize=f}};
  load('studio',c);
@@ -295,16 +316,18 @@ function studio(){
  assert(!get('login').disabled&&get('login').previousElementSibling.textContent.includes('失败'));
  assert.equal(c.document.body.dataset.page,'sheet');
  assert(!get('saveWarning').hidden);assert(get('forward').disabled&&get('export').disabled);
- assert(!get('stripes').hidden&&get('stripeOn').checked&&get('markControls').hidden);
- get('stripeInk').onchange({target:{value:'#D63C32'}});get('mark').onchange({target:{value:'paw'}});
- incoming({state:config.clean({mark:'paw',last:{dog:'dog-red'}},animals),animals});
- get('markInk').onchange({target:{value:'#1c7fc4'}});get('pets').onchange({target:{value:1}});
+ assert(get('markControls').hidden&&modes[0].active&&!modes[1].active);
+ assert(!elements.has('stripes')&&!elements.has('pets')&&!elements.has('coat'));
+ modes[1].onclick();marks[1].onclick();
+ incoming({state:config.clean({mark:'paw',chase:true},animals),animals});
+ assert(!modes[0].active&&modes[1].active);
+ get('markInk').onchange({target:{value:'#1c7fc4'}});modes[0].onclick();
  assert.deepEqual(JSON.parse(JSON.stringify(commands.slice(-4))),[
-   ['settings',{stripes:{orange:{ink:'#D63C32'}}}],['settings',{mark:'paw'}],
-   ['settings',{ink:{paw:'#1c7fc4'}}],['settings',{coat:'dog-red'}]]);
+   ['settings',{chase:true}],['settings',{mark:'paw'}],
+   ['settings',{ink:{paw:'#1c7fc4'}}],['settings',{chase:false}]]);
  assert(commands.every(([k,v])=>(k+':'+JSON.stringify(v)).length<400));
  incoming({state:config.clean({coat:'dog-red',mark:'dot'},animals),animals});
- assert(get('stripes').hidden&&!get('markControls').hidden);
+ assert(!get('markControls').hidden);
  c.devicePixelRatio=1.25;
  for(const id of ['markLight','markDark'])Object.assign(get(id),{style:{},parentElement:{getBoundingClientRect:()=>({left:.5,top:1.5,width:160,height:74})}});
  incoming({page:'settings'});assert.deepEqual(commands.at(-1),['markPreview',1.25]);

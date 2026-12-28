@@ -364,7 +364,7 @@ final class DesktopController: NSObject {
   private var sleeping: Bool { power.sleeping }
   private var locked = false, excluded = false, running = false
   private var confirmed = false
-  private var paused: Bool { !running || model.paused || sleeping || locked || excluded || model.insideLab || model.picking }
+  private var paused: Bool { !running || model.paused || sleeping || locked || excluded || model.insideStudio }
   private var coat: String { model.config.choice }
   private var scale: Double { model.config.cursorScale }
   private let testing = CommandLine.arguments.contains("--self-check")
@@ -728,7 +728,7 @@ final class DesktopController: NSObject {
 
     onReading(rendererError ?? (paused ? "Cat · 桌面互动已暂停" : "Cat"))
     if web.isReady {
-      let transient = running && excluded && !model.paused && !model.insideLab && !locked && !sleeping
+      let transient = running && excluded && !model.paused && !model.insideStudio && !locked && !sleeping
       web.send("window.muciEpoch=\(toyEpoch); muciStop(\(transient))")
     }
   }

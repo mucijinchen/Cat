@@ -90,6 +90,9 @@ final class LabCanvas: LabDisplayView {
     private let clock: () -> Double
     private var now: Double { clock() }
     private var mid: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
+    // Place the pointer a little below and left of centre. The magnified
+    // resting pose extends upward and to the right from its hotspot.
+    private var mechanismPoint: CGPoint { CGPoint(x: bounds.width * 0.43, y: bounds.height * 0.34) }
     private var playPoint: CGPoint { CGPoint(x: bounds.width * 0.425, y: bounds.height * 0.50) }
     private var panel: CGRect { CGRect(origin: panelOrigin, size: CGSize(width: 214, height: 136)) }
     private var closeBox: CGRect { CGRect(x: panel.minX + 8, y: panel.maxY - 25, width: 18, height: 18) }
@@ -125,7 +128,7 @@ final class LabCanvas: LabDisplayView {
             sync(force: true)
             updateAudio()
             if initialized {
-                place(currentPoint ?? (mechanism ? mid : playPoint), resetToy: true)
+                place(currentPoint ?? (mechanism ? mechanismPoint : playPoint), resetToy: true)
                 restoreOpening()
             }
             if initialized, isDisplaying, let demo = pendingDemo {
@@ -369,7 +372,7 @@ final class LabCanvas: LabDisplayView {
         cancelCapture()
         sync()
         pendingDemo = nil
-        place(mechanism ? mid : playPoint, resetToy: true)
+        place(mechanism ? mechanismPoint : playPoint, resetToy: true)
         footReadings.removeAll()
         readoutBelow = false
         panelVisible = true
@@ -462,7 +465,9 @@ final class LabCanvas: LabDisplayView {
         let t = min(Self.slowDuration, max(0, age))
         let small = 0.5 * floor(min(t,3.0)/0.12)
         let follow = CGFloat(max(0,t-3.0))
-        return CGPoint(x: mid.x - small - 22 * follow, y: mid.y - 5 * follow)
+        // Keep the sub-pixel lead-in. Once moving, cover enough ground for
+        // the magnified rig to switch to a walk at every supported size.
+        return CGPoint(x: mechanismPoint.x - small - 55 * follow, y: mechanismPoint.y - 12.5 * follow)
     }
 
     func run(_ item: LabDemo) {
