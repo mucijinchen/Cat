@@ -1,62 +1,31 @@
 #!/usr/bin/env python3
-"""在项目内运行 python3 Scripts/source-release.py。须先执行构建脚本。"""
+"""在项目内运行 python3 Scripts/source-release.py。仅打包源码可加 --source-only。"""
+import argparse
 import hashlib
 import re
-import stat
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile
+
+from package_guard import MAC, TICKET, source_snapshot, verify_zip, write_archive
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 APP_ZIP = DIST / "Cat.zip"
 SOURCE_ZIP = DIST / "Cat-source.zip"
-INCLUDE = (
-    "Docs", "Windows", "Vendor", "Sources", "Scripts", "Resources", "Tests", "README.md",
-    "dist/Cat.png", ".gitignore", ".gitattributes", ".github/workflows",
-)
-
-
-def source_files():
-    for item in INCLUDE:
-        path = ROOT / item
-        if not path.exists() or path.is_symlink():
-            raise ValueError(f"缺少交付文件或目录为符号链接 {item}")
-        for file in sorted(path.rglob("*")) if path.is_dir() else [path]:
-            rel = file.relative_to(ROOT)
-            if "__pycache__" in rel.parts or file.name == ".DS_Store" or file.suffix == ".pyc":
-                continue
-            if file.is_symlink():
-                raise ValueError(f"不打包指向其他位置的符号链接 {rel}")
-            if file.is_file():
-                yield rel
-
-
-def package(output, files):
-    with ZipFile(output, "w") as archive:
-        for rel in files:
-            path = ROOT / rel
-            # 固定顺序、时间和权限，只保留可执行标志，重复构建不受文件复制时间影响。
-            entry = ZipInfo("Cat/" + rel.as_posix(), (1980, 1, 1, 0, 0, 0))
-            entry.create_system = 3
-            mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
-            entry.external_attr = (stat.S_IFREG | mode) << 16
-            archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
 
 
 def verify_sources(output, files, temporary):
+    verify_zip(output, {"Cat/" + name for name, _, _ in files})
     with ZipFile(output) as archive:
-        expected = ["Cat/" + rel.as_posix() for rel in files]
-        if archive.namelist() != expected:
-            raise ValueError("源码包目录清单或文件顺序不一致")
         archive.extractall(temporary)
     base = temporary / "Cat"
-    for rel in files:
-        if (base / rel).read_bytes() != (ROOT / rel).read_bytes():
-            raise ValueError(f"源码包解压后字节不一致 {rel}")
+    for name, data, _ in files:
+        if (base / name).read_bytes() != data:
+            raise ValueError(f"源码包解压后字节不一致 {name}")
     return base
 
 
@@ -92,43 +61,42 @@ def verify_links(base):
     return count
 
 
-def verify_app():
-    app = DIST / "Cat.app"
-    binary = "Cat.app/Contents/MacOS/Cat"
-    files = {p.relative_to(DIST).as_posix(): p for p in app.rglob("*") if p.is_file()}
-    with ZipFile(APP_ZIP) as archive:
-        # ditto 生成的 __MACOSX 目录保存 AppleDouble 元数据，不属于应用文件树。
-        names = [i.filename for i in archive.infolist()
-                 if not i.is_dir() and not i.filename.startswith("__MACOSX/")]
-        if binary not in files or sorted(names) != sorted(files):
-            raise ValueError("应用包清单与 dist/Cat.app 不匹配，请先重新构建")
-        for name in names:
-            if archive.read(name) != files[name].read_bytes():
-                raise ValueError(f"应用包字节不一致 {name}")
-    return len(files)
-
-
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-only", action="store_true", help="仅生成源码及独立校验值")
+    args = parser.parse_args()
+    DIST.mkdir(exist_ok=True)
     build = ROOT / ".build"
     build.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="source-release.", dir=build) as directory:
         temp = Path(directory)
         output = temp / SOURCE_ZIP.name
-        files = list(source_files())
-        package(output, files)
+        files = list(source_snapshot())
+        write_archive(output, (("Cat/" + name, data, mode) for name, data, mode in files))
         base = verify_sources(output, files, temp)
         links = verify_links(base)
-        app_files = verify_app()
+        app_files = 0
+        if not args.source_only:
+            expected = MAC | {TICKET} if (DIST / TICKET).is_file() else MAC
+            verify_zip(APP_ZIP, expected, DIST)
+            app_files = len(expected)
+        def digest(path):
+            return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  dist/{path.name}\n"
+
+        source_check = temp / "Cat-source.zip.sha256"
+        source_check.write_text(digest(output), encoding="utf-8")
         checksums = temp / "SHA256.txt"
-        checksums.write_text("".join(
-            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  dist/{path.name}\n"
-            for path in (APP_ZIP, output)
-        ), encoding="utf-8")
+        if not args.source_only:
+            checksums.write_text(digest(APP_ZIP) + digest(output), encoding="utf-8")
         # 在所有校验完成前不触碰当前交付包。
         output.replace(SOURCE_ZIP)
-        checksums.replace(DIST / checksums.name)
-    print(f"已核对 {len(files)} 个源码文件、{links} 个本地链接和 {app_files} 个应用文件。")
-    print("已生成 dist/Cat-source.zip 和 dist/SHA256.txt")
+        source_check.replace(DIST / source_check.name)
+        if not args.source_only:
+            checksums.replace(DIST / checksums.name)
+    print(f"已核对 {len(files)} 个源码文件、{links} 个本地链接。")
+    print("已生成 dist/Cat-source.zip 和 dist/Cat-source.zip.sha256")
+    if not args.source_only:
+        print(f"已核对 {app_files} 个 Mac 应用文件，已生成 dist/SHA256.txt。")
 
 
 if __name__ == "__main__":

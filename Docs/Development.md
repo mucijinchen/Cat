@@ -12,7 +12,7 @@
 
 ## macOS
 
-准备支持 macOS 14 的 Xcode 或命令行工具、Node.js 18+ 和 Python 3。桌面自检需要已登录、可见的 Mac 会话。
+准备支持 macOS 14 的 Xcode 或命令行工具、Node.js 18+ 和 Python 3.9+。桌面自检需要已登录、可见的 Mac 会话。
 
 ```sh
 bash Scripts/test.sh
@@ -31,9 +31,25 @@ shasum -a 256 -c dist/SHA256.txt
 
 发布者可同时提供 `CAT_SIGN_ID`（Developer ID Application 身份）和 `CAT_NOTARY_PROFILE`（本机钥匙串中的公证配置名），以完成签名、公证和票据装订。请勿将凭据提交至仓库。
 
+### 打包和隐私检查
+
+请从已审查的干净提交构建。Mac 和 Windows 构建先检查资源、源码和第三方模块摘要，再按各自清单装包。安装器还会在解压后比较每个文件的内容。打包脚本会拒绝多余文件、链接、常见凭据以及个人目录路径。扫描有漏报的可能，请在提交前手动核对新增的文件、截图、录音和授权信息。第三方说明见 [THIRD-PARTY.md](../THIRD-PARTY.md)。
+
+源码包从同一份 Git 提交读取 [源码清单](../Scripts/source-files.txt) 和文件内容。本地未跟踪的文件不会进入源码包。除构建可能刷新预览图 `dist/Cat.png` 外，清单内文件的工作区版本若与提交不同，打包会停止。预览图也只取提交中的版本。新增或删除源码时，请逐项核对清单与 `git -c core.quotePath=false ls-files` 的差异，在同一提交更新清单。解压后的独立源码包没有 Git 历史，重打包时按随附清单读取文件。
+
+任何平台都可以单独检查源码。以下命令在仓库根目录执行。
+
+```sh
+python3 -B Tests/package_test.py
+python3 -B Scripts/source-release.py --source-only
+shasum -a 256 -c dist/Cat-source.zip.sha256
+```
+
+提交到主分支或向主分支提交拉取请求时，GitHub Actions 会扫描 Git 历史和解压后的源码，分别构建 Mac 和 Windows 应用并运行集成测试。应用压缩包通过 Actions 产物和 Releases 分发。请勿将本地签名文件、环境配置、诊断日志或生成的应用包提交到仓库。
+
 ## Windows x64
 
-需要 Zig 0.14.1、Node.js 24、Python 3 和 curl。请将 Zig 加入 PATH，或把 `ZIG` 设为编译器的绝对路径。Mac 交叉构建使用 Zig，本地窗口与音量测试还会用到 `CXX` 或系统 `c++`。若系统将 Python 3 命名为 `python3`，请相应替换下方的 `python`。
+需要 Zig 0.14.1、Node.js 24、Python 3.9+ 和 curl。请将 Zig 加入 PATH，或把 `ZIG` 设为编译器的绝对路径。Mac 交叉构建使用 Zig，本地窗口与音量测试还会用到 `CXX` 或系统 `c++`。若系统将 Python 3 命名为 `python3`，请相应替换下方的 `python`。
 
 ```sh
 node Windows/test.cjs

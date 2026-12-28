@@ -155,7 +155,10 @@ function update(m){
  $('pause').textContent=state.paused?'▶':'Ⅱ';$('pause').title=state.paused?'继续桌面互动':'暂停桌面互动';
  $('purrPreview').disabled=$('voicePreview').disabled=!state.audio||!state.volume||state.paused;
  $('login').checked=m.login||m.oldLogin;
- $('login').previousElementSibling.textContent=m.oldLogin?'登录时启动的是其他目录的 Cat，关闭后重新勾选可切换到本版':'登录时启动';
+ $('login').disabled=!!(m.oldLogin||m.loginConflict);
+ $('login').previousElementSibling.textContent=m.loginFailed?'登录项读写失败，请检查权限后重试':
+   m.loginConflict?'登录项名称已被其他程序使用，已保留原设置':
+   m.oldLogin?'其他目录的 Cat 已设置登录启动，请先在原版本中关闭':'登录时启动';
  $('volumeState').textContent=state.off.includes('meow')?'已关闭音量键反应，仍可手动试听。':
    !m.volumeOK?'未连接音量通知。可在试玩场点击「喵叫」。':
    !state.audio||!state.volume?'系统音量变化时只做动作，不发声。':'系统音量变化时触发叫声。';

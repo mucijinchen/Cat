@@ -536,6 +536,7 @@
         if (document.hidden) { previous = null; stopAlarm(); }
         else protectFrames(200);
     });
+    window.muciPinned = () => pinned;
     window.pinBall = show => {
         cancelRetirement();
         stopSpin();

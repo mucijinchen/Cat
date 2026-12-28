@@ -15,7 +15,7 @@ function run({rows=[next],storage=new Map(),fail={},resume,version='1.9.6',netwo
    chrome:{webview:{postMessage:s=>sent.push(s),addEventListener:(k,f)=>incoming=data=>f({data})}},
    clearTimeout(){},setTimeout(f,n){if(n===30000)auto=f},setInterval(){},
    localStorage:{getItem:k=>storage.get(k)??null,setItem(k,v){if(fail.write)throw Error('quota');storage.set(k,v)}},
-   AbortSignal:{timeout:()=>({})},fetch:async url=>{calls++;return network?network(calls,url):{ok:true,json:async()=>rows}}};
+   AbortSignal:{timeout:()=>({})},fetch:async (url,options)=>{calls++;return network?network(calls,url,options):{ok:true,json:async()=>rows}}};
  load('host',c);c.catHost.receive(v=>frames.push(v));incoming({hardware:{test:false,resume}});
  return {send:incoming,sent,frames,auto,c,
    results:()=>sent.filter(s=>['offline','newer','current','available'].includes(s)),calls:()=>calls,
@@ -32,19 +32,40 @@ async function updates(){
    const app=run({rows});await app.manual();assert.deepEqual(app.results(),[expected]);
  }
  const newerBuild=run({version:'1.11.0'});await newerBuild.manual();assert.deepEqual(newerBuild.results(),['current']);
- const paged=run({network:(n,url)=>{
-   assert(url.endsWith('page='+n));
+ const paged=run({network:(n,url,options)=>{
+   assert.equal(url,'https://api.github.com/repos/mucijinchen/Cat/releases?per_page=100&page='+n);
+   assert.equal(options.credentials,'omit');assert.equal(options.referrerPolicy,'no-referrer');
+   assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
    return {ok:true,headers:{get:()=>n===1?'nextpage; rel="next"':null},json:async()=>n===1?[current]:[next]};
  }});
  await paged.manual();assert.equal(paged.calls(),2);assert.deepEqual(paged.results(),['newer']);
  const clock=100000000000,storage=new Map();
  const initial=run({clock,storage});initial.auto();await tick();assert.deepEqual(initial.results(),['available']);
+ assert.equal(JSON.parse(storage.get('updateCheck')).shown,'');
+ initial.send({updatePresented:true});
+ assert.equal(JSON.parse(storage.get('updateCheck')).shown,'1.10.0');
  const restart=run({clock,storage});restart.auto();await tick();assert.equal(restart.calls(),0);
  const day2=run({clock:clock+86400001,storage});day2.auto();await tick();
  assert.equal(day2.calls(),1);assert.deepEqual(day2.results(),[]);
  await day2.manual();assert.deepEqual(day2.results(),['newer']);
  const day3=run({clock:clock+2*86400001,storage,rows:[release('2.0.0')]});
  day3.auto();await tick();assert.deepEqual(day3.results(),['available']);
+ day3.send({updatePresented:true});
+ const rollback=run({clock:clock+3*86400001,storage});
+ rollback.auto();await tick();assert.deepEqual(rollback.results(),[]);
+ const delayed=new Map(),locked=run({resume:{locked:true},storage:delayed});
+ locked.auto();await tick();assert.equal(locked.calls(),0);assert.deepEqual(locked.results(),[]);
+ locked.send({locked:false});await tick();assert.deepEqual(locked.results(),['available']);
+ locked.send({updatePresented:false});assert.equal(JSON.parse(delayed.get('updateCheck')).shown,'');
+ locked.send({trayReady:true});locked.send({trayReady:true});
+ assert.deepEqual(locked.results(),['available','available']);
+ const retry=run({storage:delayed});retry.auto();await tick();
+ assert.equal(retry.calls(),0);assert.deepEqual(retry.results(),['available']);
+ retry.send({updatePresented:true});retry.auto();await tick();
+ assert.deepEqual(retry.results(),['available']);
+ const race=run();race.auto();race.send({locked:true});await tick();
+ assert.deepEqual(race.results(),[]);race.send({locked:false});await tick();
+ assert.equal(race.calls(),1);assert.deepEqual(race.results(),['available']);
  const concurrent=run();concurrent.auto();await Promise.all([concurrent.manual(),concurrent.manual()]);
  assert.equal(concurrent.calls(),1);assert.deepEqual(concurrent.results(),['newer']);
  const failure=run({network:()=>{throw Error('offline')}});
@@ -113,6 +134,22 @@ function recoveredSettings(){
  fail.write=false;app.send({command:'retrySave'});app.send({settings:{size:55}});
  assert.equal(app.snapshot().saveIssue,'');assert.equal(run({storage}).snapshot().state.size,55);
  assert.deepEqual([...storage].filter(([k])=>k.startsWith('preferences.backup.')).map(([,v])=>v),[original]);
+ const corrupt=new Map([['preferences','{broken']]);
+ let writes=0;
+ for(let restart=0;restart<2;restart++){
+   const retry=run({storage:corrupt});
+   retry.c.localStorage.setItem=(k,v)=>{
+     if(k==='preferences')throw Error('quota');
+     writes++;corrupt.set(k,v);
+   };
+   for(let i=0;i<5;i++)retry.send({command:'retrySave'});
+ }
+ assert.equal(writes,1);assert.equal(corrupt.size,2);
+ assert.equal(corrupt.get('preferences.backup.recovery'),'{broken');
+ assert.equal(corrupt.get('preferences'),'{broken');
+ run({storage:corrupt}).send({command:'retrySave'});
+ assert.equal(corrupt.get('preferences.backup.recovery'),'{broken');
+ assert.doesNotThrow(()=>JSON.parse(corrupt.get('preferences')));
  const old=new Map([['preferences',JSON.stringify({coat:'black',petting:false})]]);
  const compatible=run({storage:old});assert.equal(compatible.snapshot().saveIssue,'');
  compatible.send({settings:{mark:'paw'}});assert.equal(old.size,1);
@@ -216,6 +253,19 @@ function dragSwitch(){
  app.send({command:'toy'});app.c.muciToyHit=()=> 'tail';
  press(15,'left');toggle(false);press(22);toggle(true);press(22,'up');
  assert.deepEqual(actions().slice(-2),['dragTail','drop']);
+ for(const end of [{cancel:true},{point:[24,10,'up',0,0]}]){
+   const test=run();
+   test.send({settings:{avoidText:true}});
+   test.send({point:[10,10,'left',0,0]});test.send({point:[24,10,'',0,0]});
+   test.send({textCursor:true});assert.equal(test.frames.at(-1).textCursor,false);
+   test.send(end);test.send({point:[28,10,'',0,0]});
+   assert.equal(test.frames.filter(m=>'textCursor' in m).at(-1).textCursor,true);
+ }
+ const cross=run();
+ cross.send({point:[60,70,'left',0,0]});cross.send({point:[68,70,'',0,0]});
+ cross.send({point:[1,70,'',0,0],screen:1,viewport:{width:800,height:600,dpr:2}});
+ cross.send({point:[25,70,'',0,0]});cross.send({point:[25,70,'up',0,0]});
+ assert.deepEqual(cross.frames.map(m=>m.stop?'stop':m.input?.[2]).filter(Boolean),['left','hold','stop']);
  const locked=run({resume:{locked:true,inside:true}});
  locked.send({locked:false});locked.send({point:[5,5,'',0,0]});
  assert.equal(locked.frames.at(-1).input[0],5);
@@ -238,6 +288,11 @@ function studio(){
  incoming({page:'sheet'});
  incoming({state:config.clean({},animals),animals,saveIssue:'warn',oldLogin:true});
  assert(get('login').checked&&get('login').previousElementSibling.textContent.includes('其他目录'));
+ assert.equal(get('login').disabled,true);
+ incoming({state:config.clean({},animals),animals,saveIssue:'warn',loginConflict:true});
+ assert(get('login').disabled&&get('login').previousElementSibling.textContent.includes('其他程序'));
+ incoming({state:config.clean({},animals),animals,saveIssue:'warn',loginFailed:true});
+ assert(!get('login').disabled&&get('login').previousElementSibling.textContent.includes('失败'));
  assert.equal(c.document.body.dataset.page,'sheet');
  assert(!get('saveWarning').hidden);assert(get('forward').disabled&&get('export').disabled);
  assert(!get('stripes').hidden&&get('stripeOn').checked&&get('markControls').hidden);
@@ -419,7 +474,10 @@ async function combined(){
  });
  await check('Windows grid crosses 4s without resetting other clips and includes detail endpoint',()=>{
    const s=scene('sheet'),elapsed=()=>s.draws.at(-1).elapsed;
-   s.advance(8250);s.send({active:false});s.send({step:1});assert.equal(elapsed(),496/60);
+   s.advance(8250);s.send({active:false});assert.equal(s.timers.size,0);
+   s.send({step:1});assert.equal(s.timers.size,0);
+   assert(Math.abs(s.posts.at(-1).progress-(496/60%4)/4)<1e-8);
+   assert.equal(elapsed(),496/60);
    s.send({step:-1});assert.equal(elapsed(),8.25);
    s.send({time:1});assert.equal(elapsed(),239/60);
    s.send({step:1});assert.equal(elapsed(),4);

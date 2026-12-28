@@ -49,7 +49,15 @@ final class UpdateCheck: NSObject {
     private let defaults=UserDefaults.standard
     private let page=URL(string:"https://github.com/mucijinchen/Cat/releases/latest")!
     private let api="https://api.github.com/repos/mucijinchen/Cat/releases?per_page=100&page="
-    private let session=URLSession(configuration:.ephemeral)
+    static func publicReleaseConfiguration() -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        return config
+    }
+    private let session = URLSession(configuration: UpdateCheck.publicReleaseConfiguration())
     private var active=false
     private var interactive=false
     private var generation=0

@@ -49,7 +49,11 @@
  }
  function repaint(){
   if(blocked)return;
-  if(progressTimer==null)progressTimer=setInterval(progress,60);
+  if(!active){
+    if(progressTimer!=null)clearInterval(progressTimer);
+    progressTimer=undefined;
+    progress(); // one update for a seek, step or pause
+  }else if(progressTimer==null)progressTimer=setInterval(progress,60);
   muciSheet({width:innerWidth,height:innerHeight,elapsed,endHold:endHold(),playing:active,rate,action:index,direction,black:state.coat,joints:bone,outlineBlack:state.outlineBlack,stripes:state.stripes});
  }
  function reset(){muciPlay.place(innerWidth*.43,innerHeight*.5,true)}

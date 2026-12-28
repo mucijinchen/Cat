@@ -292,6 +292,12 @@ function tick(now,recovered = false) {
     }
     finally { tune.wakePx=wake; }
     sound.frame(readingText ? '' : p.state);
+    // The fade is complete. Keep the simulation and watchdog heartbeat
+    // running, but skip rasterization and native placement until visible.
+    if (readingText && now-hiddenSince >= 120 && !held && !yarn && !window.muciPinned?.()) {
+        renderNext(now,p.state,recovered);
+        return;
+    }
     paintCat(p);
     drawYarn(p,dt,now);
     if (!readingText) window.muciMark?.(now,p,ratio,scaleGoal);
@@ -371,7 +377,12 @@ function tryGrip() {
     pendingGrip = !held && window.muciAction?.('drag') !== false && !cat.grab({height:2,dy:0});
 }
 window.muciMeow = (level, manual=false) => {
-    if (readingText && !manual) return;
+    if (readingText) {
+        // A hidden pet cannot animate a manual preview. Use the same
+        // mixer, mute and gain as the visible path, without waking it.
+        if (manual && level !== -1) sound.meow(level,false);
+        return;
+    }
     if (!manual && window.muciAction?.('meow') === false) return;
     wakeFrame();
     if (level !== -1) {
