@@ -1,7 +1,10 @@
 name: Windows refresh verification
 on:
   push:
-    branches: [trial/windows-refresh-wynqvylq]
+    branches: ['trial/release-*', 'trial/windows-refresh-*']
+    paths: [Resources/Info.plist, 'Windows/**', 'Resources/desktop*.js', .github/workflows/windows-refresh.yml]
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -166,10 +169,42 @@ jobs:
           path: |
             selfcheck.txt
             check-*.txt
-      - uses: actions/upload-artifact@v6
-        if: success()
-        with:
-          name: Cat-Windows-${{ matrix.os }}
-          retention-days: 5
-          path: dist/Cat-Windows-x64.zip
+      - name: Verify the native package and Inno Setup compiler
+        shell: pwsh
+        run: |
+          function Get-VerifiedFile($Url, $Path, $Digest) {
+            curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 90 $Url -o $Path
+            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Digest) {
+              throw "Download or SHA-256 check failed for $Url"
+            }
+            Write-Host "Verified $Path $Digest"
+          }
+          $actual = (Get-FileHash -LiteralPath dist/Cat-Windows-x64.zip -Algorithm SHA256).Hash
+          $expected = ((Get-Content dist/Cat-Windows-x64.zip.sha256 -Raw) -split ' ')[0]
+          if ($actual -ne $expected) { throw 'Portable ZIP changed after testing' }
+          $bootstrap = "$env:RUNNER_TEMP\inno.exe"
+          Get-VerifiedFile 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' $bootstrap '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $dir = "$env:RUNNER_TEMP\inno"
+          $setup = Start-Process $bootstrap -ArgumentList "/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=""$dir""" -PassThru -Wait
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$dir\ISCC.exe")) { throw "Compiler setup failed ($($setup.ExitCode))" }
 
+      - name: Build the per-user x64 installer
+        shell: pwsh
+        run: ./Windows/build-installer.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe"
+
+      - name: Test installation, Cat, repair and uninstall
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          ./Windows/test-installer.ps1 dist/Cat-Windows-x64-Setup.exe .build/installer/Cat
+
+      - name: Save verified Windows downloads
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.os == 'windows-2025' && 'Cat-Windows-x64' || 'Cat-Windows-2022-x64' }}
+          path: |
+            dist/Cat-Windows-x64-Setup.exe
+            dist/Cat-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
