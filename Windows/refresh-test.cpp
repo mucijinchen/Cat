@@ -1,5 +1,5 @@
 #include "refresh.h"
-#include <cstdio>
+#include <stdio.h>
 int main(){
  RefreshMode desk,studio;
  unsigned rates[]={0,1,50,60,75,90,120,144,165,240,360,480,500,60,0};
@@ -12,5 +12,5 @@ int main(){
   studio.update(60);
   if(desk.hz!=(speed>1?speed:0)||studio.hz!=60)return 3;
  }
- std::puts("PASS independent display switches, unknown modes, RAWINPUT timing through 500 Hz (simulated)");
+ puts("PASS independent display switches, unknown modes, RAWINPUT timing through 500 Hz (simulated)");
 }

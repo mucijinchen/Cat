@@ -27,7 +27,7 @@ jobs:
           $hash = '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c'
           # Mirrors from https://ziglang.org/download/community-mirrors.txt
           $verified = $false
-          foreach ($base in @('https://ziglang.org/download/0.14.1', 'https://pkg.hexops.org/zig', 'https://zigmirror.hryx.net/zig')) {
+          foreach ($base in @('https://pkg.hexops.org/zig', 'https://ziglang.org/download/0.14.1', 'https://zigmirror.hryx.net/zig')) {
             Write-Output "Fetching $file from $base"
             curl.exe -fLsS --connect-timeout 12 --max-time 80 --speed-limit 65536 --speed-time 20 "$base/$file" -o "$env:RUNNER_TEMP/zig.zip"
             if ($LASTEXITCODE -ne 0) { continue }
@@ -41,6 +41,8 @@ jobs:
           "ZIG=$env:RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" >> $env:GITHUB_ENV
       - name: Check inputs and package Cat
         run: |
+          $env:ZIG_GLOBAL_CACHE_DIR="$PWD/.build/windows/cache"
+          $env:ZIG_LOCAL_CACHE_DIR="$PWD/.build/windows/local"
           & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/startup-test.cpp -o startup-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\startup-test.exe

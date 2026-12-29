@@ -4,7 +4,8 @@ const root=path.resolve('.build/windows/nativeCat/Cat/web');
 const read=f=>fs.readFileSync(path.join(root,f),'utf8');
 const config={...require('./state.cjs').defaults,scale:.67,audio:false};
 function view(name,hash=''){
- let t=1000,fn,accept,draws=0;
+ let t=1000,fn,accept,draws=0,serial=0;
+ const timers=new Map();
  const e={},msg=[],paint=new Proxy({getTransform:()=>({a:1,b:0}),measureText:()=>({width:50}),fill(){draws++}},{get:(o,k)=>o[k]||(()=>{})});
  function surface(){return {style:{},cloneNode:surface,getContext:()=>paint,addEventListener(){},append(){}}}
  const captured=new Set(),body=surface();
@@ -14,12 +15,63 @@ function view(name,hash=''){
  const w=vm.createContext({console,Path2D:class {moveTo(){} ellipse(){}},location:{hash},parent,document:{body,querySelector:()=>canvas,createElement:surface},
   addEventListener:(key,f)=>{e[key]=f},innerWidth:1024,innerHeight:640,devicePixelRatio:1.25,
   catHost:{send:(...v)=>msg.push(v),receive:f=>{accept=f}},requestAnimationFrame:f=>{fn=f;return 1},
-  performance:{now:()=>t},cancelAnimationFrame:()=>{fn=null},setInterval(){},clearTimeout(){},setTimeout(){}});
+  performance:{now:()=>t},cancelAnimationFrame:()=>{fn=null},setInterval(){},
+  clearTimeout:id=>timers.delete(id),setTimeout:(f,delay=0)=>{timers.set(++serial,{f,due:t+delay});return serial}});
  w.window=w;
  const run=src=>vm.runInContext(src,w);
  for(const [,file] of read(name+'.html').matchAll(/<script src="([^"]+)"/g))vm.runInContext(read(file),w,{filename:file});
- return {run,msg,events:e,captured,send(m){if(accept)accept(m);else e.message({data:m,source:parent})},step(ms=1000/60){t+=ms;fn?.(t)},draws:()=>draws};
+ return {run,msg,events:e,captured,send(m){if(accept)accept(m);else e.message({data:m,source:parent})},step(ms=1000/60){
+   t+=ms;
+   for(const [id,entry] of [...timers])if(entry.due<=t&&timers.delete(id))entry.f();
+   const dispatch=fn;fn=null;dispatch?.(t);
+ },draws:()=>draws};
 }
+// Deterministic callback injection. No GPU/physical FPS claims. Each step
+// consumes a one-shot request, so a dropped re-arm cannot pass this test.
+for(const [name,hash] of [['desktop',''],['scene','#play']]){
+ const v=view(name,hash),home=name==='scene';
+ v.send({state:{...config,scale:.64,coat:'black',reduced:true,fullRoll:true}});
+ const roll=()=>home?v.run('muciPlay.scroll(450,270,0,32)'):v.send({input:[450,270,'scroll',0,32]});
+ if(!home)v.send({input:[450,270,'',0,0]});
+ v.step();
+ v.run('const initialController=cat,originalBody=paintCat;let painted=0,changes=0,angle;paintCat=p=>{originalBody(p);painted++;if(p.state==="roll"&&angle!==p.pose.root.pitch)changes++;angle=p.pose.root.pitch}');
+ for(let i=0;i<20;i++){roll();v.step()}
+ for(const hz of [60,75,90,120,144,165,240,360,480,59.94,60,0]){
+   v.send({displayHz:hz});
+   assert.equal(v.run('catDisplay.hz'),hz);
+   v.run('painted=changes=0');
+   const n=24,period=1000/(hz||144);
+   for(let i=0;i<n;i++){roll();v.step(period)}
+   assert.equal(v.run('cat===initialController'),true);
+   assert.equal(v.run('painted'),n,name+' lost callbacks at '+hz);
+   assert.equal(v.run('changes'),n,name+' frozen roll at '+hz);
+ }
+ v.run('setSceneVisible(false)');v.send({displayHz:360});v.step(100);
+ assert.equal(v.run('painted'),24);
+ v.run('setSceneVisible(true)');roll();v.step(1000/360);
+ assert.equal(v.run('painted'),25);
+ console.log('PASS simulated '+name+' cadence 60/75/90/120/144/165/240/360/480/59.94/60/unknown, controller retained, pause/resume');
+}
+// Do not change system preferences for the timing probe. Reduced motion
+// still freezes the spin, and freezes rolling only when explicitly opted out.
+for(const fullRoll of [false,true]){
+ const v=view('desktop');
+ v.send({state:{...config,coat:'black',reduced:true,fullRoll}});
+ v.send({input:[450,270,'',0,0]});v.step();
+ v.run('let phase,angle;const original=paintCat;paintCat=p=>{original(p);phase=p.pose.eyes.phase;angle=p.pose.root.pitch};cat.trigger("spinFall")');
+ for(let i=0;i<30;i++)v.step();
+ const fixed=v.run('phase');
+ for(let i=0;i<10;i++)v.step();
+ assert.equal(v.run('phase'),fixed);
+ v.run('cat.trigger("idle")');
+ const angles=new Set();
+ for(let i=0;i<44;i++){
+   v.send({input:[450,270,'scroll',0,32]});v.step();
+   if(i>=28)angles.add(v.run('angle'));
+ }
+ assert.equal(angles.size,fullRoll?16:1);
+}
+console.log('PASS reduced motion on/off for rolling without overriding the spin preference');
 const desktop=view('desktop'),play=view('scene','#play'),bones=view('scene','#joints'),sheet=view('scene','#sheet');
 for(const v of [desktop,play,bones,sheet]){
  for(const {id} of desktop.run('CatModels').flatMap(a=>a.variants)){

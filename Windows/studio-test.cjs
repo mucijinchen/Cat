@@ -12,7 +12,9 @@ const context=vm.createContext({
  addEventListener:(k,fn)=>{if(k==='message')route=(source,data)=>fn({source,data:{route:elements.scene.src?.slice('scene.html'.length).split('#')[0],...data}})}
 });
 context.top=context.window=context;
+vm.runInContext(fs.readFileSync('Windows/runtime.js','utf8'),context);
 vm.runInContext(fs.readFileSync('Windows/studio.js','utf8'),context);
+deliver({displayHz:120});
 deliver({state,animals:[{name:'cat',variants:[{title:'black',id:'black'}]}]});
 for(let i=0;i<100;i++){
  deliver({page:'play'});
@@ -50,6 +52,14 @@ route(inspector,{loaded:'classic'});
 route(live,{loaded:'play'});
 assert.equal(panels.at(-1).layout.closeUp,true);
 assert.equal(panels.at(-1).layout.showSide,true);
+assert.equal(panels.find(p=>p.state).displayHz,120);
+for(const hz of [60,144,240,360,0,120]){
+ deliver({displayHz:hz});
+ assert.equal(sent.at(-1).displayHz,hz);
+ assert.equal(panels.at(-1).displayHz,hz);
+ assert.equal(elements.scene.contentWindow,live);
+}
+console.log('PASS display changes forwarded to the active home and action strip without reload');
 assert(!elements.demos&&!elements.tricks&&!elements.export);
 elements.freePlay.onclick();
 assert.equal(panels.at(-1).layout.closeUp,false);
