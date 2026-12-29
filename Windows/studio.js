@@ -231,6 +231,11 @@ function update(m){
  message({state,blocked});panelMessage({state,blocked});
 }
 catHost.receive(m=>{
+ if('displayHz'in m){
+   window.catDisplay.set(m.displayHz);
+   message(m);panelMessage(m);
+   return;
+ }
  if(m.requestPreviewDpr&&panelDpr)send('markPreview',panelDpr);
  if(m.markPreview)showMark(m.markPreview);
  if(m.deactivate||m.blocked)controlHover(false);
@@ -257,7 +262,7 @@ window.addEventListener('message',e=>{
   if(m.loaded==='classic'){
    inspectorReady=true;$('closeup').disabled=false;
    if(ready){panelFailed=false;window.clearTimeout?.(loadTimer)}
-   panelMessage({state,animals,actions:names,blocked,layout:{closeUp,showSide},...galleryState()});
+   panelMessage({displayHz:window.catDisplay?.hz,state,animals,actions:names,blocked,layout:{closeUp,showSide},...galleryState()});
   }else if(m.sceneFailed){
    panelFailed=true;inspectorReady=false;$('closeup').disabled=true;
    inInspector=closeUp=false;layoutPlayground();
@@ -275,7 +280,7 @@ window.addEventListener('message',e=>{
  if(e.source!==scene.contentWindow)return;
  if(m.loaded && m.loaded===page && m.route===route){
   if(page!=='play'||inspectorReady){panelFailed=false;window.clearTimeout?.(loadTimer)}
-  sceneReady(true);message({state,animals,blocked,closeUp});
+  sceneReady(true);message({displayHz:window.catDisplay?.hz,state,animals,blocked,closeUp});
   if(inspectorReady)panelMessage({layout:{closeUp,showSide}});
   return;
  }

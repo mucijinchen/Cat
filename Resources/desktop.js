@@ -191,7 +191,8 @@ function renderNext(now,state,recovered) {
         },Math.max(21,now+3*1000/window.muciBodyHz-performance.now()));
         return;
     }
-    if (window.desktopMotion) return nextFrame(now,recovered);
+    if (window.desktopMotion || (window.catDisplay && !window.catDisplay.canNap(state)))
+        return nextFrame(now,recovered);
     // Other hosts retain their idle pacing and input cancellation.
     const still = now-lastInput;
     const wait = still > 1000 && state === 'sleep' ? 50 :

@@ -129,6 +129,7 @@ Windows/build-installer.ps1
 Windows/build.mjs
 Windows/cat.cpp
 Windows/check.js
+Windows/classic.js
 Windows/desktop-client.js
 Windows/engine-test.cjs
 Windows/guard-test.cpp
@@ -142,7 +143,10 @@ Windows/native-test.py
 Windows/pcm-test.cpp
 Windows/pcm.h
 Windows/pcm.js
+Windows/play.js
 Windows/recovery.h
+Windows/refresh-test.cpp
+Windows/refresh.h
 Windows/reliability-test.cjs
 Windows/resources.mjs
 Windows/runtime.js

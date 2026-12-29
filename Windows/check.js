@@ -8,6 +8,49 @@
  }
  const log=s=>chrome.webview.postMessage('diagnostic:'+String(s).slice(0,180));
  addEventListener('error',e=>log(e.message+' at line '+e.lineno));
+ // Sample only Cat's final canvas. Keep GPU readback out of timed draws.
+ async function measure(view,label,drive){
+   const rate=view.catDisplay,original=view.paintCat;
+   if(rate.hz==null||!original)throw Error(label+' missing display or renderer');
+   let raf=0,paints=0,changed=0,pitch,id,previous,maximum=0,active=false;
+   view.paintCat=function(p){
+     original(p);
+     if(!active)return;
+     const t=view.performance.now();
+     if(previous)maximum=Math.max(maximum,t-previous);
+     previous=t;paints++;
+     if(p.state==='roll'&&p.pose.root.pitch!==pitch)changed++;
+     pitch=p.pose.root.pitch;
+   };
+   function next(){
+     if(active)raf++;
+     drive();
+     id=view.requestAnimationFrame(next);
+   }
+   try{
+     next();await wait(280);
+     const start=performance.now();active=true;
+     await wait(1550);active=false;
+     const elapsed=(performance.now()-start)/1000;
+     log('cadence '+label+' modeHz='+rate.hz+' callbacks='+raf+' draws='+paints+' angles='+changed+
+         ' callbackHz='+(raf/elapsed).toFixed(1)+' bodyHz='+(paints/elapsed).toFixed(1)+' maxMs='+maximum.toFixed(1));
+     if(raf<10||Math.abs(paints-raf)>2||changed<paints*.75)throw Error(label+' missed body updates');
+     const c=view.document.querySelector('canvas'),g=c.getContext('2d');
+     let last,unique=0;
+     for(let i=0;i<5;i++){
+       await wait(85);
+       const pixels=g.getImageData(0,0,c.width,c.height).data;
+       let hash=0;
+       for(let n=3;n<pixels.length;n+=4)hash=(Math.imul(hash,31)+pixels[n])|0;
+       if(hash&&hash!==last)unique++;
+       last=hash;
+     }
+     log('pixels '+label+' changed='+unique+'/5 size='+c.width+'x'+c.height);
+     if(unique<2)throw Error(label+' frozen canvas');
+   }finally{
+     view.cancelAnimationFrame(id);view.paintCat=original;
+   }
+ }
  let started=false;
  chrome.webview.addEventListener('message',async({data:m})=>{
   if(started||!(m.hardware?.test||m.state?.test))return;
@@ -41,6 +84,7 @@
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
     await until(()=>sound.diagnostics().decoded===43);
     log('Audio '+JSON.stringify(sound.diagnostics()));
+    log('Host reduced motion='+matchMedia('(prefers-reduced-motion: reduce)').matches+' isolated timing profile=full');
     // Suspend only Cat's desktop draws, leaving the muted audio clock
     // running. Time the first resumed black-cat pose by its eye phase,
     // independently of the controller's time bookkeeping.
@@ -103,6 +147,7 @@
     stats('micro');
     for(let i=0;i<144;i++){probe(Math.floor(i/18)%2?'up':'down');await wait(27)}
     stats('roll');CatRig.draw=render;
+    await measure(window,'desktop',()=>probe('down'));
     if(!sound.diagnostics().loops.includes('roll'))throw Error('missing roll loop');
     if(!sound.diagnostics().running&&!loops)throw Error('missing native roll samples');
     await wait(1400);
@@ -132,6 +177,10 @@
     await until(()=>inspectorReady);
     if(!closeUp)throw Error('Expected close-up on first launch');
     $('freePlay').click();await until(()=>!closeUp);
+    const surface=scene.contentWindow;
+    await until(()=>surface.catDisplay?.hz===window.catDisplay.hz&&surface.muciPlay);
+    await measure(surface,'studio',()=>surface.muciPlay.scroll(surface.innerWidth*.45,surface.innerHeight*.53,0,32));
+    await wait(550);
     const slider=$('mockVolume');
     if(!slider.clientWidth)throw Error('Missing free play volume slider');
     slider.value=74;slider.dispatchEvent(new Event('input'));
@@ -185,7 +234,7 @@
        Math.abs(c.width/c.height-c.clientWidth/c.clientHeight)>.02))throw Error('Distorted pet thumbnail');
     }
     groups[0].click();
-    const rig=live.CatRig,draw=rig.draw,origins=[];
+    const rig=live.CatRig,draw=live.muciDrawCoverage,origins=[];
     const rail=control('rail'), track=control('moves');
     const inView=()=>[...track.children].filter(b=>{
       const r=b.getBoundingClientRect(),box=track.getBoundingClientRect();
@@ -200,12 +249,12 @@
     log('Carousel: '+n+' visible, both directions');
     const still=state.reduced||inspector.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches;
     log('Close-up reduced motion='+still);
-    rig.draw=function(g,p,o){
+    live.muciDrawCoverage=function(g,p,o,d){
      if(g.canvas===hero){
       const rect=hero.getBoundingClientRect();
       origins.push([rect.x+o.x,rect.y+o.y,o.scale]);
      }
-     return draw(g,p,o);
+     return draw(g,p,o,d);
     };
     try{
      const avoid=classic.querySelector('#avoidText'),initial=avoid.checked;
@@ -250,7 +299,7 @@
      if(!origins.every(v=>v.every(Number.isFinite)))throw Error('Invalid pose');
      if(Math.abs(origins.at(-1)[0]-x)>1)throw Error('Unexpected horizontal shift');
      log('Playground: 12 pet cards, stable controls, 16 playable actions');
-    }finally{rig.draw=draw}
+    }finally{live.muciDrawCoverage=draw}
     classic.querySelector('#groups button:nth-child(3)').click();
     classic.querySelector('#moves button:nth-child(4)').click();
     await until(()=>classic.querySelector('#moves button:nth-child(4)').getAttribute('aria-pressed')==='true');

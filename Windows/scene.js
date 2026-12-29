@@ -80,6 +80,10 @@
  addEventListener('message',e=>{
   if(e.source!==parent)return;
   const m=e.data,first=!state;
+  if('displayHz'in m){
+    window.catDisplay?.set(m.displayHz);
+    if(!m.state)return;
+  }
   if(panel){
    if('blocked' in m)muciClassic.suspend(m.blocked);
    if(m.layout)muciClassic.layout(m.layout.showSide,300,m.layout.closeUp);

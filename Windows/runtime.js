@@ -2,6 +2,23 @@
 // Resource errors do not reach window.onerror. Script exceptions may reach
 // both listeners. Report each failed document only once.
 (()=>{
+ // One pending request per visible surface. The compositor supplies the
+ // actual cadence, including fractional and variable refresh. Never gate
+ // faster callbacks on rounded Windows mode metadata or a 60 Hz timer.
+ window.catDisplay={
+   hz:null,
+   set(hz){
+     if(!Number.isFinite(hz)||hz<0||hz===this.hz)return;
+     this.hz=hz;
+     // A pending idle timer belongs to the previous display.
+     if(typeof wakeFrame==='function')wakeFrame();
+   },
+   // Once still, coalesce idle frames. During any visible transition,
+   // gesture or playback, consume every available compositor callback.
+   canNap(state){
+     return state==='idle'||state==='sleep';
+   }
+ };
  let failed=false;
  function fail(){
   if(failed)return;

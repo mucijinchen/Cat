@@ -14,6 +14,7 @@
 #include "pets.h"
 #include "runtime-files.h"
 #include "input.h"
+#include "refresh.h"
 #include "startup.h"
 #include "guard.h"
 #include "recovery.h"
@@ -28,6 +29,8 @@ struct View{
  ICoreWebView2Controller* controller{};
  ICoreWebView2* web{};
  bool ready=false,loading=false,probing=false;
+ HMONITOR display{};
+ RefreshMode rate;
  PageRecovery recovery;
  void responsive(){
   if(probing){KillTimer(h,ProbeTimeout);probing=false;}
@@ -90,6 +93,26 @@ void report(PCWSTR text){
  if(!testing)return;
  FILE* f=_wfopen(L"selfcheck.txt",L"a");
  if(f){fprintf(f,"%ls\n",text);fclose(f);}
+}
+// Query each HWND separately. Moving the studio does not move the desktop
+// pet. Cache the monitor on ordinary moves, refresh even on same-DPI mode
+// switches and always resend to a newly created WebView.
+void refreshDisplay(View& v,bool force=false){
+ if(!v.ready||!v.h)return;
+ HMONITOR m=MonitorFromWindow(v.h,MONITOR_DEFAULTTONEAREST);
+ if(!force&&m==v.display&&m)return;
+ MONITORINFOEXW info{};info.cbSize=sizeof(info);
+ DEVMODEW mode{};mode.dmSize=sizeof(mode);
+ const bool ok=m&&GetMonitorInfoW(m,&info)&&EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode);
+ v.display=ok?m:nullptr;
+ v.rate.update(ok?mode.dmDisplayFrequency:0);
+ wchar_t line[100];
+ if(testing){
+  StringCchPrintfW(line,100,L"refresh %s hz=%u api=%s",&v==&desk?L"desktop":L"studio",v.rate.hz,ok?L"current":L"unknown");
+  report(line);
+ }
+ StringCchPrintfW(line,100,L"{\"displayHz\":%u}",v.rate.hz);
+ v.send(line);
 }
 // Count private committed bytes, not shared DLL pages or unrelated Edge processes.
 SIZE_T privateBytes(DWORD pid){
@@ -344,7 +367,7 @@ void motion(){
  static LARGE_INTEGER freq{},last{};
  if(!freq.QuadPart)QueryPerformanceFrequency(&freq);
  LARGE_INTEGER t;QueryPerformanceCounter(&t);
- if((t.QuadPart-last.QuadPart)*240<freq.QuadPart)return;
+ if(!desk.rate.due(t.QuadPart-last.QuadPart,freq.QuadPart))return;
  last=t;sample();
 }
 void raw(LPARAM l){
@@ -435,6 +458,7 @@ void message(bool main,PCWSTR s){
  if(!lstrcmpW(s,L"ready")){
   report(main?L"Desktop ready":L"Studio ready");
   v.ready=true;KillTimer(v.h,ReadyTimeout);
+  refreshDisplay(v,true);
   if(!main)pendingTab=true;
   panelVisibility();
   hardware();
@@ -750,6 +774,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(main)desk.bounds();
   else if(ui.controller){ui.visible(w!=SIZE_MINIMIZED);ui.bounds();}
   if(h==ui.h)panelVisibility();
+  if(w!=SIZE_MINIMIZED)refreshDisplay(main?desk:ui);
   break;
  case WM_ACTIVATE:
   if(h==ui.h&&LOWORD(w)==WA_INACTIVE)deactivateStudio();
@@ -761,9 +786,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(!main){
    auto r=(RECT*)l;SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
   }else displayDirty=true;
+  refreshDisplay(main?desk:ui,true);
   return 0;
- case WM_DISPLAYCHANGE:if(main)displayDirty=true;break;
- case WM_MOVE:if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();break;
+ case WM_DISPLAYCHANGE:
+  if(main)displayDirty=true;
+  refreshDisplay(main?desk:ui,true);break;
+ case WM_MOVE:
+  if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();
+  refreshDisplay(main?desk:ui);break;
  case pulseMessage:
   InterlockedIncrement(&pumpSequence);
   if(main&&active&&!passive()){ShowWindow(h,SW_HIDE);PostQuitMessage(1);}
@@ -775,11 +805,13 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_WTSSESSION_CHANGE:
   if(main&&(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK)){
    sessionLocked=w==WTS_SESSION_LOCK;sessionChanged();
+   if(!sessionLocked){refreshDisplay(desk,true);refreshDisplay(ui,true);}
   }
   return 0;
  case WM_POWERBROADCAST:
   if(main&&(w==PBT_APMSUSPEND||w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND)){
    suspended=w==PBT_APMSUSPEND;sessionChanged();
+   if(!suspended){refreshDisplay(desk,true);refreshDisplay(ui,true);}
   }
   return TRUE;
  case WM_TIMER:

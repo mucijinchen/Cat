@@ -4,6 +4,7 @@
    if(state)desktopOptions(overControls?{...state,mark:'system',replaceArrow:false}:state);
  }
  catHost.receive(m=>{
+   if('displayHz' in m)window.catDisplay.set(m.displayHz);
    if(m.stop){window.muciBusy(false);muciStop();if(!m.state)sound.set(false)}
    // stopCat clears the old viewport. Install the target dimensions after
    // that reset and before the host's first pointer sample starts the RAF.

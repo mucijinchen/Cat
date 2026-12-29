@@ -62,7 +62,7 @@
  function publish(requestPreviewDpr=false){
    if(cfg.volume>0)audibleVolume=cfg.volume;
    const pet=animals.find(a=>a.variants.some(p=>p.id===cfg.coat));
-   const state={...cfg,scale:cfg.size/75*pet.scale,reduced:reducedMotion.matches,test:hardware.test};
+   const state={...cfg,scale:cfg.size/75*pet.scale,reduced:hardware.test?false:reducedMotion.matches,test:hardware.test};
    const was=active;
    active=!cfg.paused&&!locked&&!inside;
    if(waiting&&(!active||waiting.coat!==cfg.coat||
@@ -246,6 +246,7 @@
  }
  port.addEventListener('message',({data:m})=>{
    if(m.ping){post('pong');return}
+   if('displayHz' in m){receive(m);return}
    if(typeof m.updatePresented==='boolean'){
      if(m.updatePresented&&sentNotice&&unseen(sentNotice)){
        lastShown=sentNotice;

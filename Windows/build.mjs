@@ -35,7 +35,7 @@ const studio=read('Windows/studio.html');
 const iconSrc='src="icon.png"';
 assert.equal(studio.split(iconSrc).length,2,'Expected one studio icon');
 save(path.join(target,'studio.html'),studio.replace(iconSrc,'src="data:image/png;base64,'+icon.toString('base64')+'"'));
-for(const n of ['studio.js','studio.css','scene.js','desktop-client.js','runtime.js','pcm.js','host.js','check.js'])
+for(const n of ['studio.js','studio.css','scene.js','classic.js','play.js','desktop-client.js','runtime.js','pcm.js','host.js','check.js'])
  copy('Windows/'+n,path.join(target,n));
 const animals=[...read('Sources/PetModel.swift').matchAll(/PetModel\(title:"([^"]+)",scale:([.\d]+),variants:\[([^\]]+)\]/g)].map(([,name,k,list])=>({
  name,scale:Number(k),variants:[...list.matchAll(/\("([^"]+)","([^"]+)"\)/g)].map(([,id,title])=>({id,title}))
@@ -52,7 +52,7 @@ for(const row of read('Vendor/Original/SHA256.txt').trim().split('\n')){
 }
 copy('Vendor/CatCursor/Resources/yarn.js',path.join(target,'yarn.js'));
 copy('Vendor/CatCursor/LICENSE',path.join(root,'CatCursor-LICENSE.txt'));
-for(const n of ['desktop','mixer','paws','bridge','desktopUI','play','classic','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
+for(const n of ['desktop','mixer','paws','bridge','desktopUI','sheet'])copy('Resources/'+n+'.js',path.join(target,n+'.js'));
 // WebView2 has no Mac frame deadline worker. Keep its original local-only CSP.
 const html=read('Resources/index.html').replace(' worker-src blob:;', '').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
 // Match the outer studio's color scheme before the first paint. Otherwise
