@@ -92,7 +92,13 @@ struct PetInspector: NSViewRepresentable {
         private var sentRangeRevision = 0
         var paused: Bool?
         var layout: String?
-        var lastSystem: String?
+        struct SystemState: Encodable, Equatable {
+            let login: Bool
+            let count: Int
+            let desktop: Bool
+            let loginNote, input, audio, recovery: String
+        }
+        var lastSystem: SystemState?
         var request: UInt = 0
         let player: SheetPlayer
         var playback: SheetPlayback?
@@ -117,11 +123,13 @@ struct PetInspector: NSViewRepresentable {
                 sentRangeRevision = rangeRevision
                 web.send(model.config.classicSnapshot(paused:model.paused,rangeRevision:rangeRevision))
             }
-            let note = String(decoding:(try? JSONEncoder().encode(model.loginNote)) ?? Data(), as:UTF8.self)
-            let system = "muciClassic.system(\(model.loginEnabled),\(model.config.excluded.count),\(model.desktopEnabled),\(note))"
-            if force || system != lastSystem {
+            // Only serialize status changes. Playback updates also call sync.
+            let system = SystemState(login:model.loginEnabled, count:model.config.excluded.count,
+                desktop:model.desktopEnabled, loginNote:model.loginNote, input:model.inputStatus,
+                audio:model.audioStatus, recovery:model.recoveryNote)
+            if force || system != lastSystem, let data = try? JSONEncoder().encode(system) {
                 lastSystem = system
-                web.send(system)
+                web.send("muciClassic.system(\(String(decoding:data,as:UTF8.self)))")
             }
             if force {
                 web.send("muciClassic.restore(\(model.lastOffset),\(model.lastGroup),\(model.lastRail))")

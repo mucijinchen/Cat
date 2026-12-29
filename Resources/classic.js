@@ -213,15 +213,18 @@
         movingHome=false;
         remember();
     }
-    function system(autoLaunch,count,desktop,note='') {
+    function system({login,count,desktop,loginNote,input,audio,recovery}) {
         if(typeof desktop==='boolean'){
             $('desktopRow').hidden=false;
             $('desktopFollow').checked=desktop;
             $('inputHint').textContent=desktop?'指针移出主页后，宠物会跟随指针。关闭主页仍可跟随，菜单栏可退出。':'桌面跟随已关闭，仍可在主页内试玩。菜单栏可以重新开启跟随。';
         }
-        $('login').checked=autoLaunch;
-        $('loginNote').textContent=note;
-        $('loginNote').hidden=!note;
+        $('login').checked=login;
+        for(const [id,text] of [['loginNote',loginNote],['inputState',desktop&&input],
+                                ['audioState',desktop&&audio],['recoveryNote',recovery]]) {
+            $(id).textContent=text||'';
+            $(id).hidden=!text;
+        }
         $('manageApps').disabled=!count;
         $('manageApps').textContent=count?'管理 ('+count+')':'管理';
     }
@@ -241,7 +244,8 @@
             '<div class="rule"></div><div class="checks"><span>在指定应用中暂停</span><button id="manageApps" disabled>管理</button></div>',
             '<button id="addApp">'+icon('M12 5v14M5 12h14')+'添加应用</button></article>',
             '<article id="inputCard"><h2>'+icon('M5 2v17l5-5 4 8 3-2-4-7h8z')+'输入状态</h2>',
-            '<p id="inputHint">在窗口内试玩，指针移到窗口外可在桌面跟随。</p></article>'
+            '<p id="inputHint">在窗口内试玩，指针移到窗口外可在桌面跟随。</p>',
+            '<p id="inputState" hidden></p><p id="audioState" hidden></p><p id="recoveryNote" hidden></p></article>'
         ].join('');
     }
     const ranges={
@@ -581,7 +585,7 @@
           #side #addApp svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
           #side #manageApps{min-width:80px}
           #desktopRow[hidden]{display:none!important}
-          #inputHint{min-height:54px}
+          #inputHint{min-height:54px} #inputState,#audioState{min-height:36px} #loginNote,#recoveryNote{overflow-wrap:anywhere}
           #side #systemCard small,#side p{font-size:12px;line-height:18px;color:var(--muted);margin:0}
           /* Keep all three commonly used cards reachable in the regular
              window. Short windows scroll without shrinking the targets. */

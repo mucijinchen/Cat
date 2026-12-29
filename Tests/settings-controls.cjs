@@ -64,6 +64,16 @@ function verify(reduced,width,h){
     let conf={...original,reduced,actionOrder:order}
     const update=edit=>{conf={...conf,...edit};api.configure(conf,models,update)}
     update({})
+    const status={login:true,count:2,desktop:true,loginNote:'登录项等待批准',input:'已连接',audio:'已连接声音',recovery:'已保留备份'}
+    api.system(status)
+    assert.equal(find('login').checked,true)
+    assert.equal(find('loginNote').textContent,status.loginNote)
+    assert.equal(find('recoveryNote').textContent,status.recovery)
+    assert.equal(find('inputState').textContent,status.input)
+    assert.equal(find('audioState').textContent,status.audio)
+    api.system({...status,desktop:false,loginNote:'',recovery:'',count:0})
+    for(const id of ['inputState','audioState','loginNote','recoveryNote'])assert.equal(find(id).hidden,true)
+    assert.equal(find('manageApps').disabled,true)
     observers.forEach(f=>f())
     const pages=()=>find('movePages').children.filter(b=>!b.hidden)
     const roll=find('rollOptions'), full=find('fullRoll')
