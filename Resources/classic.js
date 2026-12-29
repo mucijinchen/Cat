@@ -587,10 +587,17 @@
           #desktopRow[hidden]{display:none!important}
           #inputHint{min-height:54px} #inputState,#audioState{min-height:36px} #loginNote,#recoveryNote{overflow-wrap:anywhere}
           #side #systemCard small,#side p{font-size:12px;line-height:18px;color:var(--muted);margin:0}
-          /* Keep all three commonly used cards reachable in the regular
-             window. Short windows scroll without shrinking the targets. */
-          #side :is(#petCard,#cursorCard,#playbackOptions){gap:8px;padding:12px 15px}
-          #side #pets canvas{height:56px}
+          /* Leave room for different system font metrics and the menu bar.
+             Keep the controls full size and let short windows scroll. */
+          #side :is(#petCard,#cursorCard,#playbackOptions){
+            gap:clamp(4px,calc(4vh - 19px),8px);
+            padding:clamp(6px,calc(5vh - 22px),12px) 15px}
+          #side #pets canvas{height:clamp(42px,calc(14vh - 35px),56px)}
+          #side #pets button{line-height:16px}
+          @media(max-height:570px){
+            #inspector,#side{gap:6px}
+            #side #pets button{padding-block:2px 4px}
+          }
           #side #inkValue{display:inline-block;width:65px;white-space:nowrap;font-family:ui-monospace,Menlo,monospace}
           #side .setting{grid-template-columns:67px minmax(0,1fr)}
           #side .size{gap:8px}

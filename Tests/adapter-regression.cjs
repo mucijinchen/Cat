@@ -98,6 +98,23 @@ test('新坐标先到、视口稍后扩大',()=>{
   p.step(20)
   assert.deepEqual([p.w.probeHot.x,p.w.probeHot.y],[1100,710])
 })
+test('静止毛线球复用原像素，旋转、移动、线头、缩放和替换球立即重绘',()=>{
+  const p=page(true)
+  p.w.localSpriteOutput=true
+  p.run('yarn=createYarn();yarn.b.tail=[{x:2,z:3}]')
+  const reuse=()=>p.run('reuseStudioToy(yarn.b,0,0)')
+  const pack=()=>p.run("toyFrame.packed=[0,0,'sprite']")
+  assert.equal(reuse(),false)
+  assert.equal(reuse(),false)
+  for(const change of ['yarn.b.m[0]+=.001','yarn.b.x+=.01','yarn.b.y+=.01','yarn.b.z+=.01',
+                        'yarn.b.tail[0].x+=.01','yarn.b.r+=.01','ratio+=.5','sizeBallCanvas()',
+                        'yarn={b:JSON.parse(JSON.stringify(yarn.b))}']){
+    pack()
+    assert.equal(reuse(),true)
+    p.run(change)
+    assert.equal(reuse(),false,change)
+  }
+})
 test('放球后同物种改色',()=>{
   const p=page()
   p.point()

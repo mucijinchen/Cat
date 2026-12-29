@@ -44,7 +44,9 @@ final class LabCanvas: LabDisplayView {
     private var configuration = ""
     private(set) var sceneRate = 0
     private var nativeRate = 0
-    private var pulsePending = false
+    private var pulsesInFlight = 0
+    private var pulseSerial: UInt64 = 0
+    private var presentedSerial: UInt64 = 0
     private var pulseEpoch: UInt = 0
     private(set) var skippedPulses = 0
     let sprites=PlaygroundSprites(frame:.zero)
@@ -174,7 +176,7 @@ final class LabCanvas: LabDisplayView {
             guard let self else { return }
             failure = reason
             pulseEpoch &+= 1
-            pulsePending = false
+            pulsesInFlight = 0
             requestScene(0)
             sprites.clear()
             web.isHidden = true
@@ -303,7 +305,7 @@ final class LabCanvas: LabDisplayView {
 
     override func displayVisibilityChanged(_ visible: Bool) {
         pulseEpoch &+= 1
-        pulsePending = false
+        pulsesInFlight = 0
         if !visible { requestScene(0);sprites.stopSleep() }
         web.send("muciPlay.visible(\(visible),true)")
         if visible { restoreOpening() }
@@ -322,14 +324,24 @@ final class LabCanvas: LabDisplayView {
         if nativeRate > 0 { updateScene() }
         guard sceneRate > 0, isDisplaying, web.isReady else { return }
         auditCallback?(ProcessInfo.processInfo.systemUptime)
-        noteDisplayLoad(busy: pulsePending)
-        if pulsePending { skippedPulses += 1; return }
+        // A complex pose may finish on time while its transfer back to AppKit
+        // straddles the next display tick. Overlap just that one transfer at
+        // high refresh rates. Never enqueue a third frame behind a slow page.
+        let native = useSprites && !sprites.failed
+        let capacity = native && effectiveRate > 60 ? 2 : 1
+        let busy = pulsesInFlight >= capacity
+        noteDisplayLoad(busy: busy)
+        if busy { skippedPulses += 1; return }
         let epoch = pulseEpoch
-        pulsePending = true
-        if useSprites && !sprites.failed {
+        pulsesInFlight += 1
+        if native {
+            pulseSerial &+= 1
+            let serial = pulseSerial
             web.evaluateJavaScript("muciPlay.nativeFrame(\(effectiveRate))") { [weak self] data,error in
                 guard let self, self.pulseEpoch == epoch else {return}
-                self.pulsePending=false
+                self.pulsesInFlight -= 1
+                guard serial > self.presentedSerial, !self.sprites.failed else { return }
+                self.presentedSerial = serial
                 if error==nil && (data == nil || data is NSNull) {return}
                 let first = !self.sprites.ready
                 if error==nil && self.sprites.update(data) {
@@ -343,7 +355,7 @@ final class LabCanvas: LabDisplayView {
         }
         web.send("muciPlay.pulse(\(effectiveRate))") { [weak self] in
             guard let self, self.pulseEpoch == epoch else { return }
-            self.pulsePending = false
+            self.pulsesInFlight -= 1
         }
     }
 

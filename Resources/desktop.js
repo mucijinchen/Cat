@@ -8,6 +8,17 @@ function muciPostStatus(message) {
     if (typeof window.muciReport === 'function') window.muciReport(message);
     else webkit.messageHandlers.status.postMessage(message);
 }
+// Only the native Mac studio reads its toy bitmap back on every pose.
+// Cache an exact stationary frame, never the simulation or the depth order.
+// The thread may move without the ball, and a spin may leave its centre fixed.
+let toyFrame=null;
+function reuseStudioToy(b,x,y) {
+    const key=JSON.stringify([x,y,ratio,ballCanvas.width,ballCanvas.height,
+        b.x,b.y,b.z,b.r,b.m,b.tail]);
+    if (toyFrame?.source===yarn && toyFrame.key===key && toyFrame.packed) return true;
+    toyFrame={source:yarn,key,packed:null};
+    return false;
+}
 // Premultiplied lossless sprite spans shared by the two Mac native views.
 const muciSpritePacket=(()=>{
     let memory=new Uint32Array(0);
@@ -98,7 +109,9 @@ const muciSpritePacket=(()=>{
 
     return function (x,y,front) {
         let bx=0,by=0,ball='';
-        if(yarn && !ballCanvas.hidden) {
+        if (yarn && !ballCanvas.hidden && toyFrame?.source===yarn && toyFrame.packed) {
+            [bx,by,ball]=toyFrame.packed;
+        } else if(yarn && !ballCanvas.hidden) {
             const [left,top,right,bottom]=yarn.box2(),b=yarn.b;
             const inset=8+b.r*.65;
             const x0=Math.max(0,Math.floor((Math.min(left,b.x-2*b.r)-ballX-inset)*ratio));
@@ -108,6 +121,7 @@ const muciSpritePacket=(()=>{
             if(w>0 && h>0) {
                 bx=ballX+x0/ratio; by=ballY+y0/ratio;
                 ball=pack(ballCanvas,x0,y0,w,h);
+                if (toyFrame?.source===yarn) toyFrame.packed=[bx,by,ball];
             }
         }
         const origin={x,y};
@@ -659,6 +673,7 @@ const ballCanvas = canvas.cloneNode();
 document.body.append(ballCanvas);
 const brush = ballCanvas.getContext('2d',{willReadFrequently:!!(window.localSpriteOutput || window.muciNativeMotion)});
 function sizeBallCanvas() {
+    toyFrame=null;
     const pixels = Math.round(300*ratio);
     ballCorrection = layoutBitmap(ballCanvas,pixels,pixels);
     brush.setTransform(ratio,0,0,ratio,0,0);
@@ -747,6 +762,7 @@ function drawYarn(p,dt,now) {
     ballCanvas.style.opacity = held ? 1 : Math.min(1,(temporaryYarnMS-now+released)/500);
     ballX=x; ballY=y;
     if (!window.desktopMotion) ballCanvas.style.transform = 'translate3d('+x+'px,'+y+'px,0)' + ballCorrection;
+    if (window.localSpriteOutput && window.muciPlay && reuseStudioToy(b,x,y)) return;
     brush.clearRect(0,0,ballCanvas.width/ratio,ballCanvas.height/ratio);
     brush.save();
     brush.translate(-x,-y);

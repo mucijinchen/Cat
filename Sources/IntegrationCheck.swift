@@ -1115,6 +1115,10 @@ extension CatApp {
             }
             await test(screen, "reported && !sceneSuspended && canvas.width>0 && yarn && !ballCanvas.hidden","宠物与毛线球已绘制")
             await test(pane, "fixedMenu() && $t('playbackOptions').tagName==='ARTICLE' && ['resetScene','playAll','direction','immersive','controls'].every(i=>$t('playbackOptions').contains($t(i))) && ['volume','meow','purr','audio','mark'].every(i=>$t('cursorCard').contains($t(i)))","画面与播放独立成组，原有光标与音效项目齐全")
+            let inspectorBounds = try? await pane.evaluateJavaScript("""
+                JSON.stringify([innerHeight,...['petCard','cursorCard','playbackOptions'].map(id=>$t(id).getBoundingClientRect().bottom)])
+                """)
+            print("Inspector height and first three card edges", inspectorBounds as? String ?? "unavailable")
             await test(pane,"$t('playbackOptions').getBoundingClientRect().bottom<innerHeight+1","标准窗口能完整显示宠物、光标与音效、画面与播放")
             await test(pane,"here('petCard') && pageOK(0,3) && !$t('volume').disabled","首屏目录与六列分页")
             await saveStudio("设置复测")
