@@ -46,6 +46,56 @@ console.log('PASS actual demo flags on both interactive pages, disabled commands
 for(let i=0;i<16;i++)for(let direction=0;direction<8;direction++){
  sheet.send({index:i,direction,active:false,bone:true});sheet.send({step:1});sheet.send({step:-1});
 }
+// Resize the same live scene, including a minimize/restore. The ball and
+// trailing thread must remain on stage without being re-created.
+{
+ const v=view('scene','#play');
+ v.send({state:config,reset:true});v.step();
+ v.run('const toyBeforeResize=yarn');
+ for(const closeUp of [true,false]){
+  v.send({closeUp});v.step();
+  for(const [width,height] of [[0,0],[470,320],[640,460],[420,290]]){
+   v.run('innerWidth='+width+';innerHeight='+height);
+   v.events.resize({type:'resize'});
+   if(!width)continue;
+   v.step();
+   assert(v.run('yarn===toyBeforeResize'));
+   const [l,t,r,b]=v.run('yarn.box2()');
+   assert(l>=-1 && t>=-1 && r<=width+1 && b<=height+1,
+    'clipped yarn at '+width+' x '+height+' in '+(closeUp?'close-up':'free play'));
+  }
+ }
+ console.log('PASS ball and thread stay together and visible after resize in both layouts');
+}
+// Replay a real pointer drag through both sides of the pet. Check the DOM
+// layer after the physics step, including the throw and the ensuing chase.
+for(const closeUp of [false,true]){
+ const v=view('scene','#play'),e=v.events;
+ v.send({state:config,closeUp});v.step();
+ v.run(`const liveDraw=drawYarn;
+  let behind=0,ahead=0,mismatches=0;
+  drawYarn=(p,dt,t)=>{
+    liveDraw(p,dt,t);
+    const delta=yarn.b.z*sin-p.y-p.pose.root.z*sin*p.scale;
+    if(delta<=0){behind++;if(canvas.style.zIndex!=='1')mismatches++}
+    if(delta>yarn.b.r){ahead++;if(canvas.style.zIndex!=='0')mismatches++}
+  }`);
+ const {x,y}=v.run('yarn.center()');
+ const pointer={clientX:x,clientY:y,pointerId:3,button:0,buttons:1};
+ e.pointerdown(pointer);assert(v.run('held'));
+ for(const target of [130,535,160]){
+  const start=pointer.clientY;
+  for(let i=1;i<=30;i++){
+   pointer.clientY=start+(target-start)*i/30;
+   e.pointermove(pointer);v.step();
+  }
+ }
+ e.pointerup({...pointer,buttons:0});
+ for(let i=0;i<30;i++)v.step();
+ assert(v.run('!held && behind>0 && ahead>0 && mismatches===0'),
+   'depth ordering '+closeUp+' '+v.run('[behind,ahead,mismatches].join()'));
+}
+console.log('PASS push, turn, release and chase use ground depth in both layouts');
 // The scene receives browser pointer events, independently of desktop Raw Input.
 {
  const {events:e,captured,run,msg}=play;

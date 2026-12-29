@@ -1,8 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id),send=window.catHost.send;
-let scene=$('scene'),blocked=false,pendingPage;
+let scene=$('scene'),blocked=false,pendingPage,playgroundMode='sheet';
 const names=['站立','走路','奔跑','坐下','加载','趴下','睡觉','醒来','左爪','右爪','双爪','转晕摔倒','呼噜转身','拉伸','喵叫','翻滚'];
-let state,animals,page='',ready=false,index=-1,active=true,sceneGeneration=0,route='',loadTimer;
+let state,animals,page='',ready=false,index=-1,active=false,sceneGeneration=0,route='',loadTimer;
 const save=patch=>send('settings',patch);
 let inspector=$('inspector'),inspectorReady=false,panelFailed=false,closeUp=false,showSide=true;
 let inScene=false,inInspector=false,ownsPointer,playStatus='站立';
@@ -20,43 +20,43 @@ document.body.addEventListener?.('pointerleave',()=>controlHover(false));
 window.addEventListener('focus',()=>{if(document.body.matches?.(':hover'))controlHover(true)});
 window.addEventListener('blur',()=>controlHover(false));
 function message(data){
- if(ready)scene.contentWindow.postMessage(closeUp?{...data,blocked:true}:data,'*');
+ if(ready)scene.contentWindow.postMessage(data,'*');
 }
 function panelMessage(data){
  if(inspectorReady)inspector.contentWindow.postMessage(data,'*');
 }
 function ownership(){
- const active=!blocked&&(inInspector||(!closeUp&&inScene));
+ const active=!blocked&&(inInspector||inScene);
  if(active!==ownsPointer){ownsPointer=active;send('inside',active)}
 }
+function galleryState(){
+ return {index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked};
+}
 function layoutPlayground(){
+ const tab=page;
+ document.querySelectorAll('[data-tab]').forEach(b=>{
+  b.classList.toggle('on',b.dataset.tab===tab);
+  b.setAttribute('aria-pressed',b.dataset.tab===tab);
+ });
  document.body.dataset.closeup=String(closeUp);
  document.body.dataset.side=String(showSide);
  $('showInspector').textContent=showSide?'收起选项':'展开选项';
- $('closeup').textContent=closeUp?'返回桌面':'宠物特写';
- if(page==='play'&&!panelFailed)$('status').textContent=closeUp?'宠物特写':playStatus;
- $('hint').textContent=closeUp?'移动指针对视，点地面伸爪，悬停卡片预览动作':'移动指针、双指滚动，或按住左键拖动毛线球';
- if(closeUp)inScene=false;
- if(!showSide&&!closeUp)inInspector=false;
+ $('closeup').setAttribute?.('aria-pressed',closeUp);
+ $('freePlay').setAttribute?.('aria-pressed',!closeUp);
+ if(page==='play'&&!panelFailed)$('status').textContent=index<0?playStatus:names[index];
  ownership();
- message({blocked});
+ message({blocked,closeUp});
  panelMessage({layout:{closeUp,showSide}});
 }
-$('closeup').onclick=()=>{if(page==='play'&&inspectorReady){closeUp=!closeUp;layoutPlayground()}};
+$('closeup').onclick=()=>{if(page==='play'&&inspectorReady)changePage('sheet')};
+$('freePlay').onclick=()=>{if(page==='play'&&inspectorReady)changePage('play')};
 $('showInspector').onclick=()=>{if(page==='play'){showSide=!showSide;layoutPlayground()}};
-const tricks=[];
 let disabledDemos;
 function sceneReady(value){
  ready=value;
- for(const id of ['forward','back','time','export','reset','mockVolume'])$(id).disabled=!value;
+ for(const id of ['forward','back','reset','mockVolume'])$(id).disabled=!value;
  if(!ready)disabledDemos=undefined;
  $('mockVolume').disabled=!ready||!disabledDemos||disabledDemos[14];
- for(const [i,b] of tricks)b.disabled=!ready||!disabledDemos||disabledDemos[i];
-}
-function drawGrid(){
- $('grid').classList.toggle('detail',index>=0);
- $('grid').replaceChildren(...(index<0?names:[names[index]]).map(name=>{let item=document.createElement('div');item.textContent=name;return item}));
- $('status').textContent=index<0?'全部动作':names[index];
 }
 let panelDpr=0,imageKey='';
 function expectedMark(){
@@ -100,21 +100,27 @@ function watchScale(){
 watchScale();
 window.addEventListener('resize',panelScale);
 function changePage(next){
- if(!state||(page===next&&(ready||next==='settings')&&(next!=='play'||inspectorReady)))return;
+ if(!state)return;
+ if(next==='play'||next==='sheet')playgroundMode=next;
+ const gallery=next==='sheet';
+ if(gallery)next='play';
+ // Both tabs use the same live pet and desk. Keep the toy and file
+ // positions, as well as the inspector, when switching between them.
+ if(page===next&&(ready||next==='settings')&&(next!=='play'||inspectorReady)){
+  if(gallery!==closeUp){
+   closeUp=gallery;
+   layoutPlayground();
+  }
+  return;
+ }
  if(window.chrome?.webview){chrome.webview.postMessage('pcm:0:');chrome.webview.postMessage('pcm:1:')}
- inScene=inInspector=closeUp=panelFailed=inspectorReady=false;
+ inScene=inInspector=panelFailed=inspectorReady=false;closeUp=gallery;
  $('closeup').disabled=true;
  sceneReady(false);page=next;document.body.dataset.page=page;
+ index=-1;setPlay(false,false);
+ $('status').textContent=playStatus='站立';
  layoutPlayground();
  panelScale();
- document.querySelectorAll('[data-tab]').forEach(b=>{
-  b.classList.toggle('on',b.dataset.tab===page);
-  b.setAttribute('aria-pressed',b.dataset.tab===page);
- });
- index=-1;setPlay(page!=='sheet'||!state.reduced);
- $('status').textContent=playStatus='站立';
- if(page!=='play')$('hint').textContent=page==='sheet'?'点击动作放大，使用时间轴逐帧查看':'移动指针观察落爪和跟随轨迹';
- if(page==='sheet')drawGrid();
  route='?mode='+page+'&nav='+(++sceneGeneration);
  // A navigation on the same iframe keeps its WindowProxy. Replace it so
  // queued hover/audio messages from the previous page lose their identity.
@@ -207,14 +213,11 @@ function update(m){
  const old=state;state=m.state;animals=m.animals;
  // A system request for less motion pauses the viewer. Explicit Play still
  // works, and unrelated settings messages must not restart the animation.
- if(page==='sheet'&&state.reduced&&!old?.reduced)setPlay(false);
+ if(page==='play'&&state.reduced&&!old?.reduced)setPlay(false);
  $('saveWarning').hidden=!m.saveIssue;
  $('saveIssue').textContent=m.saveIssue||'';
  for(const render of controls)render();
  styleControls(m);
- $('pause').textContent=state.paused?'▶':'Ⅱ';
- $('pause').title=state.paused?'继续桌面互动':'暂停桌面互动';
- $('pause').setAttribute?.('aria-label',$('pause').title);
  $('purrPreview').disabled=$('voicePreview').disabled=!state.audio||!state.volume||state.paused;
  $('login').checked=m.login||m.oldLogin;
  $('login').disabled=!!(m.oldLogin||m.loginConflict);
@@ -241,7 +244,7 @@ catHost.receive(m=>{
  }
  if(m.state)update(m);
  if(m.page)pendingPage=m.page;
- if(state&&pendingPage){const next=pendingPage;pendingPage=undefined;changePage(next)}
+ if(state&&pendingPage){const next=pendingPage;pendingPage=undefined;changePage(next==='play'?playgroundMode:next)}
  if(m.deactivate||m.cancel||('voice'in m&&!blocked))message(m);
 });
 window.addEventListener('message',e=>{
@@ -254,13 +257,17 @@ window.addEventListener('message',e=>{
   if(m.loaded==='classic'){
    inspectorReady=true;$('closeup').disabled=false;
    if(ready){panelFailed=false;window.clearTimeout?.(loadTimer)}
-   panelMessage({state,animals,blocked,layout:{closeUp,showSide}});
+   panelMessage({state,animals,actions:names,blocked,layout:{closeUp,showSide},...galleryState()});
   }else if(m.sceneFailed){
    panelFailed=true;inspectorReady=false;$('closeup').disabled=true;
    inInspector=closeUp=false;layoutPlayground();
    $('status').textContent='宠物选项加载失败，请重新点击试玩场';
-  }else if(inspectorReady&&!blocked&&(showSide||closeUp)){
-   if(m.edit)save(m.edit);
+  }else if(inspectorReady&&!blocked){
+   if(m.edit&&showSide)save(m.edit);
+   if(m.previewFrame && ready)message({previewFrame:m.previewFrame});
+   if(!panelFailed){
+    if(Number.isInteger(m.select)&&m.select>=0&&m.select<names.length)playClip(m.select);
+   }
    if('inside'in m){inInspector=m.inside;ownership()}
   }
   return;
@@ -268,7 +275,8 @@ window.addEventListener('message',e=>{
  if(e.source!==scene.contentWindow)return;
  if(m.loaded && m.loaded===page && m.route===route){
   if(page!=='play'||inspectorReady){panelFailed=false;window.clearTimeout?.(loadTimer)}
-  sceneReady(true);message({state,animals,blocked,index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked});
+  sceneReady(true);message({state,animals,blocked,closeUp});
+  if(inspectorReady)panelMessage({layout:{closeUp,showSide}});
   return;
  }
  if(m.sceneFailed){
@@ -288,23 +296,20 @@ window.addEventListener('message',e=>{
  if(Array.isArray(m.disabledDemos)&&m.disabledDemos.length===names.length){
    disabledDemos=m.disabledDemos;sceneReady(true);
  }
- if(typeof m.pcm==='string'&&m.pcm.startsWith('pcm:')&&((!blocked&&!closeUp)||/^pcm:[01]:$/.test(m.pcm)))window.chrome?.webview?.postMessage(m.pcm);
- if(blocked||closeUp)return;
- if(m.status?.action&&!panelFailed)$('status').textContent=playStatus=names[m.status.id]||m.status.action;
+ if(typeof m.pcm==='string'&&m.pcm.startsWith('pcm:')&&(!blocked||/^pcm:[01]:$/.test(m.pcm)))window.chrome?.webview?.postMessage(m.pcm);
+ if(blocked)return;
+ if(m.manual)resumePlay();
+ if(m.status?.action&&!panelFailed){playStatus=names[m.status.id]||m.status.action;if(index<0)$('status').textContent=playStatus}
  if(page==='joints'&&typeof m.status?.below==='boolean')$('legend').classList.toggle('below',m.status.below);
  if('inside'in m){inScene=m.inside;ownership()}
- if(m.select>=0&&m.select<16){index=m.select;if(state.reduced)setPlay(false);drawGrid();message({index})}
- if(m.progress!=null){$('time').value=m.progress;fillTrack($('time'),m.progress)}
- if(m.png?.startsWith('data:image/png;base64,')){
-  const a=document.createElement('a');a.href=m.png;a.download='Cat-动作图鉴.png';a.click();
- }
+
 });
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>changePage(b.dataset.tab));
-$('pause').onclick=()=>save({paused:!state.paused});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>changePage(b.dataset.tab==='play'?playgroundMode:b.dataset.tab));
 $('login').onchange=e=>send('login',e.target.checked);
 $('retrySave').onclick=()=>send('retrySave');
 $('check').onclick=()=>send('updates');$('exit').onclick=()=>send('quit');
-let level=54;
+const defaultDemoVolume=50;
+let level=defaultDemoVolume;
 function mock(v){
  level=v;
  $('mockVolume').value=v;
@@ -314,25 +319,35 @@ function mock(v){
 mock(level);
 $('mockVolume').oninput=e=>{
  const v=Number(e.target.value);
- if(!$('mockVolume').disabled&&v!==level)message({simulate:v===0?-1:Number(v>level)});
+ if(!$('mockVolume').disabled&&v!==level){resumePlay();message({simulate:v===0?-1:Number(v>level)})}
  mock(v);
 };
-$('reset').onclick=()=>{mock(54);message({reset:true})};
+$('reset').onclick=()=>{resumePlay();mock(defaultDemoVolume);message({reset:true})};
 $('defaults').onclick=()=>send('defaults');
 $('purrPreview').onclick=()=>send('purr');
 $('voicePreview').onclick=()=>send('voice');
-$('direction').onchange=e=>message({direction:e.target.selectedIndex});
-$('bone').onchange=e=>message({bone:e.target.checked});
-$('rate').onchange=e=>message({rate:+e.target.value});
-$('export').onclick=()=>message({export:true});
-$('all').onclick=()=>{index=-1;drawGrid();message({index})};
-function setPlay(v){active=v;$('toggle').textContent=active?'暂停':'播放';message({active})}
-$('toggle').onclick=()=>setPlay(!active);
-$('back').onclick=()=>{setPlay(false);message({step:-1})};
-$('forward').onclick=()=>{setPlay(false);message({step:1})};
-$('time').oninput=e=>{fillTrack(e.target,+e.target.value);setPlay(false);message({time:+e.target.value})};
-for(const [i,sym] of [[1,'↝'],[2,'⇢'],[8,'↖'],[9,'↗'],[10,'↑'],[13,'↔'],[15,'↻'],[14,'♪'],[12,'♡'],[11,'◌'],[3,'↓'],[6,'☾']]){
- const b=document.createElement('button');b.innerHTML='<span>'+sym+'</span>'+names[i];b.onclick=()=>{if(!b.disabled)message({trigger:i})};tricks.push([i,b]);$('tricks').append(b);
+$('direction').onchange=e=>panelMessage({direction:e.target.selectedIndex});
+$('bone').onchange=e=>panelMessage({bone:e.target.checked});
+$('rate').onchange=e=>panelMessage({rate:+e.target.value});
+function setPlay(value,notify=true){
+ active=value;
+ $('toggle').textContent=active?'暂停':'播放';
+ if(notify)panelMessage({active});
 }
+function resumePlay(){
+ if(index<0&&!active)return;
+ index=-1;setPlay(false,false);
+ $('status').textContent=playStatus;
+ panelMessage({index,active});
+}
+function playClip(i){
+ index=i;setPlay(true,false);
+ $('status').textContent=index<0?'全部动作':names[index];
+ panelMessage({index,active});
+}
+$('all').onclick=()=>playClip(-1);
+$('toggle').onclick=()=>setPlay(!active);
+$('back').onclick=()=>{setPlay(false);panelMessage({step:-1})};
+$('forward').onclick=()=>{setPlay(false);panelMessage({step:1})};
 sceneReady(false);
 send('ready');

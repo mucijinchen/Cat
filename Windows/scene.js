@@ -1,22 +1,13 @@
 (()=>{
- const page=location.hash.slice(1),sheet=page==='sheet',post=data=>parent.postMessage({...data,route:location.search},'*');
- if(page==='classic'){
-   let models;
-   const notify=edit=>post({edit});
-   addEventListener('message',e=>{
-     if(e.source!==parent)return;
-     const m=e.data;
-     if('blocked' in m)muciClassic.suspend(m.blocked);
-     if(m.layout)muciClassic.layout(m.layout.closeUp,m.layout.showSide,300);
-     if(m.animals)models=m.animals;
-     if(m.state&&models)muciClassic.configure(m.state,models,notify);
-   });
+ const page=location.hash.slice(1),panel=page==='classic',sheet=panel||page==='sheet',post=data=>parent.postMessage({...data,route:location.search},'*');
+ let models,actions,closeUp=false,previewing=false;
+ const notify=edit=>post({edit});
+ if(panel){
    muciClassic.interact=inside=>post({inside});
-   post({loaded:page});
-   return;
+   muciClassic.select=select=>post({select});
  }
  const clips=CatClips.names.map(n=>CatClips.clips[n]);
- let state,index=-1,active=true,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,capture=null;
+ let state,index=-1,active=!panel,direction=5,rate=1,bone=false,elapsed=0,origin=performance.now(),focus=false,capture=null;
  let blocked=false,buttonMask=0;
  const duration=()=>index<0?4:clips[index].duration;
  const endHold=()=>index>=0&&clips[index].loop===false ? .6 : 0;
@@ -46,7 +37,7 @@
  function pauseSheet(){
    if(progressTimer!=null)clearInterval(progressTimer);
    progressTimer=undefined;
-   muciSheet(null);
+   if(!panel)muciSheet(null);
  }
  function repaint(){
   if(blocked)return;
@@ -55,7 +46,11 @@
     progressTimer=undefined;
     progress(); // one update for a seek, step or pause
   }else if(progressTimer==null)progressTimer=setInterval(progress,60);
-  muciSheet({width:innerWidth,height:innerHeight,elapsed,endHold:endHold(),playing:active,rate,action:index,direction,black:state.coat,joints:bone,outlineBlack:state.outlineBlack,stripes:state.stripes});
+  const frame={width:innerWidth,height:innerHeight,elapsed,endHold:endHold(),playing:active,rate,action:index,direction,black:state.coat,joints:bone,outlineBlack:state.outlineBlack,stripes:state.stripes};
+  if(panel){
+   muciClassic.playback(frame);
+   post({previewFrame:{action:index,playing:active,rate,direction,joints:bone,elapsed,endHold:endHold()}});
+  }else muciSheet(frame);
  }
  function reset(){muciPlay.place(innerWidth*.43,innerHeight*(page==='joints' ? .66 : .5),true)}
  function cancelDrag(){
@@ -85,6 +80,15 @@
  addEventListener('message',e=>{
   if(e.source!==parent)return;
   const m=e.data,first=!state;
+  if(panel){
+   if('blocked' in m)muciClassic.suspend(m.blocked);
+   if(m.layout)muciClassic.layout(m.layout.showSide,300,m.layout.closeUp);
+   if(m.animals)models=m.animals;
+   if(m.actions)actions=m.actions;
+   if(m.state&&models)muciClassic.configure({...m.state,actions},models,notify);
+  }
+  const resizeStage=page==='play'&&'closeUp' in m&&m.closeUp!==closeUp;
+  if(resizeStage)closeUp=m.closeUp;
   // A delayed hover must not reclaim focus while the host has the scene
   // hidden. The first real movement after restore will claim it again.
   const changed='blocked'in m&&blocked!==m.blocked;
@@ -120,14 +124,14 @@
      elapsed=sampleTime(sampleIndex(Math.max(0,m.time),n),n);
    }
    if(m.step)elapsed=frameStep(m.step);
-   if(m.export&&!blocked){
-     const zh=['站立','走路','奔跑','坐下','加载','趴下','睡觉','醒来','左爪','右爪','双爪','转晕摔倒','呼噜转身','拉伸','喵叫','翻滚'];
-     post({png:muciOverview(CatClips.names.map((n,i)=>[zh[i],n]),state.outlineBlack,state.stripes)});
-   }
    repaint();return;
   }
-  if(m.state){
-    muciPlay.configure(state.coat,state.scale,page==='joints'?{joints:true,path:true,targets:true}:null,state);
+  if(page==='play'&&m.previewFrame){
+    previewing=m.previewFrame.action>=0||m.previewFrame.playing;
+    muciPlay.showPreview(m.previewFrame);
+  }
+  if(m.state||resizeStage){
+    muciPlay.configure(state.coat,state.scale,page==='joints'?{joints:true,path:true,targets:true}:null,state,closeUp);
     if(first)reset();
     post({disabledDemos:CatClips.names.map(name=>!window.muciDemoEnabled(name))});
   }
@@ -147,7 +151,7 @@
  if(sheet){
    addEventListener('resize',()=>{if(state&&!blocked){elapsed=clock();origin=performance.now();repaint()}});
    addEventListener('pagehide',pauseSheet);
-   addEventListener('click',e=>{
+   if(!panel)addEventListener('click',e=>{
      if(blocked||!state||index>=0)return;
      // Match the inset and gutters in Resources/sheet.js, not just quadrants.
      function cell(value,extent){
@@ -165,6 +169,12 @@
    // Do not immediately reclaim audio after the host's deactivation.
    // Only the pointer that started a grip may move or release it. A
    // missing pointerup can be detected on the next uncaptured hover.
+   function manual(){
+     if(!previewing)return;
+     previewing=false;
+     muciPlay.showPreview(null);
+     post({manual:true});
+   }
    const ours=e=>!blocked&&(capture==null?e.isPrimary!==false:e.pointerId===capture);
    const gripping=e=>capture!=null&&(e.buttons&buttonMask)!==0&&document.body.hasPointerCapture(capture);
    const outside=e=>e.clientX<0||e.clientX>=innerWidth||e.clientY<0||e.clientY>=innerHeight;
@@ -180,6 +190,7 @@
      try{document.body.setPointerCapture(e.pointerId)}
      catch{listen(false);return}
      if(!document.body.hasPointerCapture(e.pointerId)){listen(false);return}
+     manual();
      capture=e.pointerId;buttonMask=[1,4,2][e.button];listen(true);
      const b=yarn?.center(),hit=b&&Math.hypot(b.x-e.clientX,b.y-e.clientY)<yarn.b.r+7;
      muciPlay.down(e.clientX,e.clientY,hit&&e.button===0?'yarn':['left','both','right'][e.button]);
@@ -198,11 +209,14 @@
        cancelDrag();
      }
      if(!focus)listen(true);
+     if(closeUp&&capture==null)return;
+     manual();
      muciPlay.move(e.clientX,e.clientY,capture!=null);
    });
    addEventListener('wheel',e=>{
      if(blocked||!cat||!foreground())return;
      e.preventDefault();if(!focus)listen(true);
+     manual();
      const unit=e.deltaMode===1?16:e.deltaMode===2?innerHeight:1;
      muciPlay.scroll(e.clientX,e.clientY,e.deltaX*unit,e.deltaY*unit);
    },{passive:false});

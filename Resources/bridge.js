@@ -1,30 +1,216 @@
 // Only adapt Cat controls. Keep the pinned CatCursor files intact.
 (() => {
     'use strict';
-    // Keep the existing black coat style by default. Only the sticker border is optional.
+    // The live view and the Mac preview worker use the same markings. The
+    // shorthair painter assumes a 12-link tail, which spiders and long-haired
+    // cats don't have. Keep the two native tabby painters and use the rig's
+    // depth-clipped bands on the other animals, before eyes and effects.
+    const field = c => c.animal === 'mainecoon' ? 'band' :
+        !c.animal || c.animal === 'cat' ? 'stripe' : 'markings';
+    const coats = CatRig.COATS;
+    const keys = Object.values(CatColours).flat();
+    const original = Object.fromEntries(keys.map(id => [id, coats[id][field(coats[id])]]));
+    globalThis.muciCoatStripe = id => coats[id][field(coats[id])] || null;
+    globalThis.muciSetStripe = (id, colour) => { coats[id][field(coats[id])] = colour };
+    for (const [name, spec] of Object.entries(CatRig.ANIMALS)) {
+        if (name === 'cat' || name === 'mainecoon') continue;
+        const paint = spec.paint;
+        spec.paint = function(ctx, sk, pose, api, info) {
+            paint?.call(this,ctx,sk,pose,api,info);
+            if (!info.coat.markings) return;
+            const {add,sub,nrm,dot,cross,mix,band,hp,spine,back} = api;
+            const samples = info.hi ? 18 : 10;
+            ctx.save();
+            ctx.fillStyle = info.coat.markings;
+            ctx.beginPath();
+            // Three tapered strokes follow the crown, including head turns.
+            const [rx,ry,rz] = spec.dim.skull;
+            const axes = sk.headAxes, side = nrm(axes.x);
+            for (const k of [-1,0,1]) {
+                const a = k*.34, x = Math.sin(a), r = Math.cos(a);
+                band(ctx, u => {
+                    const theta = (k ? .83 : .64) + (u+1)*.96;
+                    const y = r*Math.sin(theta), z = r*Math.cos(theta);
+                    const normal = add(add(api.V(0,0,0),side,x/rx),axes.y,y/ry);
+                    return {p:hp(sk,x*rx,y*ry,z*rz),n:nrm(add(normal,axes.z,z/rz)),t:side};
+                }, k ? 1.55 : 1.95, samples, 2.4);
+            }
+            function belt(center,axis,radius) {
+                const up = back(sk);
+                const top = nrm(add(up,axis,-dot(up,axis)));
+                const across = cross(axis,top);
+                band(ctx, u => {
+                    const a = u*1.92;
+                    const n = add(add(api.V(0,0,0),top,Math.cos(a)),across,Math.sin(a));
+                    return {p:add(center,n,radius),n,t:axis};
+                }, 1.85, samples, 4);
+            }
+            if (sk.spider) {
+                const balls=sk.spider.ab;
+                const axis=nrm(sub(balls.at(-1).p,balls[0].p));
+                for (const {p,r} of balls.slice(1)) belt(p,axis,r);
+            } else {
+                const radius=key=>mix(...spec.body[key],api.up(sk));
+                for (const t of [.1,.36,.62,.85]) {
+                    const axis=nrm(sub(spine(sk,t+.04),spine(sk,t-.04)));
+                    const r=mix(mix(radius('pelvis'),radius('mid'),t),mix(radius('mid'),radius('chest'),t),t);
+                    belt(spine(sk,t),axis,r);
+                }
+            }
+            ctx.fill();
+            ctx.restore();
+        };
+    }
+    // Resolve the three small desktop Zs directly at device-pixel centres.
+    // Match the live rig's original anchors, tilt, stroke widths, order and
+    // phase, including overlaps. This also covers the Mac canvas fallback.
+    let markCanvas, markPen, markPixels;
+    function prepareMark(edge) {
+        if(markCanvas && markPixels && markCanvas.width>=edge) return true;
+        if(typeof document!=='object') return false;
+        markCanvas=document.createElement('canvas');
+        markCanvas.width=markCanvas.height=Math.ceil(edge/16)*16;
+        markPen=markCanvas.getContext('2d');
+        if (!markPen || !markPen.createImageData || !markPen.putImageData) return false;
+        markPixels=markPen.createImageData(markCanvas.width,markCanvas.height);
+        return !!markPixels;
+    }
+    function desktopMarks(g,sk,fx,opts,dpr) {
+        const head=CatRig.project(sk.head), fade=u=>{
+            u=Math.max(0,Math.min(1,u));
+            return u*u*(3-2*u);
+        };
+        const d=opts.scale*dpr, extent=Math.min(1.05,Math.max(.75,.55+.39*d));
+        const phase=((fx.phase||0)%1+1)%1;
+        const data=markPixels.data, stride=markCanvas.width;
+        for(let i=0;i<3;i++) {
+            const t=(phase+i/3)%1;
+            const a=fade(t/.18)*fade((1-t)/.28)*fx.zzz;
+            if (a<.02) continue;
+            const s=(2.4+3*t)*d, r=(1.5+.7*t)*d/2, outer=r+1.3*d;
+            const angle=-.14+.1*Math.sin(6*t), co=Math.cos(angle), sn=Math.sin(angle);
+            const cx=opts.x*dpr+(head.x+17+17*t+2.2*Math.sin(7*t))*d;
+            const cy=opts.y*dpr+(head.y-20-30*t)*d;
+            const reach=1.3*s+outer+extent;
+            const left=Math.floor(cx-reach),top=Math.floor(cy-reach);
+            const width=Math.ceil(cx+reach)-left,height=Math.ceil(cy+reach)-top;
+            for(let j=0;j<height;j++) {
+                const dy=top+j+.5-cy;
+                let k=j*stride*4;
+                for(let x=0;x<width;x++,k+=4) {
+                    const dx=left+x+.5-cx, u=dx*co+dy*sn, v=dy*co-dx*sn;
+                    const along=Math.max(-s,Math.min(s,(.8*u-v)/1.64));
+                    const ex=Math.max(0,Math.abs(u)-.8*s),ey=Math.abs(v)-s;
+                    const ax=u-.8*along,ay=v+along;
+                    const distance=Math.sqrt(Math.min(ex*ex+ey*ey,ax*ax+ay*ay));
+                    const ink=a*fade(.5+(r-distance)*.5/extent);
+                    const halo=a*fade(.5+(outer-distance)*.5/extent)*(1-ink);
+                    const alpha=ink+halo;
+                    data[k+3]=255*alpha;
+                    if(alpha>0) {
+                        data[k]=data[k+1]=(58*ink+246*halo)/alpha;
+                        data[k+2]=(58*ink+243*halo)/alpha;
+                    }
+                }
+            }
+            markPen.putImageData(markPixels,0,0,0,0,width,height);
+            g.drawImage(markCanvas,0,0,width,height,left,top,width,height);
+        }
+    }
+    // The desktop, predicted spin frames and gallery cards draw the same
+    // rig. Keep a small private surface for 2 x 2 coverage, then resolve at
+    // *exactly* the original device dimensions. The visible canvas, camera,
+    // timing, pointer hotspot and returned skeleton all stay in native units.
+    let sampleLayer, samplePen, meshDensity;
+    function prepareSamples(w,h) {
+        if (!sampleLayer) {
+            const sheet = typeof document === 'object' ?
+                document.createElement('canvas') : new OffscreenCanvas(w,h);
+            const pen = sheet.getContext('2d');
+            if (!pen) return false;
+            // The rig uses getTransform() to choose mesh density and line
+            // widths. Do not switch to the print mesh or change thin strokes.
+            const methods=new Map();
+            const density=()=>({a:meshDensity,b:0});
+            samplePen=new Proxy(pen,{
+                get(c,key) {
+                    if (key==='getTransform') return density;
+                    const value=c[key];
+                    if (typeof value!=='function') return value;
+                    if (!methods.has(key)) methods.set(key,value.bind(c));
+                    return methods.get(key);
+                },
+                set(c,key,value){ c[key]=value; return true }
+            });
+            sampleLayer=sheet;
+        }
+        if (sampleLayer.width!==w) sampleLayer.width=w;
+        if (sampleLayer.height!==h) sampleLayer.height=h;
+        return true;
+    }
+    globalThis.muciDrawCoverage = (target,pose,opts,d) => {
+        const w=target.canvas?.width,h=target.canvas?.height;
+        // Keep an original-density fallback for unavailable buffers and
+        // very large displays. Never allocate a second full desktop.
+        if (!(w && h && d>0) || w*h>1600000 || typeof target.drawImage!=='function')
+            return CatRig.draw(target,pose,opts);
+        try {
+            if (!prepareSamples(w*2,h*2)) return CatRig.draw(target,pose,opts);
+        } catch {
+            sampleLayer=samplePen=null;
+            return CatRig.draw(target,pose,opts);
+        }
+        meshDensity=d;
+        samplePen.setTransform(1,0,0,1,0,0);
+        samplePen.clearRect(0,0,2*w,2*h);
+        samplePen.setTransform(2*d,0,0,2*d,0,0);
+        // Bound a 5.4-unit glyph at any rotation plus its outer halo.
+        const marks=globalThis.muciDesktop && pose.fx?.zzz>.01 &&
+            prepareMark(Math.ceil(19*opts.scale*d+5));
+        const body=marks ? {...pose,fx:{...pose.fx,zzz:0}} : pose;
+        const sk=CatRig.draw(samplePen,body,opts);
+        target.save();
+        try {
+            target.setTransform(1,0,0,1,0,0);
+            target.imageSmoothingEnabled=true;
+            // With exact 2:1 scaling bilinear sampling averages the four
+            // premultiplied subpixels, without blurring adjacent texels.
+            target.imageSmoothingQuality='low';
+            target.drawImage(sampleLayer,0,0,w,h);
+            if (marks && sk?.head) desktopMarks(target,sk,pose.fx,opts,d);
+        } finally { target.restore() }
+        return sk;
+    };
+
+    if (typeof window === 'undefined') return; // Worker only needs the painters.
+
     const draw = CatRig.draw;
-    let outlineBlack = false;
-    window.muciCoatOutline = coat => coat === 'black' ? outlineBlack : undefined;
+    let outlineBlack = false, styles;
+    window.muciCoatOutline = id => id === 'black' ? outlineBlack : styles?.[id]?.outline !== false;
     CatRig.draw = (ctx, pose, options = {}) => {
-        const outline = window.muciCoatOutline(options.coat || CatRig.coat);
-        if (outline !== undefined && options.outline === undefined) {
-            return draw(ctx, pose, {...options, outline});
+        if (options.outline === undefined) {
+            const outline = window.muciCoatOutline(options.coat || CatRig.coat);
+            if (!outline || (options.coat || CatRig.coat) === 'black') return draw(ctx, pose, {...options,outline});
         }
         return draw(ctx, pose, options);
     };
     const T = CatController.TUNE;
     const defaults = JSON.parse(JSON.stringify(T));
-    // Restore the original stripe for absent preferences, even after a reset.
     const ink = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null;
-    const original = Object.fromEntries(CatColours.cat.map(id => [id, !!CatRig.COATS[id].stripe]));
     window.muciStripes = stripes => {
-        for (const id of CatColours.cat) {
-            const item = stripes?.[id], coat = CatRig.COATS[id];
-            const on = typeof item?.on === 'boolean' ? item.on : original[id];
-            coat.stripe = on ? ink(item?.ink) || coat.tabby : null;
+        const previous = styles;
+        styles = stripes;
+        for (const id of keys) {
+            const item = stripes?.[id], coat = coats[id];
+            const on = typeof item?.on === 'boolean' ? item.on : !!original[id];
+            muciSetStripe(id,on ? ink(item?.ink) || original[id] || coat.tabby || coat.rim : null);
         }
+        return previous;
     };
-    let off = new Set(), reduced = false;
+    let off = new Set(), reduced = false, fullRoll = false;
+    // Only the user's scroll gesture opts in to continuous rotation. Keep
+    // the OS motion preference for gait, automatic actions and transitions.
+    const calmFor = c => reduced && !(fullRoll && c.state === 'roll');
     const enabled = window.muciAction = id => !off.has(id);
     // A hard shake must still be recognised when disabled. Otherwise its
     // slowing tail can be misclassified as a gentle shake.
@@ -126,6 +312,7 @@
         if (!layer) {
             layer = document.createElement('canvas');
             layer.style.pointerEvents = 'none';
+            if (window.muciPlay) layer.style.zIndex = '3';
             document.body.append(layer);
         }
         const base = targetScale / (CatRig.ANIMALS[CatRig.animal].scale || 1);
@@ -158,6 +345,9 @@
         const update = controller.update;
         controller.update = (dt,t) => {
             const p = update(dt,t);
+            // The controller blends only on a change of mode. Set the
+            // effective mode as the roll starts and restore it on exit.
+            if (reduced && fullRoll) controller.setReducedMotion(calmFor(controller));
             // Loading completion can sit the animal down outside the timer.
             if (!enabled('rest') && atRest(p.state)) controller.trigger('idle');
             return p;
@@ -185,7 +375,8 @@
         if (mark === 'system') window.muciHideMark();
         sound.set(!!options.audio,options.volume,!!options.test);
         reduced = !!options.reduced;
-        if (cat) cat.setReducedMotion(reduced);
+        fullRoll = options.fullRoll === true;
+        if (cat) cat.setReducedMotion(calmFor(cat));
         T.sitAfter = enabled('rest') ? defaults.sitAfter * rest : Infinity;
         T.sleepAfter = enabled('rest') ? defaults.sleepAfter * rest : Infinity;
         // Towing distance is the additional gap while the pointer is moving.

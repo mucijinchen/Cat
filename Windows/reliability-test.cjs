@@ -119,7 +119,9 @@ function motionPreference(){
  assert.equal(app.snapshot().state.reduced,false);
  media.matches=true;notify();assert.equal(app.snapshot().state.reduced,true);
  assert.equal(app.frames.at(-2).state.reduced,true);
- app.send({settings:{fullRoll:true}});notify();assert.equal(app.snapshot().state.reduced,false);
+ assert.equal(app.snapshot().state.fullRoll,true);
+ app.send({settings:{fullRoll:false}});notify();assert.equal(app.snapshot().state.fullRoll,false);
+ app.send({settings:{fullRoll:true}});notify();assert.equal(app.snapshot().state.reduced,true);
  app.send({locked:true});const n=app.frames.length;
  media.matches=false;notify();assert.equal(app.frames.length,n);
  console.log('PASS Windows live reduced-motion changes, override and lock');
@@ -172,19 +174,22 @@ function preferencesFromReference(){
  const initial=config.clean({petting:false,last:{dog:'orange',alien:'dog'},size:25},animals);
  assert.deepEqual(initial.off,['purr']);assert.equal(initial.mark,'system');
  assert.deepEqual(initial.last,{cat:'orange'});assert.equal(initial.size,30);
- assert.deepEqual(Object.keys(initial.stripes).filter(k=>initial.stripes[k].on),['orange','cat-brown']);
+ assert.deepEqual(Object.keys(initial.stripes).filter(k=>initial.stripes[k].on),['orange']);
  const dirty=config.clean({off:['scroll','scroll','fake'],mark:'x',size:200,ink:{paw:13,dot:'#1234'},
-   stripes:{black:{on:true,ink:'#D63C32'},orange:{on:[],ink:'bad'},dog:{on:true}}},animals);
+   stripes:{black:{on:true,ink:'#D63C32'},orange:{on:[],ink:'bad'},dog:{on:true,outline:false},unknown:{on:true}}},animals);
  assert.deepEqual(dirty.off,['scroll']);assert.equal(dirty.mark,'system');assert.equal(dirty.size,105);
- assert.deepEqual(dirty.ink,{paw:null,dot:null});assert.equal(dirty.stripes.dog,undefined);
+ assert.deepEqual(dirty.ink,{paw:null,dot:null});assert.deepEqual(dirty.stripes.dog,{on:true,ink:null,outline:false});assert.equal(dirty.stripes.unknown,undefined);
  assert.deepEqual(dirty.stripes.black,{on:true,ink:'#D63C32'});assert.deepEqual(dirty.stripes.orange,{on:true,ink:null});
  const storage=new Map(),app=run({storage}),edit=settings=>app.send({settings});
  edit({stripes:{black:{ink:'#1C7FC4'}}});edit({stripes:{black:{on:true}}});edit({stripes:{orange:{on:false}}});
  edit({mark:'paw',ink:{paw:'#e2711d'}});edit({mark:'dot',ink:{dot:'#2e9150'}});
- edit({coat:'dog-red'});edit({coat:'orange'});edit({size:51});
+ edit({coat:'dog-red'});edit({stripes:{'dog-red':{outline:false}}});edit({stripes:{'dog-red':{on:true}}});
+ edit({stripes:{dog:{on:false,outline:true}}});edit({coat:'orange'});edit({size:51});
  const ids=['click','drag','scroll','shake','purr','rest','meow'];
  for(const id of ids)edit({action:{id,on:false}});
  const state=run({storage}).snapshot().state;
+ assert.deepEqual(state.stripes['dog-red'],{on:true,ink:null,outline:false});
+ assert.deepEqual(state.stripes.dog,{on:false,ink:null,outline:true});
  assert.deepEqual(state.last,{cat:'orange',dog:'dog-red'});assert.equal(state.size,51);
  assert.equal(state.mark,'dot');assert.deepEqual(state.ink,{paw:'#e2711d',dot:'#2e9150'});
  assert.deepEqual(state.off,ids);assert.equal(state.petting,false);
@@ -294,18 +299,18 @@ function dragSwitch(){
 }
 function studio(){
  let incoming,childMessage,resize,dpiChanged;
- const elements=new Map(),out=[],commands=[],buttons=[],modes=['near','chase'].map(value=>({value,setAttribute(_,v){this.active=v}})),marks=['system','paw','dot'].map(value=>({value,setAttribute(){}}));
+ const elements=new Map(),out=[],commands=[],modes=['near','chase'].map(value=>({value,setAttribute(_,v){this.active=v}})),marks=['system','paw','dot'].map(value=>({value,setAttribute(){}}));
  const element=()=>({classList:{toggle(){}},append(){},replaceChildren(){},value:'1',previousElementSibling:{},
    replaceWith(frame){elements.set(frame.id,frame)},contentWindow:{postMessage:m=>out.push(m)}});
  function get(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)}
- get('tricks').append=b=>buttons.push(b);
  const child=()=>get('scene').contentWindow;
  const c={document:{getElementById:get,createElement:element,querySelectorAll:s=>s==='#mark button'?marks:s==='#followMode button'?modes:[],body:{dataset:{}}},
    matchMedia:()=>({addEventListener:(name,fn)=>{if(name==='change')dpiChanged=fn},removeEventListener(){}}),
    Option:function(){},catHost:{send:(k,v)=>commands.push([k,v]),receive:f=>incoming=f},addEventListener:(k,f)=>{if(k==='message')childMessage=f;else if(k==='resize')resize=f}};
  load('studio',c);
  const route=()=>get('scene').src.slice('scene.html'.length).split('#')[0];
- const loaded=r=>childMessage({source:child(),data:{loaded:'sheet',route:r}});
+ const panel=(data,r=route())=>childMessage({source:get('inspector').contentWindow,data:{route:r,...data}});
+ const loaded=r=>{childMessage({source:child(),data:{loaded:'play',route:r}});panel({loaded:'classic'},r)};
  incoming({page:'sheet'});
  incoming({state:config.clean({},animals),animals,saveIssue:'warn',oldLogin:true});
  assert(get('login').checked&&get('login').previousElementSibling.textContent.includes('其他目录'));
@@ -314,8 +319,8 @@ function studio(){
  assert(get('login').disabled&&get('login').previousElementSibling.textContent.includes('其他程序'));
  incoming({state:config.clean({},animals),animals,saveIssue:'warn',loginFailed:true});
  assert(!get('login').disabled&&get('login').previousElementSibling.textContent.includes('失败'));
- assert.equal(c.document.body.dataset.page,'sheet');
- assert(!get('saveWarning').hidden);assert(get('forward').disabled&&get('export').disabled);
+ assert.equal(c.document.body.dataset.page,'play');assert.equal(c.document.body.dataset.closeup,'true');
+ assert(!get('saveWarning').hidden);assert(get('forward').disabled&&get('reset').disabled);
  assert(get('markControls').hidden&&modes[0].active&&!modes[1].active);
  assert(!elements.has('stripes')&&!elements.has('pets')&&!elements.has('coat'));
  modes[1].onclick();marks[1].onclick();
@@ -346,36 +351,41 @@ function studio(){
  incoming({page:'sheet'});assert.deepEqual(commands.at(-1),['markPreview',0]);
  const old=route();incoming({page:'play'});
  const reply=data=>childMessage({source:child(),data:{route:route(),...data}});
- reply({loaded:'play'});assert(buttons.every(b=>b.disabled));
+ reply({loaded:'play'});
+ assert(!elements.has('tricks')&&!elements.has('demos')&&!elements.has('export'));
+ assert(get('mockVolume').disabled);
+ assert.equal(Number(get('mockVolume').value),50);
+ assert.equal(get('mockValue').textContent,'50%');
+ assert.equal(config.defaults.volume,.5);
+ assert.equal(config.clean({volume:.65},animals).volume,.65);
  const locks=Array(16).fill(true);locks[1]=locks[2]=false;
  reply({disabledDemos:locks});
- assert.equal(buttons.length,12);assert.equal(buttons.filter(b=>!b.disabled).length,2);
  assert(get('mockVolume').disabled);
- const prior=out.length;buttons[2].onclick();assert.equal(out.length,prior);
- buttons[0].onclick();assert.equal(out.at(-1).trigger,1);
- reply({disabledDemos:Array(16).fill(false)});assert(buttons.every(b=>!b.disabled));
+ const prior=out.length;get('mockVolume').oninput({target:{value:21}});assert.equal(out.length,prior);
+ reply({disabledDemos:Array(16).fill(false)});
  assert(!get('mockVolume').disabled);
  incoming({page:'sheet'});loaded(old);
- assert(get('forward').disabled);loaded(route());assert(!get('forward').disabled&&!get('export').disabled);
- get('forward').onclick();get('export').onclick();
- assert.equal(out.filter(f=>f.step===1).length,1);assert.equal(out.filter(f=>f.export).length,1);
- childMessage({source:child(),data:{sceneFailed:true,route:old}});assert(!get('export').disabled);
+ assert(get('forward').disabled);loaded(route());assert(!get('forward').disabled&&!get('reset').disabled);
+ get('forward').onclick();get('reset').onclick();
+ assert.equal(Number(get('mockVolume').value),50);assert.equal(get('mockValue').textContent,'50%');
+ assert.equal(out.filter(f=>f.step===1).length,1);assert.equal(out.filter(f=>f.reset).length,1);assert(!out.some(f=>f.export));
+ childMessage({source:child(),data:{sceneFailed:true,route:old}});assert(!get('reset').disabled);
  const failed=route(),stale=child();
- childMessage({source:stale,data:{sceneFailed:true,route:failed}});assert(get('export').disabled);
+ childMessage({source:stale,data:{sceneFailed:true,route:failed}});assert(get('reset').disabled);
  assert.notEqual(child(),stale);
- childMessage({source:stale,data:{loaded:'sheet',route:failed}});assert(get('export').disabled);
+ childMessage({source:stale,data:{loaded:'sheet',route:failed}});assert(get('reset').disabled);
  incoming({page:'sheet'});assert.notEqual(route(),failed);
- loaded(route());assert(!get('export').disabled);
- childMessage({source:stale,data:{sceneFailed:true,route:route()}});assert(!get('export').disabled);
+ loaded(route());assert(!get('reset').disabled);
+ childMessage({source:stale,data:{sceneFailed:true,route:route()}});assert(!get('reset').disabled);
  const reduced={...config.clean({},animals),reduced:true};
  incoming({state:reduced,animals});
- assert.equal(get('toggle').textContent,'播放');assert.equal(out.at(-2).active,false);
+ assert.equal(get('toggle').textContent,'播放');assert.equal(out.at(-3).active,false);
  get('toggle').onclick();assert.equal(out.at(-1).active,true);
  incoming({state:reduced,animals});assert.equal(get('toggle').textContent,'暂停');
- reply({select:2});assert.equal(out.at(-2).active,false);assert.equal(out.at(-1).index,2);
+ panel({select:2});assert.equal(out.at(-1).active,true);assert.equal(out.at(-1).index,2);
  incoming({page:'settings'});incoming({page:'sheet'});loaded(route());
  assert.equal(out.at(-1).active,false);
- console.log('PASS Windows scene load barrier, stale page rejection, blocked demos, reduced-motion sheet, export and stepping');
+ console.log('PASS Windows scene load barrier, stale page rejection, volume gating, no demo menu or export, reset and stepping');
 }
 function audioOwner(){
  const posts=[],events={},audio=[],timers=new Map();

@@ -8,8 +8,116 @@ function muciPostStatus(message) {
     if (typeof window.muciReport === 'function') window.muciReport(message);
     else webkit.messageHandlers.status.postMessage(message);
 }
+// Premultiplied lossless sprite spans shared by the two Mac native views.
+const muciSpritePacket=(()=>{
+    let memory=new Uint32Array(0);
+    // Flat fur often occupies most of a Retina frame. Compress only
+    // identical premultiplied pixels. Short spans stay verbatim. A repeat
+    // always saves at least one word even if it splits a literal twice.
+    function packColourRuns(out,n) {
+        let write=2;
+        for(let read=2;read<n;){
+            const offset=out[read++], length=out[read++];
+            const first=read, end=first+length;
+            let literal=first;
+            while(read<end) {
+                const start=read, pixel=out[read++];
+                while(read<end && out[read]===pixel)read++;
+                const copies=read-start;
+                if(copies<8)continue;
+                if(start>literal) {
+                    out[write++]=offset+literal-first;
+                    out[write++]=start-literal;
+                    while(literal<start) out[write++]=out[literal++];
+                }
+                out[write++]=offset+start-first;
+                out[write++]=0x80000000|copies;
+                out[write++]=pixel;
+                literal=read;
+            }
+            if(end>literal) {
+                if(literal===first && write===first-2) {write=end;continue}
+                out[write++]=offset+literal-first;
+                out[write++]=end-literal;
+                while(literal<end) out[write++]=out[literal++];
+            }
+        }
+        return write;
+    }
+    function pack(c,ox=0,oy=0,w=c.width,h=c.height,origin=null) {
+        const area=w*h;
+        const bits=c.getContext('2d').getImageData(ox,oy,w,h).data;
+        const rgba=new Uint32Array(bits.buffer);
+        if(memory.length<2*area+4)memory=new Uint32Array(2*area+4);
+        const out=memory;
+        out[0]=w;out[1]=h;
+        let n=2,i=0;
+        while(i<area){
+            while(i<area && !rgba[i])i++;
+            if(i>=area)break;
+            const start=i;
+            out[n++]=start;
+            const index=n++;
+            while(i<area && rgba[i]){
+                const color=rgba[i++],a=color>>>24;
+                out[n++]=a===255?color:(((color&255)*a+127)/255|0) |
+                    ((((color>>>8)&255)*a+127)/255<<8) |
+                    ((((color>>>16)&255)*a+127)/255<<16) | (a<<24);
+            }
+            out[index]=i-start;
+        }
+        // Bound the decoded image by the occupied runs, including ears,
+        // guides, shadows and effects. Keep the original sampling grid and
+        // add a guard band. No second pixel scan or atlas of poses needed.
+        if (origin && n>2) {
+            let x0=w,x1=0;
+            const grid=Math.max(1,Math.round(16*ratio));
+            const y0=Math.max(0,grid*Math.floor((Math.floor(out[2]/w)-2)/grid));
+            let end=0;
+            for(let j=2;j<n;j+=2+out[j+1]){
+                const x=out[j]%w, right=x+out[j+1];
+                if (right>w) {x0=0;x1=w}
+                else {x0=Math.min(x0,x); x1=Math.max(x1,right)}
+                end=out[j]+out[j+1];
+            }
+            x0=Math.max(0,grid*Math.floor((x0-2)/grid));
+            x1=Math.min(w,grid*Math.ceil((x1+2)/grid));
+            out[0]=x1-x0;out[1]=Math.min(h,grid*Math.ceil((Math.ceil(end/w)+2)/grid))-y0;
+            for(let j=2;j<n;j+=2+out[j+1])
+                out[j]=(Math.floor(out[j]/w)-y0)*out[0]+out[j]%w-x0;
+            origin.x+=x0/ratio;origin.y+=y0/ratio;
+        }
+        if(n>=512)n=packColourRuns(out,n);
+        const bytes=new Uint8Array(out.buffer,0,n*4);
+        if(bytes.toBase64)return bytes.toBase64();
+        let result='';
+        for(let j=0;j<bytes.length;j+=8192)
+            result+=String.fromCharCode.apply(null,bytes.subarray(j,j+8192));
+        return btoa(result);
+    }
+
+    return function (x,y,front) {
+        let bx=0,by=0,ball='';
+        if(yarn && !ballCanvas.hidden) {
+            const [left,top,right,bottom]=yarn.box2(),b=yarn.b;
+            const inset=8+b.r*.65;
+            const x0=Math.max(0,Math.floor((Math.min(left,b.x-2*b.r)-ballX-inset)*ratio));
+            const y0=Math.max(0,Math.floor((Math.min(top,yarn.center().y-1.45*b.r)-ballY-inset)*ratio));
+            const w=Math.min(ballCanvas.width,Math.ceil((Math.max(right,b.x+2*b.r+b.y*.34)-ballX+inset)*ratio))-x0;
+            const h=Math.min(ballCanvas.height,Math.ceil((Math.max(bottom,b.z*sin+b.r+b.y*.08)-ballY+inset)*ratio))-y0;
+            if(w>0 && h>0) {
+                bx=ballX+x0/ratio; by=ballY+y0/ratio;
+                ball=pack(ballCanvas,x0,y0,w,h);
+            }
+        }
+        const origin={x,y};
+        const body=pack(canvas,0,0,canvas.width,canvas.height,origin);
+        return [ratio,origin.x,origin.y,body,bx,by,ball,!!front];
+    };
+})();
+
 const canvas = document.querySelector('canvas');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d',{willReadFrequently:!!window.localSpriteOutput});
 let ratio = devicePixelRatio;
 canvas.width = canvas.height = 300 * ratio;
 ctx.scale(ratio, ratio);
@@ -71,6 +179,18 @@ function wakeFrame() {
 // and its recovery deadline. Keep a single request pending, even during
 // sleep. The pose still advances by elapsed time, never by frame count.
 function renderNext(now,state,recovered) {
+    if (window.muciPlay?.schedule?.(now,state)) return;
+    if (window.muciBodyActive && document.hidden===false && !readingText) {
+        // At high rates only the panel clock advances the controller. If
+        // its next callback is missing, the ordinary RAF path takes over.
+        recoveryTimer=setTimeout(()=>{
+            recoveryTimer=null;
+            window.muciBodyRelease();
+            if (!cat || sceneSuspended || document.hidden) return;
+            tick(performance.now(),true);
+        },Math.max(21,now+3*1000/window.muciBodyHz-performance.now()));
+        return;
+    }
     if (window.desktopMotion) return nextFrame(now,recovered);
     // Other hosts retain their idle pacing and input cancellation.
     const still = now-lastInput;
@@ -237,8 +357,9 @@ function tick(now,recovered = false) {
         return;
     }
     // A WebView can move between displays without reloading the page.
-    if (ratio !== devicePixelRatio) {
-        ratio = devicePixelRatio;
+    const bitmapRatio = devicePixelRatio;
+    if (ratio !== bitmapRatio) {
+        ratio = bitmapRatio;
         sizeBallCanvas();
         canvasCorrection = undefined;
     }
@@ -341,14 +462,21 @@ function paintCat(p) {
         !yarn && !held && (p.state === 'sleep' || p.state === 'lieDown') && f?.zzz > .01;
     // The live pose is shared by the sound controller and preview. Only
     // omit the three marks from this draw, never edit the source pose.
-    const pose = native ? {...p.pose,fx:{...f,zzz:0}} : p.pose;
-    const sk = CatRig.draw(ctx,pose,{x:p.x-x,y:p.y-y,scale:p.scale,view:[-x,-y,innerWidth-x,innerHeight-y]});
+    const playingSleep = window.muciPlay?.usesSleepLayer?.(p);
+    const pose = (native || playingSleep) ? {...p.pose,fx:{...f,zzz:0}} : p.pose;
+    const surface = window.muciPlay?.drawingContext?.(ctx,p.scale) || ctx;
+    // The Mac studio has its own native edge resolve. The desktop and
+    // WebView2 studio resolve directly on their transparent canvases.
+    const view={x:p.x-x,y:p.y-y,scale:p.scale,view:[-x,-y,innerWidth-x,innerHeight-y]};
+    const cover = !window.localSpriteOutput && (window.muciDesktop || window.muciPlay) && window.muciDrawCoverage;
+    const sk = cover ? cover(surface,pose,view,ratio) : CatRig.draw(surface,pose,view);
     ctx.restore();
-    if (!native || !sk?.head) return clearSleepMarks();
+    window.muciPlay?.paintJoints?.(ctx,p,sk);
+    if (!(native || playingSleep) || !sk?.head) return clearSleepMarks();
     const head = CatRig.project(sk.head);
     const a = p.x + head.x*p.scale, b = p.y + head.y*p.scale;
     const now = performance.now(), period = CatClips.clips.sleep.duration;
-    if (!sleepAnchor || Math.hypot(a-sleepAnchor.a,b-sleepAnchor.b)>.1 ||
+    if (playingSleep || !sleepAnchor || Math.hypot(a-sleepAnchor.a,b-sleepAnchor.b)>.1 ||
         sleepAnchor.alpha!==f.zzz || sleepAnchor.scale!==p.scale ||
         now-sleepAnchor.t>200) {
         // The last 8% of lieDown already shows the marks. Invert its
@@ -359,6 +487,12 @@ function paintCat(p) {
         if (fade) {
             const remaining = .5 + Math.sin(Math.asin(1-2*Math.min(1,f.zzz))/3);
             phase = 1 - remaining*fade/period;
+        }
+        if (playingSleep) {
+            // Carry the head anchor and exact fade on the same frame as
+            // the body. The stage compositor only runs the rise animation.
+            p.nap=[a,b,p.scale,phase,period,f.zzz,0];
+            return;
         }
         muciPostStatus(['sleep',a,b,p.scale,phase,period,f.zzz,fade].join(' '));
         sleepAnchor = {a,b,t:now,alpha:f.zzz,scale:p.scale};
@@ -520,7 +654,7 @@ muciPostStatus('ready');
 // Separate layer lets the released ball travel independently of the cat.
 const ballCanvas = canvas.cloneNode();
 document.body.append(ballCanvas);
-const brush = ballCanvas.getContext('2d');
+const brush = ballCanvas.getContext('2d',{willReadFrequently:!!(window.localSpriteOutput || window.muciNativeMotion)});
 function sizeBallCanvas() {
     const pixels = Math.round(300*ratio);
     ballCorrection = layoutBitmap(ballCanvas,pixels,pixels);

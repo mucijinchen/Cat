@@ -62,7 +62,7 @@
  function publish(requestPreviewDpr=false){
    if(cfg.volume>0)audibleVolume=cfg.volume;
    const pet=animals.find(a=>a.variants.some(p=>p.id===cfg.coat));
-   const state={...cfg,scale:cfg.size/75*pet.scale,reduced:!cfg.fullRoll&&reducedMotion.matches,test:hardware.test};
+   const state={...cfg,scale:cfg.size/75*pet.scale,reduced:reducedMotion.matches,test:hardware.test};
    const was=active;
    active=!cfg.paused&&!locked&&!inside;
    if(waiting&&(!active||waiting.coat!==cfg.coat||
@@ -132,7 +132,7 @@
    if(v.ink)edit.ink={...cfg.ink,...v.ink};
    if(v.stripes){
      edit.stripes={...cfg.stripes};
-     for(const id of Object.keys(cfg.stripes)){
+     for(const {id} of animals.flatMap(a=>a.variants)){
        if(v.stripes[id])edit.stripes[id]={...cfg.stripes[id],...v.stripes[id]};
      }
    }

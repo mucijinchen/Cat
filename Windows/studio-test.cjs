@@ -41,15 +41,18 @@ for(let i=0;i<100;i++){
  route(next,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
 }
 console.log('PASS 100 studio page cycles with delayed focus and audio messages');
-// A close-up only pauses the virtual desktop. It keeps both documents,
+// Both layouts share one interactive surface, retain both documents,
 // rejects stale frames and separates preference edits from scene messages.
 deliver({page:'play'});
 const live=elements.scene.contentWindow,inspector=elements.inspector.contentWindow,panels=[];
 inspector.postMessage=m=>panels.push(m);
 route(inspector,{loaded:'classic'});
 route(live,{loaded:'play'});
-assert.equal(panels.at(-1).layout.closeUp,false);
+assert.equal(panels.at(-1).layout.closeUp,true);
 assert.equal(panels.at(-1).layout.showSide,true);
+assert(!elements.demos&&!elements.tricks&&!elements.export);
+elements.freePlay.onclick();
+assert.equal(panels.at(-1).layout.closeUp,false);
 route(live,{inside:true});
 route(inspector,{inside:true});route(live,{inside:false});
 assert.deepEqual(host.at(-1),['inside',true]);
@@ -57,15 +60,20 @@ route(inspector,{inside:false});
 assert.deepEqual(host.at(-1),['inside',false]);
 for(let index=0;index<60;index++){
  elements.closeup.onclick();
- assert.equal(sent.at(-1).blocked,true);
+ assert.equal(sent.at(-1).blocked,false);
+ assert.equal(sent.at(-1).closeUp,true);
  assert.equal(panels.at(-1).layout.closeUp,true);
  const mark=host.length;
- route(live,{inside:true});route(live,{pcm:'pcm:1:late'});route(live,{edit:{audio:true}});
+ route(live,{edit:{audio:true}});
  route(inspector,{pcm:'pcm:1:late'});route(inspector,{edit:{coat:'dog'},route:'?old'});
  assert.equal(host.length,mark);
  route(inspector,{edit:{coat:'dog'}});assert.deepEqual(host.at(-1),['settings',{coat:'dog'}]);
  elements.showInspector.onclick();assert.equal(panels.at(-1).layout.showSide,false);
- deliver({blocked:true});elements.closeup.onclick();
+ route(live,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
+ route(live,{inside:false});assert.deepEqual(host.at(-1),['inside',false]);
+ route(inspector,{select:5});assert.equal(panels.at(-1).index,5);
+ route(live,{manual:true});assert.equal(panels.at(-1).index,-1);
+ deliver({blocked:true});elements.freePlay.onclick();
  assert.equal(sent.at(-1).blocked,true);assert.equal(panels.at(-1).layout.closeUp,false);
  deliver({blocked:false});assert.equal(sent.at(-1).blocked,false);
  const hidden=host.length;
@@ -74,7 +82,22 @@ for(let index=0;index<60;index++){
  assert.equal(elements.scene.contentWindow,live);
  assert.equal(elements.inspector.contentWindow,inspector);
 }
-deliver({page:'sheet'});deliver({page:'play'});
+deliver({page:'sheet'});
+assert.equal(elements.inspector.contentWindow,inspector);
+assert.equal(panels.at(-1).layout.closeUp,true);
+for(let i=0;i<16;i++){
+ route(inspector,{select:i});
+ assert.equal(panels.at(-1).index,i);
+ assert.equal(panels.at(-1).active,true);
+ assert.equal(elements.scene.contentWindow,live);
+}
+deliver({page:'play'});
+assert.equal(context.document.body.dataset.closeup,'true');
+assert.equal(panels.at(-1).index,15);
+elements.freePlay.onclick();
+assert.equal(panels.at(-1).layout.closeUp,false);
+deliver({page:'settings'});deliver({page:'play'});
+assert.equal(context.document.body.dataset.closeup,'false');
 const previous=host.length;
 route(inspector,{edit:{coat:'dog'}});route(inspector,{inside:true});
 assert.equal(host.length,previous);

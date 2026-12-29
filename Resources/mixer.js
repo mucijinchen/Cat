@@ -4,7 +4,7 @@ CatSounds.voices.spider = { loud: ['thump1','thump2','thump3'], soft:['thumplow1
 const animal = () => CatRig.ANIMALS[CatRig.animal];
 const sound = (() => {
   const buf = {}, loops = {}, last = {}; let on = false, ctx = null, fall = null, turn = 0, sleepAt = 0;
-  let master, meter, mutedTest = false, volume = 0.65, generation = 0;
+  let master, meter, mutedTest = false, volume = 0.5, generation = 0;
   const playing = new Set(), automaticSources = new Set();
   let automaticPCM = null;
   let previewSource = null;

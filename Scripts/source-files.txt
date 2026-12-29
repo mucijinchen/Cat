@@ -1,6 +1,7 @@
 .gitattributes
 .github/workflows/fullscreen-timing.yml
 .github/workflows/windows-installer.yml
+.github/workflows/windows-refresh.yml
 .github/workflows/windows-test.yml
 .gitignore
 Docs/Assets/download-mac.svg

@@ -2,27 +2,24 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:"><title>Cat</title><link rel="stylesheet" href="studio.css"></head>
 <body>
 <header><div class="brand"><img src="icon.png" alt="">Cat</div>
-<nav><button data-tab="play">试玩场</button><button data-tab="sheet">动作图鉴</button><button data-tab="joints">动作原理</button><button data-tab="settings">设置</button></nav>
-<div class="choose"><button id="pause" aria-label="暂停桌面互动" title="暂停桌面互动">Ⅱ</button></div></header>
+<nav><button data-tab="play">试玩场</button><button data-tab="joints">动作原理</button><button data-tab="settings">设置</button></nav>
+</header>
 <main>
 <div id="saveWarning" role="status" hidden><span id="saveIssue"></span> <button id="retrySave">重试保存</button></div>
-<section id="top"><b id="status">站立</b><span id="hint">移动指针、双指滚动，或按住左键拖动毛线球</span><div class="spacer"></div>
+<section id="top">
+<div class="playTools" id="modes" role="group" aria-label="展示方式"><button id="closeup">互动特写</button><button id="freePlay">自由试玩</button></div><b id="status">站立</b><span id="hint">移动指针观察落爪和跟随轨迹</span><div class="spacer"></div>
 <label class="sheet">朝向 <select id="direction"><option>向右</option><option>右上</option><option>向上</option><option>左上</option><option>向左</option><option selected>左下</option><option>向下</option><option>右下</option></select></label>
 <label class="sheet"><input type="checkbox" id="bone">显示关节</label>
-<button class="sheet" id="export">导出双毛色总览</button>
-<label id="simulate" title="仅触发宠物动作，不会改变系统音量">模拟音量 <input id="mockVolume" type="range" min="0" max="100" value="54"><output id="mockValue">54%</output></label>
-<button class="play" id="reset">复位</button>
-<button class="playTools" id="closeup">宠物特写</button>
+<button class="playTools" id="reset" title="复位试玩场" aria-label="复位试玩场"><svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m7 2-4 4 4 4M3 6h8a6 6 0 1 1-6 8"/></svg></button>
 <button class="playTools" id="showInspector">收起选项</button></section>
 <div id="workspace">
-<div id="stage"><div id="grid"></div><iframe id="scene" title="互动区域"></iframe>
+<div id="stage"><iframe id="scene" title="互动区域"></iframe>
+<label id="simulate" title="仅触发宠物动作，不会改变系统音量">模拟音量 <input id="mockVolume" type="range" min="0" max="100" value="50"><output id="mockValue">50%</output></label>
 <div id="legend"><span>骨骼</span>　<span>接地</span>　<span>抬爪</span></div></div>
-<div id="tricks" class="play"></div>
-<iframe id="inspector" title="宠物选项与特写"></iframe>
+<iframe id="inspector" title="动作图鉴和宠物选项"></iframe>
 </div>
 <div id="player" class="sheet">
-<button id="all">全部动作</button><button id="back" title="上一帧">◀</button><button id="toggle">暂停</button><button id="forward" title="下一帧">▶</button>
-<input id="time" type="range" min="0" max="1" step=".001" value="0" aria-label="进度">
+<button id="all">全部播放</button><button id="back" title="上一帧">◀</button><button id="toggle">播放</button><button id="forward" title="下一帧">▶</button>
 <select id="rate" aria-label="速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option></select>
 </div>
 <div id="settings">

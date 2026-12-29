@@ -273,7 +273,7 @@
             const outline = window.muciCoatOutline?.(CatRig.coat);
             let key;
             if (step && spin.small) {
-                key = JSON.stringify([CatRig.coat,outline,CatRig.COATS[CatRig.coat].stripe,CatRig.animal,ratio,buffer.width,buffer.height,
+                key = JSON.stringify([CatRig.coat,outline,muciCoatStripe(CatRig.coat),CatRig.animal,ratio,buffer.width,buffer.height,
                     viewportWidth,viewportHeight,p.originX,p.originY,p.x,p.y,p.scale,hz,pose]);
                 const hit = predictions.get(step);
                 if (hit?.key === key) return sendPose(buffer,time,p,hit.url);
@@ -284,13 +284,13 @@
                 const coat = CatRig.coat;
                 view.outline = outline;
                 return sendPose(buffer,time,p,null,step,key,{width:buffer.width,height:buffer.height,
-                    ratio,coat,stripe:CatRig.COATS[coat].stripe,pose,view});
+                    ratio,coat,stripe:muciCoatStripe(coat),pose,view});
             }
             g.setTransform(ratio,0,0,ratio,0,0);
             g.clearRect(0,0,buffer.width/ratio,buffer.height/ratio);
             g.save();
             // Only the pose comes from the preview. Use the live camera.
-            CatRig.draw(g,pose,view);
+            (window.muciDrawCoverage || CatRig.draw)(g,pose,view,ratio);
             g.restore();
             return sendPose(buffer,time,p,null,step,key);
         }
@@ -387,6 +387,58 @@
     if (window.muciNativeMotion && !window.chrome?.webview) {
         window.desktopSpin = {create:pairedController, active:() => spin !== null, begin:beginSpin, stop:stopSpin};
         window.desktopMotion = moveSurface;
+        let sample=null, sampling=false;
+        const release=window.muciBodyRelease=()=>{
+            sample=null;
+            if (window.muciBodyActive) canvas.style.visibility=ballCanvas.style.visibility='';
+            if (window.muciBodyActive) {
+                window.muciBodyActive=false;
+                report('body off');
+            }
+        };
+        // Only one source advances simulation, sound, paw contacts and
+        // toy physics. The other source is retained as a fail-safe only.
+        window.muciBodyFrame=hz=>{
+            if (!(window.muciBodyHz>60) || !cat || sceneSuspended ||
+                readingText || document.hidden!==false || spin) {
+                release(); return false;
+            }
+            const now=performance.now();
+            if (last!=null && now-last<400/hz) return null;
+            cancelAnimationFrame(frame);
+            if (recoveryTimer!==null) clearTimeout(recoveryTimer);
+            recoveryTimer=null;
+            sample=null;
+            sampling=true;
+            try {
+                tick(now,true);
+                if (!sample || !window.muciBodyActive) return false;
+                const packet=muciSpritePacket(sample.originX,sample.originY,true);
+                packet.push(packet[6] ? Number(ballCanvas.style.opacity || 1) : 1);
+                return packet;
+            } catch (e) {
+                release();
+                window.muciBodyHz=0;
+                if (recoveryTimer===null && cat && !sceneSuspended) nextFrame(now,true);
+                return false;
+            } finally { sampling=false;sample=null; }
+        };
+        window.muciBodyObserve=(p,t)=>{
+            const motion=t<lastInput+260 || scaleGoal!==scaleNow || held || (yarn && !pinned) ||
+                !['idle','stand','sleep'].includes(p.state);
+            if (!motion || !(window.muciBodyHz>60) || spin ||
+                readingText || sceneSuspended || document.hidden!==false) {
+                release(); return;
+            }
+            if (!window.muciBodyActive) {
+                window.muciBodyActive=true;
+                report('body on');
+            }
+            if (sampling) {
+                sample=p;
+                if (!canvas.style.visibility) canvas.style.visibility=ballCanvas.style.visibility='hidden';
+            }
+        };
         // Use real draw time, not a potentially stale RAF timestamp.
         // Never advance a hidden, resting, newly attached or stopped pet.
         window.muciRecoverFrame = () => {
@@ -404,6 +456,7 @@
     let lastPaint = -Infinity;
     function moveSurface(p,t) {
         lastPaint = performance.now();
+        window.muciBodyObserve?.(p,t);
         // Arm before any synchronous PNG exports. Falling back after
         // encoding each predicted pose would add the whole batch time.
         // Protect the return from native playback to the live canvas,
@@ -414,6 +467,7 @@
             if (p.state === 'spinFall' || restTransition(p.state) || lastPaint < handoffUntil) armAlarm();
         }
         sampleSpin(p);
+        if (window.muciBodyActive && canvas.style.visibility==='hidden') { previous=null;return; }
         const x = surfaceOffset(p.x,innerWidth,ballX,ballCanvas.width/ratio);
         const y = surfaceOffset(p.y,innerHeight,ballY,ballCanvas.height/ratio);
         const place = (node,a,b,correction) => {
@@ -486,6 +540,7 @@
         reduced = options.reduced;
     };
     window.muciStop = (transient = false) => {
+        window.muciBodyRelease?.();
         handoffUntil = 0;
         stopAlarm();
         clearPredictions();
@@ -533,7 +588,7 @@
     }
     window.muciSpaceChanged = () => protectFrames(850);
     document.addEventListener?.('visibilitychange', () => {
-        if (document.hidden) { previous = null; stopAlarm(); }
+        if (document.hidden) { window.muciBodyRelease?.(); previous = null; stopAlarm(); }
         else protectFrames(200);
     });
     window.muciPinned = () => pinned;

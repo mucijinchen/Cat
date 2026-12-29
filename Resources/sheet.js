@@ -76,7 +76,7 @@
 
     // Most one-shot clips share a neutral first frame. Start each tile at
     // its signature pose (raised paws before contact, stars after the fall).
-    // Advance from that phase on the grid's clock. Detail keeps frame zero.
+    // Individual playback starts at frame zero in the card and close-up.
     const previewPhase = {
         idle: 0, walk: .24, run: .36, sit: .64, loading: .28,
         lieDown: .60, sleep: .60, wake: .44,
@@ -92,7 +92,7 @@
         const clip = clipAt(index), yaw = yawFor(direction);
         const turns = seconds / clip.duration;
         let phase = turns - Math.floor(turns);
-        // The detailed viewer holds one-shot clips on the final pose.
+        // The selected clip holds one-shot clips on the final pose.
         // Old hosts send frame i at i/N, newer ones at i/(N-1). Keep
         // the grid and still-image export on their own continuous clocks.
         const hold = !clip.loop && endHold > 0;
@@ -112,6 +112,44 @@
         return pose;
     };
 
+    // The active card and hero receive the same sampled pose. Other cards
+    // keep their representative frame until the user chooses Play All.
+    window.muciGalleryPose = (index, clock, elapsed) => {
+        const active = clock.action === index;
+        const time = active ? elapsed : previewStart(index) + (clock.action < 0 ? elapsed : 0);
+        return sample(index,time,clock.direction,active && !clock.playing,active ? clock.endHold : 0);
+    };
+
+    // Shared frame bounds for the live cards and exported overview.
+    // Use one fixed camera for each clip across all phases and directions.
+    window.muciGalleryFrame = (name, animal, width, height) => {
+        // Account for the taller silhouettes after applying breed scale.
+        // Reserve the same space for the whole animation so that an ear or
+        // a raised tail never causes the camera to move between frames.
+        // A rabbit's turn and spiders' raised legs reach their highest
+        // point between the usual quarter-frame samples.
+        const headroom = animal === 'rabbit' && name === 'purr360' ? 9
+                       : animal === 'tarantula' && name === 'spinFall' ? 18
+                       : animal === 'widow' && name === 'spinFall' ? 12
+                       : animal === 'widow' && name === 'pawBoth' ? 6
+                       : animal === 'mainecoon' ? 15
+                       : animal === 'siamese' ? 11
+                       : animal === 'widow' && name === 'roll' ? 5 : 0;
+        const top = headroom + (name === 'meow' ? 139 : name === 'purr360' ? 116
+                  : name === 'roll' ? 77 : name === 'sleep' ? 87 : 106);
+        // The forward fall of a rabbit and the Maine Coon's two-paw
+        // strike reach below the usual floor. Keep the camera fixed per clip.
+        const bottom = animal === 'rabbit' && name === 'spinFall' ? 45
+                     : animal === 'mainecoon' && name === 'pawBoth' ? 42
+                     : name === 'run' ? 40 : name === 'roll' ? 28 : 36;
+        // A side-facing Maine Coon can also reach the lateral tile edge
+        // when the window is narrow. Keep its 1.1× scale in wider tiles.
+        const span = animal === 'mainecoon' ? 224 : 202;
+        const scale = Math.min(width / span, height / (top + bottom));
+        return {center:height/2+(top-bottom)*scale/2,
+                scale:scale*Math.min(1.12,CatRig.ANIMALS[animal].scale||1)};
+    };
+
     // Stable framing across a whole clip (including the top of a raised tail
     // and floating effects). All dimensions below are in the rig's own units.
     function drawClip(ctx, index, seconds, direction, black, joints, rect, outlineBlack = state?.outlineBlack, stepping = false, endHold = 0) {
@@ -119,37 +157,15 @@
         const name = CatClips.names[index];
         const coat = typeof black === 'string' ? black : black ? 'black' : 'orange';
         CatRig.coat=coat; CatClips.animal=CatRig.animal;
-        // Account for the taller silhouettes after applying breed scale.
-        // Reserve the same space for the whole animation so that an ear or
-        // a raised tail never causes the camera to move between frames.
-        // A rabbit's turn and spiders' raised legs reach their highest
-        // point between the usual quarter-frame samples.
-        const headroom = CatRig.animal === 'rabbit' && name === 'purr360' ? 9
-                       : CatRig.animal === 'tarantula' && name === 'spinFall' ? 18
-                       : CatRig.animal === 'widow' && name === 'spinFall' ? 12
-                       : CatRig.animal === 'widow' && name === 'pawBoth' ? 6
-                       : CatRig.animal === 'mainecoon' ? 15
-                       : CatRig.animal === 'siamese' ? 11
-                       : CatRig.animal === 'widow' && name === 'roll' ? 5 : 0;
-        const top = headroom + (name === 'meow' ? 139 : name === 'purr360' ? 116
-                  : name === 'roll' ? 77 : name === 'sleep' ? 87 : 106);
-        // The forward fall of a rabbit and the Maine Coon's two-paw
-        // strike reach below the usual floor. Keep the camera fixed per clip.
-        const bottom = CatRig.animal === 'rabbit' && name === 'spinFall' ? 45
-                     : CatRig.animal === 'mainecoon' && name === 'pawBoth' ? 42
-                     : name === 'run' ? 40 : name === 'roll' ? 28 : 36;
-        // A side-facing Maine Coon can also reach the lateral tile edge
-        // when the window is narrow. Keep its 1.1× scale in wider tiles.
-        const span = CatRig.animal === 'mainecoon' ? 224 : 202;
-        const scale = Math.min(width / span, height / (top + bottom));
+        const frame = window.muciGalleryFrame(name, CatRig.animal, width, height);
         const pose = sample(index, seconds, direction, stepping, endHold);
         ctx.save();
         ctx.beginPath();
         ctx.rect(x, y, width, height);
         ctx.clip();
         CatRig.draw(ctx, pose, {
-            x: x + width / 2, y: y + height / 2 + (top - bottom) * scale / 2,
-            scale: scale * Math.min(1.12,CatRig.ANIMALS[CatRig.animal].scale || 1), coat, debug: joints,
+            x: x + width / 2, y: y + frame.center,
+            scale: frame.scale, coat, debug: joints,
             outline: coat==='black' ? outlineBlack===true : undefined,
             view: [x, y, x + width, y + height]
         });
@@ -237,12 +253,11 @@
         // Export may run on a sheet already showing a different pet. Restore
         // its actual palette even on failure or when exporting from a play view.
         const coat = CatRig.coat, animal = CatClips.animal;
-        const before = CatColours.cat.map(key => [CatRig.COATS[key], CatRig.COATS[key].stripe]);
+        const before = window.muciStripes?.(stripes);
         try {
-            window.muciStripes?.(stripes);
             return renderOverview(labels, outlineBlack);
         } finally {
-            for (const [entry, stripe] of before) entry.stripe = stripe;
+            window.muciStripes?.(before);
             CatRig.coat = coat;
             CatClips.animal = animal;
         }

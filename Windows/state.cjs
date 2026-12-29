@@ -4,7 +4,7 @@ const shortHair=['black','orange','cat-grey','cat-white','cat-cream','cat-brown'
 const actionIds=['click','drag','scroll','shake','purr','rest','meow'];
 const validInk=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:null;
 const speciesKey=a=>shortHair.includes(a.variants[0].id)?'cat':a.variants[0].id;
-const defaults={coat:'orange',size:48,chase:false,sensitivity:1,speed:1,rest:1,distance:9,volume:.65,audio:true,fullRoll:false,outlineBlack:false,petting:true,dragBall:false,debug:false,updates:true,paused:false,mark:'system',avoidText:false,replaceArrow:false,busyCursor:true,ink:{},stripes:{},off:[],last:{}};
+const defaults={coat:'orange',size:48,chase:false,sensitivity:1,speed:1,rest:1,distance:9,volume:.5,audio:true,fullRoll:true,outlineBlack:false,petting:true,dragBall:false,debug:false,updates:true,paused:false,mark:'system',avoidText:false,replaceArrow:false,busyCursor:true,ink:{},stripes:{},off:[],last:{}};
 const ranges={size:[30,105],speed:[.5,2],rest:[.5,4],sensitivity:[.65,1.7],distance:[0,60],volume:[0,1]};
 function clean(source,animals){
   source=source||{};
@@ -24,9 +24,12 @@ function clean(source,animals){
   state.replaceArrow=state.mark!=='system';
   state.ink={paw:validInk(source.ink?.paw),dot:validInk(source.ink?.dot)};
   state.stripes={};
-  for(const id of shortHair){
+  for(const {id} of animals.flatMap(a=>a.variants)){
     const row=source.stripes?.[id];
-    state.stripes[id]={on:typeof row?.on==='boolean'?row.on:['orange','cat-brown'].includes(id),ink:validInk(row?.ink)};
+    if(!shortHair.includes(id)&&(!row||typeof row!=='object'))continue;
+    const on=typeof row?.on==='boolean'?row.on:['orange','cat-brown','mainecoon','mainecoon-silver','mainecoon-red'].includes(id);
+    const style=state.stripes[id]={on,ink:validInk(row?.ink)};
+    if(id!=='black'&&typeof row?.outline==='boolean')style.outline=row.outline;
   }
   state.last={};
   for(const animal of animals){
