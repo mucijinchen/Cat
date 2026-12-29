@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 import WebKit
 
 /// Native chrome shared with the playground and mechanism pages.
@@ -34,12 +33,7 @@ enum LabInk {
         block()
     }
 
-    static func tile(_ index: Int, in bounds: CGRect, gap: CGFloat) -> CGRect {
-        let w = (bounds.width - 3 * gap) / 4
-        let h = (bounds.height - 3 * gap) / 4
-        return CGRect(x: bounds.minX + CGFloat(index % 4) * (w + gap),
-                      y: bounds.maxY - h - CGFloat(index / 4) * (h + gap), width: w, height: h)
-    }
+
 }
 
 @MainActor
@@ -105,25 +99,11 @@ enum LabOverview {
             web?.onFailure?("等待图鉴导出超时")
         }
     }
-
-    static func save(config: CatConfig) {
-        let panel = NSSavePanel()
-        panel.title = "导出双毛色动作图鉴"
-        panel.nameFieldStringValue = "Cat-动作图鉴.png"
-        panel.allowedContentTypes = [.png]
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            export(to: url, config: config) { result in
-                if case .failure(let error) = result { NSAlert(error: error).runModal() }
-            }
-        }
-    }
 }
 
 extension CatAction {
-    // The reference holds the final pose of these one-shot clips only in
-    // the enlarged player. The sixteen-tile overview keeps its own clock.
-    var detailEndHold: Double {
+    // Hold the final pose in both the selected card and its close-up.
+    var previewEndHold: Double {
         switch self {
         case .lie, .wake, .left, .right, .both, .spin, .purr, .meow: return 0.6
         case .idle, .walk, .run, .sit, .loading, .sleep, .stretch, .roll: return 0
@@ -200,339 +180,66 @@ struct SheetPlayback: Equatable {
 
 }
 
-private final class SheetProgress: ObservableObject {
-    @Published var position = 0.0
-}
-
-private struct LabFrames: NSViewRepresentable {
-    let playback: SheetPlayback
-    let progress: SheetProgress
-    let black: String
-    let outlineBlack: Bool
-    let stripeJSON: String
-    let action: CatAction?
-    let direction: Int
-    let joints: Bool
-    let pick: (CatAction) -> Void
-
-    func makeNSView(context: Context) -> FrameView { FrameView(frame: .zero) }
-
-    func updateNSView(_ view: FrameView, context: Context) {
-        view.pick = pick
-        view.progress = progress
-        view.configure(playback: playback, black: black, outlineBlack: outlineBlack, stripeJSON: stripeJSON, direction: direction, action: action, joints: joints)
-    }
-
-    static func dismantleNSView(_ view: FrameView, coordinator: ()) {
-        view.shutdown()
-    }
-
-    final class FrameView: LabDisplayView {
-        private let web = CursorWeb(frame: .zero, extra: "sheet")
-        private var playback: SheetPlayback?
-        private var black = "orange"
-        private var outlineBlack = false
-        private var stripeJSON = "{}"
-        private var direction = 5
-        private var joints = false
-        private var action: CatAction?
-        private var renderedSize = CGSize.zero
-        private var failure: String?
-        weak var progress: SheetProgress?
-        var pick: ((CatAction) -> Void)?
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            web.frame = bounds
-            web.autoresizingMask = [.width, .height]
-            addSubview(web)
-            web.onReady = { [weak self] in
-                guard let self else { return }
-                self.failure = nil
-                self.web.isHidden = false
-                self.needsDisplay = true
-                self.setDisplayRate(self.playback?.playing == true ? 24 : 0)
-                self.synchronize()
-            }
-            web.onFailure = { [weak self] message in
-                self?.failure = message
-                self?.web.isHidden = true
-                self?.needsDisplay = true
-                self?.setDisplayRate(0)
-            }
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-
-        func configure(playback: SheetPlayback, black: String, outlineBlack: Bool, stripeJSON: String, direction: Int, action: CatAction?, joints: Bool) {
-            guard self.playback != playback || self.black != black || self.outlineBlack != outlineBlack ||
-                  self.stripeJSON != stripeJSON || self.direction != direction ||
-                  self.action != action || self.joints != joints else { return }
-            let switched = self.action != action
-            self.action = action
-            if switched {
-                window?.invalidateCursorRects(for: self)
-                needsDisplay = true
-            }
-            self.playback = playback
-            self.black = black
-            self.outlineBlack = outlineBlack
-            self.stripeJSON = stripeJSON
-            self.direction = direction
-            self.joints = joints
-            setDisplayRate(playback.playing && web.isReady ? 24 : 0)
-            synchronize()
-        }
-
-        // Only send changes across the process boundary. The native timeline
-        // and the web animation each advance from the same elapsed time.
-        private func synchronize() {
-            guard let playback, web.isReady, isDisplaying, !isHiddenOrHasHiddenAncestor,
-                  bounds.width > 80, bounds.height > 150 else { return }
-            renderedSize = bounds.size
-            let seconds = playback.elapsed(at: ProcessInfo.processInfo.systemUptime)
-            web.send("""
-                muciSheet({width:\(bounds.width),height:\(bounds.height),elapsed:\(seconds),
-                           playing:\(playback.playing),rate:\(playback.rate),action:\(action?.id ?? -1),
-                           endHold:\(playback.endHold),
-                           direction:\(direction),black:'\(black)',outlineBlack:\(outlineBlack),stripes:\(stripeJSON),joints:\(joints)})
-                """)
-        }
-
-        override func layout() {
-            super.layout()
-            if bounds.size != renderedSize {
-                web.frame = bounds
-                window?.invalidateCursorRects(for: self)
-                synchronize()
-                needsDisplay = true
-            }
-        }
-        override func displayVisibilityChanged(_ visible: Bool) {
-            // Miniaturizing or covering a window does not imply viewDidHide.
-            // Suspend the web RAF as well as the native progress timer.
-            if visible { synchronize() }
-            else { web.send("muciSheet(null)") }
-        }
-        override func viewDidChangeBackingProperties() {
-            super.viewDidChangeBackingProperties()
-            // A paused sheet may receive neither a resize nor another frame.
-            synchronize()
-        }
-        func shutdown() {
-            invalidate()
-            pick = nil
-            progress = nil
-            playback = nil
-            web.onReady = nil
-            web.onFailure = nil
-            web.send("muciSheet(null)")
-            web.stopRecovery()
-            web.removeFromSuperview()
-        }
-        private func tile(_ action: CatAction) -> CGRect {
-            LabInk.tile(action.id, in: bounds.insetBy(dx: 1, dy: 1), gap: 8)
-        }
-        override func displayTick() {
-            guard let playback, playback.playing else { return }
-            let elapsed = playback.elapsed(at: ProcessInfo.processInfo.systemUptime)
-            progress?.position = playback.position(elapsed)
-        }
-        override func resetCursorRects() {
-            super.resetCursorRects()
-            if action == nil {
-                for item in CatAction.allCases { addCursorRect(tile(item), cursor: .pointingHand) }
-            }
-        }
-        override func mouseDown(with event: NSEvent) {
-            if failure != nil {
-                if web.canRetry {
-                    web.retryRenderer()
-                    failure = "正在重新加载动画"
-                    needsDisplay = true
-                }
-                return
-            }
-            let point = convert(event.locationInWindow, from: nil)
-            if action == nil, let a = CatAction.allCases.first(where: { tile($0).contains(point) }) {
-                pick?(a)
-            }
-        }
-        override func draw(_ dirtyRect: NSRect) {
-            if let failure {
-                LabInk.text(failure, x: bounds.midX, y: bounds.midY, ink: .secondaryLabelColor, align: .center)
-                if web.canRetry {
-                    LabInk.text("点按画布重试", x: bounds.midX, y: bounds.midY - 24, ink: .labelColor, align: .center)
-                }
-                return
-            }
-            let bg = NSColor.controlBackgroundColor.withAlphaComponent(0.76)
-            let outline = NSColor.separatorColor.withAlphaComponent(0.32)
-            if let action {
-                LabInk.plate(bounds.insetBy(dx: 1, dy: 1), radius: 16, fill: bg, stroke: outline)
-                LabInk.text(action.english, x: bounds.midX, y: 28, size: 14, weight: .medium,
-                            ink: .secondaryLabelColor, align: .center)
-                return
-            }
-            for item in CatAction.allCases {
-                let rect = tile(item)
-                guard needsToDraw(rect) else { continue }
-                LabInk.plate(rect, radius: 12, fill: bg, stroke: outline)
-                LabInk.text(String(format: "%02d", item.id + 1), x: rect.minX + 11, y: rect.maxY - 14,
-                            size: 10, weight: .medium, ink: .secondaryLabelColor, mono: true)
-                LabInk.text(item.title, x: rect.midX, y: rect.minY + 13, size: 12,
-                            weight: .medium, align: .center)
-            }
-        }
-    }
-}
-
-private struct SheetScrubber: View {
-    @ObservedObject var progress: SheetProgress
-    let duration: Double
-    let action: CatAction?
-    let playing: Bool
-    let seek: (Double) -> Void
-    let edit: (Bool) -> Void
-
-    var body: some View {
-        Slider(value: Binding(get: { sliderPosition }, set: seek),
-               in: 0...duration, onEditingChanged: edit)
-            .accessibilityLabel("时间轴")
-        Text(frameCounter(progress.position))
-            .font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 100)
-    }
-
-    private var sliderPosition: Double {
-        if !playing {
-            if let action {
-                if SheetPlayback.frameIndex(progress.position,action:action,endHold:action.detailEndHold) == action.frames-1 { return duration }
-            } else if progress.position >= duration-1/60 {
-                return duration
-            }
-        }
-        return min(duration,progress.position)
-    }
-
-    private func frameCounter(_ t: Double) -> String {
-        if let action {
-            let position = 1 + SheetPlayback.frameIndex(t,action:action,endHold:action.detailEndHold)
-            return String(format: "%02d / %02d 帧", position, action.frames)
-        }
-        return String(format: "%.2f / %.2f 秒", t, duration)
-    }
-}
-
-struct SheetPage: View {
-    @ObservedObject var model: AppModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @LabState private var action: CatAction?
-    @LabState private var direction = 5
-    @LabState private var joints = false
-    @LabState private var rate = 1.0
-    @LabState private var playing = false
-    @LabState private var initializedPlayback = false
-    @LabState private var origin = ProcessInfo.processInfo.systemUptime
-    @LabState private var offset = 0.0
-    @LabState private var resumeAfterScrub = false
-    @LabState private var progress = SheetProgress()
-
-    private var duration: Double { action?.duration ?? CatAction.allCases.map(\.duration).max() ?? 3.6 }
+// Only transport edits cross the WebKit boundary. The hero and the active
+// thumbnail sample a single pose, with a common time origin.
+final class SheetPlayer: ObservableObject {
+    @Published var showControls = false
+    @Published var direction = 5
+    init(direction:Int=5) { self.direction=direction }
+    @Published var joints = false
+    @Published private(set) var action: CatAction?
+    @Published private(set) var playback = SheetPlayback(playing:false, rate:1, origin:0, offset:0, duration:4)
     private var now: Double { ProcessInfo.processInfo.systemUptime }
-    private var playback: SheetPlayback {
-        SheetPlayback(playing: playing, rate: rate, origin: origin, offset: offset, duration: duration,
-                      endHold: action?.detailEndHold ?? 0)
-    }
-    private func seek(_ to: Double) {
-        offset = to
-        origin = now
-        progress.position = playback.position(to)
-    }
-    private func choose(_ item: CatAction?) {
-        if reduceMotion {
-            playing = false
-            resumeAfterScrub = false
-        }
-        action = item
-        seek(0)
-    }
-    private func step(_ frames: Int) {
-        let next = playback.stepped(playback.elapsed(at: now),by:frames,action:action)
-        playing = false
-        seek(next)
-    }
-    private func changePlaying(_ value: Bool) {
-        let current = playback.elapsed(at: now)
-        let position = value ? current : playback.pausedOffset(current,action:action)
-        playing = value
-        seek(position)
-    }
-    private func scrub(_ value: Double) {
-        seek(playback.scrubbed(value,action:action))
-    }
+    var position: Double { playback.position(playback.elapsed(at:now)) }
 
+    func choose(_ item: CatAction?, play: Bool = true, controls: Bool = false) {
+        showControls = play && controls
+        action = item
+        playback = SheetPlayback(playing:play, rate:playback.rate, origin:now, offset:0,
+                                 duration:item?.duration ?? 4, endHold:item?.previewEndHold ?? 0)
+    }
+    private func seek(_ time: Double, playing: Bool, rate: Double? = nil) {
+        playback = SheetPlayback(playing:playing, rate:rate ?? playback.rate, origin:now, offset:time,
+                                 duration:playback.duration, endHold:playback.endHold)
+    }
+    func step(_ frames: Int) {
+        seek(playback.stepped(playback.elapsed(at:now),by:frames,action:action), playing:false)
+    }
+    func setPlaying(_ enabled: Bool) {
+        let seconds = playback.elapsed(at:now)
+        seek(enabled ? seconds : playback.pausedOffset(seconds,action:action), playing:enabled)
+    }
+    func setRate(_ rate: Double) {
+        seek(playback.elapsed(at:now),playing:playback.playing,rate:rate)
+    }
+    func scrub(_ value: Double) {
+        seek(playback.scrubbed(value,action:action), playing:playback.playing)
+    }
+    func follow() {
+        if action != nil || playback.playing { choose(nil,play:false) } else if showControls { showControls=false }
+    }
+    var command: String { "muciClassic.playback(\(frame))" }
+    var frame: String {
+        "{action:\(action?.id ?? -1),direction:\(direction),joints:\(joints),playing:\(playback.playing),rate:\(playback.rate),endHold:\(playback.endHold),elapsed:\(playback.elapsed(at:now))}"
+    }
+}
+
+struct SheetControls: View {
+    @ObservedObject var player: SheetPlayer
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                if let action {
-                    Button { choose(nil) } label: { Label("全部动作", systemImage: "chevron.left") }
-                    Text(String(format: "%02d   ", action.id + 1) + action.title)
-                        .font(.headline.monospacedDigit()).lineLimit(1).frame(width:98, alignment:.leading)
-                    Button { choose(CatAction.allCases[(action.id + 15) % 16]) } label: { Image(systemName: "chevron.left") }
-                        .help("上一个动作")
-                    Button { choose(CatAction.allCases[(action.id + 1) % 16]) } label: { Image(systemName: "chevron.right") }
-                        .help("下一个动作")
-                } else {
-                    Text("全部动作").font(.headline)
-                    Text(playing ? "点击任意动作，放大并循环播放" : "点击任意动作，放大后可播放或逐帧查看").foregroundStyle(.secondary).lineLimit(1)
+        let clock = player.playback
+        HStack(spacing:10) {
+            Button { player.step(-1) } label: { Image(systemName:"backward.frame.fill") }.help("上一帧")
+            Button { player.setPlaying(!clock.playing) } label: {
+                Image(systemName:clock.playing ? "pause.fill" : "play.fill").frame(width:16)
+            }.help(clock.playing ? "暂停" : "播放")
+            Button { player.step(1) } label: { Image(systemName:"forward.frame.fill") }.help("下一帧")
+            Menu {
+                Picker("速度",selection:Binding(get:{ clock.rate },set:player.setRate)) {
+                    ForEach(SheetPlayback.rates,id:\.self) { Text(String(format:"%g×",$0)).tag($0) }
                 }
-                Spacer(minLength: 0)
-                Picker("朝向", selection: $direction) {
-                    ForEach(SheetPlayback.headings.indices, id: \.self) { d in
-                        Text(SheetPlayback.headings[d]).tag(d)
-                    }
-                }.frame(width: 124)
-                Toggle("显示关节", isOn: $joints)
-                Button { LabOverview.save(config: model.config) } label: { Label("导出双毛色总览", systemImage: "square.and.arrow.up") }
-            }.frame(height: 28)
-            LabFrames(playback: playback, progress: progress, black: model.config.choice,
-                      outlineBlack: model.config.outlineBlack, stripeJSON: model.config.stripeJSON,
-                      action: action, direction: direction, joints: joints) { choose($0) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 10) {
-                Button { step(-1) } label: { Image(systemName: "backward.frame.fill") }.help("上一帧")
-                Button { changePlaying(!playing) } label: {
-                    Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 16)
-                }.help(playing ? "暂停" : "播放")
-                Button { step(1) } label: { Image(systemName: "forward.frame.fill") }.help("下一帧")
-                SheetScrubber(progress: progress, duration: duration, action: action, playing: playing, seek: scrub) { editing in
-                    if editing {
-                        resumeAfterScrub = playing
-                        changePlaying(false)
-                    } else {
-                        let resume = resumeAfterScrub
-                        resumeAfterScrub = false
-                        if resume { changePlaying(true) }
-                    }
-                }
-                Picker("速度", selection: Binding(get: { rate }, set: { value in
-                    seek(playback.elapsed(at: now))
-                    rate = value
-                })) {
-                    ForEach(SheetPlayback.rates, id: \.self) { rate in
-                        Text(String(format: "%g×", rate)).tag(rate)
-                    }
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 174)
-            }.frame(height: 30)
-        }
-        .onChange(of: reduceMotion, initial: true) { _, reduce in
-            // Respect the system on entry without taking away manual play.
-            if !initializedPlayback {
-                initializedPlayback = true
-                if !reduce { changePlaying(true) }
-            } else if reduce {
-                resumeAfterScrub = false
-                if playing { changePlaying(false) }
-            }
-        }
+            } label: { Text(String(format:"%g×",clock.rate)).monospacedDigit().frame(width:43) }
+            .menuStyle(.borderlessButton).fixedSize().help("播放速度")
+        }.frame(height:30)
     }
 }

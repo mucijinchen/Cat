@@ -35,6 +35,40 @@ func check(_ passed: Bool, _ label: String) {
     if !passed { failed += 1 }
     print(passed ? "✓" : "✕",label)
 }
+// The rates above the physical test panel are deterministic clock inputs.
+do {
+    var budget = MotionBudget()
+    for peak in [0, 48, 60, 75, 90, 120, 144, 165, 180, 240, 300, 360, 480, 540, 720, 120, 60] {
+        let top = peak > 0 ? peak : 60
+        let base = min(60,top)
+        let desired = FrameClock.target(FrameClock.motion,peak:peak,lowPower:false)
+        budget.reset(desired)
+        var t = 0.0
+        func feed(_ seconds:Double, busy:Bool) {
+            let end = t+seconds
+            while t<end {
+                t += 1/Double(max(1,budget.rate))
+                _ = budget.observe(now:t,busy:busy)
+                precondition(budget.rate>=base && budget.rate<=top)
+            }
+        }
+        check(desired == top && FrameClock.target(FrameClock.motion,peak:peak,lowPower:true)==base &&
+              FrameClock.target(30,peak:peak,lowPower:false)==30 &&
+              FrameClock.target(15,peak:peak,lowPower:false)==15,"换屏、供电与静止档位 " + String(peak))
+        feed(0.50,busy:true)
+        feed(1.2,busy:false)
+        check(budget.rate==top,"单个忙碌区间不降速 " + String(peak))
+        feed(4.5,busy:true)
+        check(budget.rate==base,"过载时守住互动下限 " + String(peak))
+        feed(45,busy:false)
+        check(budget.rate==top,"持续恢复后再次请求最高档 " + String(peak))
+    }
+    budget.reset(360)
+    for i in 0...600 { _ = budget.observe(now:Double(i)/120,busy:false) }
+    check(budget.rate==120,"实际回调只能稳定在 120 时，按可持续速度请求")
+    budget.reset(0)
+    check(budget.rate == 0 && budget.limit==0,"隐藏后清空负载记录")
+}
 for (tag,expected) in [("v1.10.0",true),("1.9.0",false),("v1.8.2",false),("2.0.0",true),("v1.9.1-beta",false),("1..10.2",false)] {
     check(CatRelease(tag_name:tag,draft:false,prerelease:false,assets:[.init(name:"Cat.zip")]).newer(than:"1.9.0")==expected,"更新比较 "+tag)
 }
@@ -205,14 +239,16 @@ do {
     let atlas = strokes[0].contents as! CGImage
     let tiles = rects.compactMap { value -> CGImage? in
         let box = value.rectValue
-        return atlas.cropping(to:CGRect(x:(box.minX*CGFloat(atlas.width)).rounded(),y:0,
-                                      width:(box.width*CGFloat(atlas.width)).rounded(),height:64))
+        return atlas.cropping(to:box.applying(CGAffineTransform(scaleX:CGFloat(atlas.width),y:CGFloat(atlas.height))))
     }
-    check(tiles.count == 61 && atlas.width == 3904 && atlas.height == 64 &&
+    check(tiles.count == 61 && atlas.width == 1024 && atlas.height == 1024 &&
           strokes.allSatisfy { ($0.contents as AnyObject?) === atlas } &&
           sequence?.keyPath == "contentsRect" && sequence?.calculationMode == .discrete &&
-          tiles.allSatisfy { $0.width == 64 && $0.height == 64 },
+          tiles.allSatisfy { $0.width == 128 && $0.height == 128 },
           "睡眠符号共享小纹理，描边和笔画一次合成")
+    check(Set(rects).count == 61 && strokes.allSatisfy {
+        $0.contentsScale * $0.bounds.width == 128 && $0.minificationFilter == .trilinear
+    },"睡眠标记使用独立的高清单元和多级缩小滤波")
     // Sample in layer-local coordinates before the host flips canvas Y.
     // The diagonal must join (+3.2,-4) to (-3.2,+4), not its mirror.
     func hasInk(_ glyph:CGImage, x:CGFloat, y:CGFloat) -> Bool {
@@ -221,7 +257,8 @@ do {
             let one = CGContext(data:bytes.baseAddress,width:1,height:1,bitsPerComponent:8,
                                 bytesPerRow:4,space:CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-            one.draw(glyph,in:CGRect(x:0.5-32-4*x,y:0.5-32-4*y,width:64,height:64))
+            let s = CGFloat(glyph.width)/16
+            one.draw(glyph,in:CGRect(x:0.5-s*(8+x),y:0.5-s*(8+y),width:16*s,height:16*s))
         }
         return rgba[3]>200 && rgba[0]<100
     }
@@ -231,6 +268,40 @@ do {
     },"睡眠 Z 的斜线与原始笔画一致，防止纹理二次翻转")
     check(animations.allSatisfy { $0.preferredFrameRateRange.minimum == 120 },
           "睡眠动画持续请求当前高刷屏的刷新率")
+    // Desktop optimizes the coverage of the same three glyphs. Do not
+    // retime or move them: overlaps, rotation and fade must all match.
+    let deskZ = SleepMarks(desktop:true)
+    let target = CALayer()
+    target.bounds = CGRect(x:0,y:0,width:1000,height:700)
+    deskZ.update(x:318,y:205,scale:0.64,phase:0.25,period:3.6,alpha:1,fade:0,in:target,hz:120)
+    let small=target.sublayers?.first?.sublayers ?? []
+    let motionKeys=small.compactMap { $0.animation(forKey:"rise") as? CAAnimationGroup }
+    let originalKeys=animations[0].animations as? [CAKeyframeAnimation] ?? []
+    check(motionKeys.count==3 && originalKeys.count==3 && motionKeys.allSatisfy { group in
+        guard let keys=group.animations as? [CAKeyframeAnimation], keys.count==3 else{return false}
+        return group.duration==3.6 && group.preferredFrameRateRange.preferred == 120 &&
+          zip(keys,originalKeys).allSatisfy { a,b in
+            a.keyPath==b.keyPath && a.values?.count==61 && (a.values as NSArray?) == (b.values as NSArray?)
+          }
+    },"桌面三个 Z 与上一版全部 61 个关键帧的位置、大小、旋转、叠放和透明度一致")
+    if let image=small.first?.contents, CFGetTypeID(image as CFTypeRef)==CGImage.typeID {
+        let smallAtlas=image as! CGImage
+        // Padding is transparent. Measure the original path coordinates
+        // in the wider domain, with the same centre and slope.
+        func eye(_ x:CGFloat,_ y:CGFloat)->(UInt8,UInt8) {
+            let px=Int((x+12)*128/24)+6*128, py=Int((12-y)*128/24)+3*128
+            let imageData = smallAtlas.dataProvider!.data!
+            defer { withExtendedLifetime(imageData) {} }
+            let bytes=CFDataGetBytePtr(imageData)!
+            let i=py*smallAtlas.bytesPerRow+px*4
+            return (bytes[i],bytes[i+3])
+        }
+        let ink=eye(1.6,-2), mirror=eye(1.6,2)
+        check(ink.1>240 && ink.0<110 && (mirror.1<160 || mirror.0>120) &&
+            eye(11,11).1==0 && small.allSatisfy { ($0.contents as AnyObject?) === smallAtlas },
+            "桌面睡眠笔画方向、中心对比度与透明留边")
+    } else {check(false,"桌面睡眠纹理生成")}
+    deskZ.stop()
     let anchor = animations.first?.beginTime
     sleep.update("sleep 318 205 0.64 0.26 3.6 1 0",in:host,hz:120)
     check(group?.sublayers?.first?.animation(forKey:"rise")?.beginTime == anchor,
@@ -438,11 +509,14 @@ if let remainder = wheel.drain() { batches.append(remainder) }
 check(batches.first == packets[0] && batches.count < 70 &&
       batches.joined(separator:";") == packets.joined(separator:";"), "千次滚轮输入保持首包即时且顺序、幅度和方向完整")
 check(wheel.drain() == nil && wheel.append("next") == "next", "下一帧无残留滚轮输入")
+check(CatConfig().volume == 0.5 && CatConfig.recover(Data("{}".utf8)).config.volume == 0.5, "新配置和缺少音量的旧配置默认 50%")
+check(CatConfig.recover(Data(#"{"volume":0.65}"#.utf8)).config.volume == 0.65, "已有音量不被默认值覆盖")
 var settings = CatConfig(black:true,variant:"dog",speed:1.8,soundEnabled:false,volume:0.23,excluded:["test":"App"])
+settings.size = 60
 settings.resetInteraction()
-check(settings.speed == 1 && settings.black && settings.variant == "dog" &&
+check(settings.size == 60 && settings.speed == 1 && settings.black && settings.variant == "dog" &&
       !settings.soundEnabled && settings.volume == 0.23 && settings.excluded["test"] == "App",
-      "恢复互动默认值保留当前宠物、声音与排除列表")
+      "重置跟随与互动时保留宠物、大小、声音与排除列表")
 let stacked = CGRect(x: 0, y: a.maxY, width: a.width, height: 900)
 let joint = CGPoint(x: 80, y: a.maxY)
 check(ScreenMap.contains(joint, in:a) && !ScreenMap.contains(joint, in:stacked) &&
@@ -584,17 +658,25 @@ check(options?["excluded"] == nil && options?["last"] == nil && options?["mark"]
       swatches == custom.stripes, "仅将绘制和动作配置传给页面，图鉴使用相同的条纹值")
 custom.enableAll()
 check(custom.disabledActions.isEmpty && custom.petting, "全部启用包含旧版抚摸开关")
-let repaired = CatConfig.recover(Data(##"{"size":-1,"petting":false,"off":["drag","drag","bad"],"mark":"bad","last":{"cat":"dog","dog":"dog-grey"},"ink":{"dot":"bad","paw":"#00Bc98"},"stripes":{"cat-grey":{"on":true,"ink":"#FF00zz"},"dog":{"on":true},"black":{"on":true,"ink":"#112233"},"orange":{"on":3}}}"##.utf8))
+let repaired = CatConfig.recover(Data(##"{"size":-1,"petting":false,"off":["drag","drag","bad"],"mark":"bad","last":{"cat":"dog","dog":"dog-grey"},"ink":{"dot":"bad","paw":"#00Bc98"},"stripes":{"cat-grey":{"on":true,"ink":"#FF00zz"},"dog":{"on":true,"outline":false},"unknown":{"on":true},"black":{"on":true,"ink":"#112233"},"orange":{"on":3}}}"##.utf8))
 check(repaired.backup && repaired.config.mark == .system && repaired.config.size == 30 &&
       abs(repaired.config.cursorScale - 0.4) < 0.0001 && repaired.config.last == ["dog":"dog-grey"] &&
       repaired.config.ink == ["paw":"#00Bc98"] && repaired.config.disabledActions == ["drag","purr"] &&
-      repaired.config.stripes["dog"] == nil && repaired.config.stripe(for:"cat-grey") == CatStripe(on:true) &&
+      repaired.config.stripes["unknown"] == nil && repaired.config.stripe(for:"dog") == CatStripe(on:true,outline:false) && repaired.config.stripe(for:"cat-grey") == CatStripe(on:true) &&
       repaired.config.stripe(for:"orange").on && repaired.config.stripe(for:"black").ink == "#112233",
       "独立修复无效标记、毛色、颜色和开关，保留其他外观")
 let testSuite = "Cat.Test." + UUID().uuidString
 if let store = UserDefaults(suiteName:testSuite) {
     defer { store.removePersistentDomain(forName:testSuite) }
     let key = "MuciCat.Settings.v1"
+    let fresh = AppModel(defaults:store)
+    check(fresh.config.choice == "black" && fresh.config.volume == 0.5 && fresh.desktopEnabled, "首次启动 · 黑色短毛猫、音量 50%、桌面跟随")
+    fresh.desktopEnabled = false
+    fresh.config.select("orange")
+    fresh.config.volume = 0.37
+    let saved = AppModel(defaults:store)
+    check(!saved.desktopEnabled && saved.config.choice == "orange" && saved.config.volume == 0.37, "重新启动 · 记住跟随开关、毛色和音量")
+    saved.desktopEnabled = true
     store.set(damaged,forKey:key)
     let local = AppModel(defaults:store)
     check(store.data(forKey:key) == damaged && store.data(forKey:key+".recovery") == damaged,
@@ -640,6 +722,15 @@ do {
     check(c==recovered && recovered.mark == .paw && recovered.replaceArrow,"经典模式跨启动保留")
     c.classicEdit(#"{"mark":"system","replaceArrow":true}"#)
     check(!c.replaceArrow && c.mark == .system,"系统样式始终恢复指针")
+    var styles = CatConfig()
+    for id in PetModel.all.flatMap(\.variants).map(\.id) where id != "black" {
+        styles.classicEdit(##"{"stripes":{"\##(id)":{"on":true,"ink":"#112233"}}}"##)
+        styles.classicEdit(#"{"stripes":{"\#(id)":{"outline":false}}}"#)
+    }
+    let savedStyles = CatConfig.recover(try! JSONEncoder().encode(styles)).config
+    check(savedStyles.stripes.count == 65 && savedStyles.stripes.values.allSatisfy {
+        $0 == CatStripe(on:true,ink:"#112233",outline:false)
+    }, "所有非黑猫外观独立保存条纹、颜色和描边")
     c.stripes["orange"] = CatStripe(on:true, ink:"#1C7FC4")
     c.classicEdit(##"{"coat":"black","outlineBlack":true,"stripes":{"black":{"on":true,"ink":"#AA22BB"}}}"##)
     check(c.outlineBlack && c.stripe(for:"black") == CatStripe(on:true, ink:"#AA22BB") &&
@@ -650,6 +741,36 @@ do {
     check(c.choice=="black" && c.sizeLabel=="100%" && c.avoidText && c.mark == .paw && !c.soundEnabled &&
           c.dragBall && c.distance==32 && c.excluded==["keep":"保留"] && c.stripe(for:"black").ink=="#AA22BB",
           "恢复默认保留自定义颜色、互动参数和应用设置")
+}
+do {
+    // Source pixels are premultiplied RGBA. A shift of the same edge by an
+    // integral number of pixels must never change its AA or leave a trail.
+    func raster(_ f: (Int,Int) -> UInt32) -> [UInt32] {
+        (0..<81).map { f($0 % 9,$0 / 9) }
+    }
+    func smooth(_ image:[UInt32]) -> [UInt32] {
+        var result=image
+        result.withUnsafeMutableBufferPointer { SpriteCoverage.smooth($0,width:9,height:9) }
+        return result
+    }
+    let base:UInt32=0xff050505, eye:UInt32=0xff1dbbee
+    let edge=raster { x,y in x>=y ? base : 0 }
+    let aa=smooth(edge)
+    let shifted=smooth(raster { x,y in x>y ? base : 0 })
+    check(aa[40]>>24 < 255 && aa[40]>>24 > 190 && aa[39]>>24 > 0 &&
+          (aa[40]>>24)+(aa[39]>>24)==255, "斜边两侧平滑且总覆盖率不变")
+    check(aa[40]==shifted[41] && aa[39]==shifted[40] && aa==smooth(edge),
+          "轮廓随原图整像素平移，重复绘制不会产生残影")
+    let dark=raster { x,y in x>=y ? eye : base }
+    let iris=smooth(dark)
+    check(iris[40] != eye && iris[39] != base && iris[42]==eye && iris[37]==base &&
+          iris.allSatisfy{$0>>24 == 255}, "眼圈边缘平滑，纯色区域与不透明度保持原样")
+    let axis=raster { x,_ in x==4 ? eye : base }
+    check(smooth(axis)==axis, "单像素直线与实色区域不被模糊")
+    let diagonal=raster { x,y in x==y ? eye : base }
+    check(smooth(diagonal)[40]==eye && aa[39]&255 <= aa[39]>>24, "保留单像素斜线中心和预乘透明边")
+    let flip=smooth(Array(edge.reversed()))
+    check(Array(aa.reversed())==flip, "边缘结果不依赖像素扫描顺序")
 }
 print("Swift",count-failed,"/",count)
 exit(failed == 0 ? 0 : 1)

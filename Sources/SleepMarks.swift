@@ -4,6 +4,83 @@ import AppKit
 // timing and phase as the canvas, but let the compositor advance them when
 // WebKit is between two sleep poses. The body and sound stay on the live rig.
 final class SleepMarks {
+    // Keep the studio's timing and the original three overlapping paths.
+    // On the much smaller desktop glyph the diagonal can be two pixels
+    // wide. Compute coverage in physical pixels instead of rotating a
+    // hard edge and relying on the compositor to find all its samples.
+    private let desktop:Bool
+    private var markDensity:CGFloat=0
+    private static let paddedSide:CGFloat=24
+
+    init(desktop:Bool = false) {
+        self.desktop=desktop
+        if desktop { prepareInk(0.64*(NSScreen.main?.backingScaleFactor ?? 2)) }
+    }
+
+    // Distance to a horizontal segment or to the clamped diagonal.
+    // The rounded joins and caps are the union of these three strokes.
+    // The bitmap's first row is at the top of the unflipped CG path.
+    private static let distance:[Float] = {
+        let step=Double(paddedSide)/Double(side)
+        return (0..<(side*side)).map { index in
+            let x=(Double(index%side)+0.5-Double(side)/2)*step
+            let y=(Double(side)/2-0.5-Double(index/side))*step
+            let h=hypot(max(0,abs(x)-3.2),abs(y)-4)
+            let t=min(1,max(-1,(3.2*x-4*y)/(3.2*3.2+16)))
+            return Float(min(h,hypot(x-3.2*t,y+4*t)))
+        }
+    }()
+
+    private static func inkAtlas(density:CGFloat) -> CGImage? {
+        let width=side*columns
+        guard let c=CGContext(data:nil,width:width,height:width,bitsPerComponent:8,bytesPerRow:width*4,
+                              space:CGColorSpace(name:CGColorSpace.sRGB)!,
+                              bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+              let buf=c.data?.assumingMemoryBound(to:UInt8.self) else {return nil}
+        let d=Float(density)
+        let extent=min(1.05,max(0.75,0.55+0.39*d))
+        @inline(__always) func coverage(_ delta:Float) -> Float {
+            let f=min(1,max(0,0.5+delta*(0.5/extent)))
+            return f*f*(3-2*f)
+        }
+        let distances=distance
+        for i in 0..<count {
+            let t=Float(i)/Float(count-1)
+            let r=(1.5+0.7*t)*0.5*d, border=r+1.3*d
+            let unit=(2.4+3*t)*d/4
+            let first=(i/columns)*side*width+(i%columns)*side
+            for j in distances.indices {
+                let dist=distances[j]*unit
+                if dist >= border+extent { continue }
+                let alpha=coverage(border-dist), ink=coverage(r-dist)
+                let white=alpha-ink
+                let p=buf.advanced(by:4*(first+(j/side)*width+(j%side)))
+                let grey=UInt8(58*ink+246*white+0.5)
+                p[0]=grey; p[1]=grey; p[2]=UInt8(58*ink+243*white+0.5)
+                p[3]=UInt8(255*alpha+0.5)
+            }
+        }
+        return c.makeImage()
+    }
+
+    private func prepareInk(_ density:CGFloat) {
+        guard desktop, abs(markDensity-density)>0.0001,
+              let image=Self.inkAtlas(density:density) else {return}
+        // The transparent gutter only gives the edge samples space. The
+        // centreline, end points, stroke widths and transforms are unchanged.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for glyph in glyphs {
+            glyph.bounds=CGRect(x:0,y:0,width:Self.paddedSide,height:Self.paddedSide)
+            glyph.contentsScale=CGFloat(Self.side)/Self.paddedSide
+            glyph.minificationFilter = .linear
+            glyph.minificationFilterBias=0
+            glyph.contents=image
+        }
+        markDensity=density
+        CATransaction.commit()
+    }
+
     private let group = CALayer()
     // During a focus-only handoff the compositor already has every
     // future pose of the three marks. A missing layer must still recover.
@@ -20,7 +97,12 @@ final class SleepMarks {
     private let glyphs: [CALayer] = (0..<3).map { _ in
         let glyph = CALayer()
         glyph.bounds = CGRect(x:0,y:0,width:16,height:16)
-        glyph.contentsScale = 4
+        glyph.contentsScale = CGFloat(SleepMarks.side) / glyph.bounds.width
+        // A rising glyph rotates and usually covers far fewer screen pixels
+        // than its source. Filter the footprint, including the diagonal.
+        glyph.minificationFilter = .trilinear
+        glyph.minificationFilterBias = -0.35
+        glyph.magnificationFilter = .linear
         glyph.contents = SleepMarks.atlas
         glyph.contentsRect = SleepMarks.frames[0].0.rectValue
         glyph.opacity = 0
@@ -50,17 +132,25 @@ final class SleepMarks {
     // Composite each outline and its ink together once. The render server
     // then moves three small textures instead of tessellating six animated
     // paths on every refresh. Only the ratio of line width to size varies.
-    // A single strip avoids sending a sequence of separate images to
+    // A single atlas avoids sending a sequence of separate images to
     // WindowServer at the same moment a Space transition is starting.
     private static let count = 61
+    // Power-of-two tiles stay aligned in every mip. Keep transparent
+    // margins around the white outline and a single shared 1024² texture.
+    private static let columns = 8
+    private static let side = 128
+    private static func tile(_ i:Int) -> CGRect {
+        CGRect(x:(i % columns)*side,y:(i / columns)*side,width:side,height:side)
+    }
     private static let atlas: CGImage = {
-        let width = count*64
-        let c = CGContext(data:nil,width:width,height:64,bitsPerComponent:8,bytesPerRow:width*4,
+        let width = columns*side
+        let c = CGContext(data:nil,width:width,height:width,bitsPerComponent:8,bytesPerRow:width*4,
                           space:CGColorSpace(name:CGColorSpace.sRGB)!,
                           bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
         for i in 0..<count {
             c.saveGState()
-            c.translateBy(x:CGFloat(i*64+32),y:32)
+            let box = tile(i)
+            c.translateBy(x:box.midX,y:CGFloat(width)-box.midY)
             drawTile(c,Double(i)/Double(count-1))
             c.restoreGState()
         }
@@ -70,7 +160,9 @@ final class SleepMarks {
     private static func drawTile(_ c:CGContext,_ t:Double) {
         // The containing layer already converts the canvas Y axis.
         // Draw these points in the same local coordinates as the path.
-        c.scaleBy(x:4,y:4)
+        let density = CGFloat(side)/16
+        c.scaleBy(x:density,y:density)
+        c.setShouldAntialias(true)
         c.setLineJoin(.round)
         c.setLineCap(.round)
         let size = 2.4+3*t
@@ -89,7 +181,8 @@ final class SleepMarks {
 
     private static let frames = (0..<count).map { i -> (NSValue,NSValue,Double) in
         let t = Double(i)/Double(count-1), p = mark(t)
-        let rect = CGRect(x:Double(i)/Double(count),y:0,width:1/Double(count),height:1)
+        let unit = 1/CGFloat(columns*side)
+        let rect = tile(i).applying(CGAffineTransform(scaleX:unit,y:unit))
         let pos = CGPoint(x:17+17*t+2.2*sin(7*t),y:44-30*t)
         let scale = (2.4+3*t)/4
         var matrix = CATransform3DMakeRotation(-0.14+0.1*sin(6*t),0,0,1)
@@ -147,11 +240,18 @@ final class SleepMarks {
               let period = Double(p[5]), (0.25...30).contains(period),
               let alpha = Float(p[6]), (0...1).contains(alpha),
               let fade = Double(p[7]), (0...1).contains(fade) else { stop(); return }
+        prepareInk(scale * (view?.window?.backingScaleFactor ?? host.contentsScale))
+        update(x:x,y:y,scale:scale,phase:phase,period:period,alpha:alpha,fade:fade,
+               in:host,hz:min(120,max(hz,60)))
+    }
+
+    func update(x:Double,y:Double,scale:Double,phase:Double,period:Double,alpha:Float,
+                fade:Double,in host:CALayer,hz:Int) {
         let attach = group.superlayer !== host
         let flip = host.isGeometryFlipped
         let position = CGPoint(x:x,y:flip ? y-64*scale : host.bounds.height-y+64*scale)
         let transform = CGAffineTransform(scaleX:scale,y:flip ? scale : -scale)
-        let fps = min(120,max(hz,60))
+        let fps = max(1,hz)
         let opacity:Float = fade > 0 ? 1 : alpha
         let restart = attach || duration != period || rate != fps || !isAnimating
         // WebKit repeats the anchor as a liveness check. Avoid opening

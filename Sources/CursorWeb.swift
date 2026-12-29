@@ -45,7 +45,7 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         let scripts = ["lib/pose","lib/rig","lib/clips","lib/dog","lib/hamster",
                        "lib/rabbit","animals/cats","animals/spiders","animals/mouse","coats"]
         let files = scripts.map { resources.appendingPathComponent("CatCursor/\($0).js") }
-            + [resources.appendingPathComponent("spinPreview.js")]
+            + [resources.appendingPathComponent("bridge.js"), resources.appendingPathComponent("spinPreview.js")]
         do {
             let code = try files.map { try String(contentsOf:$0,encoding:.utf8) }.joined(separator:";\n")
             let literal = try JSONEncoder().encode(code)
@@ -59,6 +59,7 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         entry = resources.appendingPathComponent("CatCursor/index.html")
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        if PreviewGeometry.offline { config.preferences.inactiveSchedulingPolicy = .none }
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.mediaTypesRequiringUserActionForPlayback = []
         let proxy = BridgeTarget()
@@ -73,8 +74,11 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         });
         """
         var pageScripts = [WKUserScript(source:errors, injectionTime:.atDocumentStart, forMainFrameOnly:true)]
+        if extra=="play" {
+            pageScripts.append(WKUserScript(source:"window.localSpriteOutput=true",injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        }
         var scripts = ["paws", "bridge"]
-        if extra == "play" { scripts.append("sheet") }
+        if extra == "play" || extra == "classic" { scripts.append("sheet") }
         scripts.append(extra)
         for name in scripts {
             let url = resources.appendingPathComponent(name + ".js")
@@ -153,12 +157,14 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
         }
         onMessage?(message)
     }
-    func send(_ script: String) {
-        guard isReady else { return }
+    func send(_ script: String) { send(script,finished:nil) }
+    func send(_ script: String, finished:(() -> Void)?) {
+        guard isReady else { finished?();return }
         let current = generation
         // Fire-and-forget commands never need a result. A successful command
         // returning a JS function would otherwise fail WebKit's value conversion.
         evaluateJavaScript(script + "\n;void 0") { [weak self] _, error in
+            finished?()
             if let error, let self, self.generation == current, self.isReady {
                 self.failed(error.localizedDescription)
             }
@@ -201,7 +207,7 @@ final class CursorWeb: WKWebView, WKNavigationDelegate {
                 if (lying && !preparingSleep) window.muciReport('prepare-sleep');
                 preparingSleep = lying;
                 ++restTicket;
-                if (window.muciDisplayHz >= 90 && cat && paceRest()) {
+                if (!window.muciBodyActive && window.muciDisplayHz >= 90 && cat && paceRest()) {
                     restPaint = performance.now();
                     // A foreground process can terminate between two live
                     // lie-down poses. The next Swift pulse then has to wait
@@ -352,7 +358,7 @@ private struct RendererOptions: Encodable {
     let speed, distance: CGFloat
     let chase: Bool
     let sensitivity: CGFloat
-    let petting, reduced, debug, outlineBlack: Bool
+    let petting, reduced, fullRoll, debug, outlineBlack: Bool
     let off: [String]
     let replaceArrow: Bool
     let mark: CursorMark
@@ -382,12 +388,12 @@ extension CatConfig {
         """
     }
     var cursorOptions: String {
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && fullRoll != true
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let test = CommandLine.arguments.contains("--self-check")
         return renderJSON(RendererOptions(
             audio: soundEnabled && volume > 0, volume: volume, test: test, rest: rest,
             speed: speed, distance: distance, chase: chase, sensitivity: sensitivity,
-            petting: petting, reduced: reduced, debug: debug, outlineBlack: outlineBlack,
+            petting: petting, reduced: reduced, fullRoll: fullRoll == true, debug: debug, outlineBlack: outlineBlack,
             off: disabledActions, replaceArrow: replaceArrow, mark: mark, ink: ink, stripes: stripes
         ))
     }

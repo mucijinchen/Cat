@@ -39,14 +39,37 @@ struct LabPointerCapture {
 final class LabCanvas: LabDisplayView {
     private let model: AppModel
     private let session: LabSession
-    private let mechanism: Bool
+    private var layerConfiguration = ""
     private let web = CursorWeb(frame: .zero, extra: "play")
     private var configuration = ""
+    private(set) var sceneRate = 0
+    private var nativeRate = 0
+    private var pulsePending = false
+    private var pulseEpoch: UInt = 0
+    private(set) var skippedPulses = 0
+    let sprites=PlaygroundSprites(frame:.zero)
+    private var useSprites=false
+    var auditCallback:((Double)->Void)?
+    private func requestNative(_ rate:Int) {
+        guard nativeRate != rate else { return }
+        nativeRate = rate
+        setDisplayRate(max(nativeRate,sceneRate))
+    }
+    private func requestScene(_ rate:Int) {
+        guard sceneRate != rate else { return }
+        sceneRate = rate
+        setDisplayRate(max(nativeRate,sceneRate))
+    }
+    private var previousPlayback: SheetPlayback?
+    private var previousDirection: Int?
+    private var previousJoints: Bool?
     private(set) var configuredPet: String?
     private var capture = LabPointerCapture()
     private var pendingDemo: LabDemo?
     private var demoPet: String?
     var hasActiveDemo: Bool { session.active != nil }
+    var documentOpen: Bool { panelVisible && showContents && openingAt == nil }
+    var player: SheetPlayer { session.player }
     private var failure: String?
     private var ballCenter = CGPoint.zero
     private var ballRadius: CGFloat = 0
@@ -56,14 +79,10 @@ final class LabCanvas: LabDisplayView {
     private var inside = false
     private var lastSize = CGSize.zero
     private var initialized = false
-    private var grid = NSBezierPath()
-    private struct FootReading: Equatable {
-        let name: String
-        let grounded: Bool
-        let liftTenths: Int
-    }
-    private var footReadings: [FootReading] = []
-    private var readoutBelow = false
+    var displaysReadings: Bool { guides?.details == true && guides?.joints == true && session.contacts.lifts.count == 4 }
+    var guideVisible: Bool { guides != nil }
+    var displayedStatus: LabStatus {session.status}
+    private var slowDemo = false
     private static let slowDuration = 5.5
     private var previewStart = 0.0, previewStep = 0
     private var openingAt: Double? {
@@ -73,15 +92,16 @@ final class LabCanvas: LabDisplayView {
             }
         }
     }
-    private var volume: CGFloat = 0.54
-    private var previousVolume: CGFloat = 0.54
+    let volumeDemo: VolumeDemoControl?
+    private var volume = VolumeDemoControl.defaultLevel
+    private var previousVolume = VolumeDemoControl.defaultLevel
 
     private enum Grab {
-        case yarn, volume, panel(CGPoint)
+        case yarn, panel(CGPoint)
     }
     private var grab: Grab?
     private var panelOrigin = CGPoint.zero
-    private var panelVisible = true
+    private var panelVisible = false
     private var showContents = false
     private var fileCopy = false
     private var selected: Int?
@@ -93,11 +113,9 @@ final class LabCanvas: LabDisplayView {
     // Place the pointer a little below and left of centre. The magnified
     // resting pose extends upward and to the right from its hotspot.
     private var mechanismPoint: CGPoint { CGPoint(x: bounds.width * 0.43, y: bounds.height * 0.34) }
-    private var playPoint: CGPoint { CGPoint(x: bounds.width * 0.425, y: bounds.height * 0.50) }
+    private var playPoint: CGPoint { CGPoint(x: bounds.width * 0.5 - 49, y: bounds.height * 0.395 - 19) }
     private var panel: CGRect { CGRect(origin: panelOrigin, size: CGSize(width: 214, height: 136)) }
     private var closeBox: CGRect { CGRect(x: panel.minX + 8, y: panel.maxY - 25, width: 18, height: 18) }
-    private var volumePlate: CGRect { CGRect(x: 20, y: 20, width: 256, height: 42) }
-    private var slider: CGRect { CGRect(x: 106, y: 29, width: 116, height: 24) }
     private var textFile: String { selected == 1 ? "meow 副本.txt" : "meow.txt" }
     private var displayedFile = "meow.txt"
     private let contents = "喵，今天也陪你工作。"
@@ -110,17 +128,31 @@ final class LabCanvas: LabDisplayView {
         return nil
     }
 
-    init(model: AppModel, session: LabSession, mechanism: Bool, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+    init(model: AppModel, session: LabSession, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.clock = clock
         self.model = model
         self.session = session
-        self.mechanism = mechanism
+        volumeDemo = VolumeDemoControl()
+        sprites.thumbnail=session.thumbnail
         super.init(frame: .zero)
         web.autoresizingMask = [.width, .height]
+        useSprites = !CommandLine.arguments.contains("--web-only")
+        if useSprites {
+            sprites.autoresizingMask = [.width,.height]
+            addSubview(sprites)
+        }
         addSubview(web)
+        if let volumeDemo {
+            // A native control above the two canvases handles its own drag.
+            // It never starts a synthetic paw press, a throw or a virtual file drag.
+            addSubview(volumeDemo)
+            volumeDemo.onExpand = { [weak session] in session?.volumeExpanded=$0 }
+            volumeDemo.onChange = { [weak self] level in self?.setDemoVolume(level) }
+        }
         web.onReady = { [weak self] in
             guard let self else { return }
             failure = nil
+            sprites.clear()
             web.isHidden = false
             displayVisibilityChanged(isDisplaying)
             window?.invalidateCursorRects(for: self)
@@ -128,12 +160,12 @@ final class LabCanvas: LabDisplayView {
             sync(force: true)
             updateAudio()
             if initialized {
-                place(currentPoint ?? (mechanism ? mechanismPoint : playPoint), resetToy: true)
+                place(currentPoint ?? playPoint, resetToy: true)
                 restoreOpening()
             }
             if initialized, isDisplaying, let demo = pendingDemo {
                 pendingDemo = nil
-                run(demo)
+                run(demo,slow:slowDemo)
             }
             needsDisplay = true
         }
@@ -141,25 +173,31 @@ final class LabCanvas: LabDisplayView {
         web.onFailure = { [weak self] reason in
             guard let self else { return }
             failure = reason
+            pulseEpoch &+= 1
+            pulsePending = false
+            requestScene(0)
+            sprites.clear()
             web.isHidden = true
             capture.cancel()
             grab = nil
             ballRadius = 0
-            footReadings.removeAll()
+            if !session.contacts.lifts.isEmpty { session.contacts.lifts = [] }
             window?.invalidateCursorRects(for: self)
             session.active = nil
             updateAudio()
             if inside { NSCursor.arrow.set() }
             needsDisplay = true
         }
-        setDisplayRate(0)
-        setAccessibilityLabel(mechanism ? "移动指针以查看动作与关节" : "虚拟桌面，可双击文件或拖动毛线球")
+        requestNative(0)
+        setAccessibilityLabel("移动指针与宠物互动")
     }
     required init?(coder: NSCoder) { nil }
 
     func configure(guides: LabGuides?, immersive: Bool) {
         self.guides = guides
-        if guides?.joints != true { footReadings.removeAll() }
+        if guides?.joints != true || guides?.details != true {
+            if !session.contacts.lifts.isEmpty { session.contacts.lifts = [] }
+        }
         if self.immersive != immersive {
             self.immersive = immersive
             window?.invalidateCursorRects(for: self)
@@ -171,10 +209,25 @@ final class LabCanvas: LabDisplayView {
     private func sync(force: Bool = false) {
         let c = model.config
         let g = guides ?? LabGuides()
-        let layers = mechanism ? "{joints:\(g.joints),targets:\(g.targets),path:\(g.path)}" : "null"
-        let options = "muciPlay.configure('\(c.choice)',\(c.cursorScale),\(layers),\(c.cursorOptions))"
-        guard force || options != configuration else { return }
+        let layers = guides != nil ? "{joints:\(g.joints),targets:\(g.targets),path:\(g.path),details:\(g.details)}" : "null"
+        if force || previousPlayback != player.playback ||
+                          previousDirection != player.direction || previousJoints != player.joints {
+            previousPlayback = player.playback
+            previousDirection = player.direction
+            previousJoints = player.joints
+            web.send("muciPlay.showPreview(\(player.frame))")
+        }
+        // Guide changes are independent of the controller, toy and transport.
+        let options = "'\(c.choice)',\(c.cursorScale),\(c.cursorOptions)"
+        if !force && configuration == options {
+            if layerConfiguration != layers {
+                layerConfiguration=layers
+                web.send("muciPlay.setGuides(\(layers))")
+            }
+            return
+        }
         configuration = options
+        layerConfiguration=layers
         if configuredPet != c.pet.id {
             if demoPet != c.pet.id { pendingDemo = nil }
             configuredPet = c.pet.id
@@ -182,9 +235,9 @@ final class LabCanvas: LabDisplayView {
             // ball location. Do not use hit areas from the old controller.
             cancelCapture()
             ballRadius = 0
-            footReadings.removeAll()
+            if !session.contacts.lifts.isEmpty { session.contacts.lifts = [] }
         }
-        web.send(options)
+        web.send("muciPlay.configure('\(c.choice)',\(c.cursorScale),\(layers),\(c.cursorOptions),true)")
         needsDisplay = true
     }
 
@@ -201,7 +254,6 @@ final class LabCanvas: LabDisplayView {
         let speed: Int?
         let ball: [CGFloat]?
         let lift: [Int]?
-        let below: Bool?
     }
     private static let states: [String: (CatAction, String)] = [
         "idle": (.idle, "等待移动"), "walk": (.walk, "跟随指针移动"), "run": (.run, "快速追赶指针"),
@@ -213,7 +265,16 @@ final class LabCanvas: LabDisplayView {
     ]
 
     private func receive(_ message: String) {
-        guard isDisplaying, message.hasPrefix("play "),
+        guard isDisplaying else { return }
+        if message.hasPrefix("cadence ") {
+            if message == "cadence motion" {
+                requestScene(FrameClock.motion)
+            } else if let rate = Int(message.dropFirst(8)), [15,30].contains(rate) {
+                requestScene(rate)
+            }
+            return
+        }
+        guard message.hasPrefix("play "),
               let report = try? JSONDecoder().decode(Report.self, from: Data(message.dropFirst(5).utf8)) else { return }
         if let key = report.action, let (action, reason) = Self.states[key] {
 
@@ -224,13 +285,8 @@ final class LabCanvas: LabDisplayView {
             ballCenter = CGPoint(x: ball[0], y: bounds.height - ball[1])
             ballRadius = ball[2]
         }
-        if let lift = report.lift, lift.count == 4, guides?.joints == true {
-            setNeedsDisplay(footBar.insetBy(dx: -1, dy: -1))
-            readoutBelow = report.below ?? false
-            footReadings = zip(["左前", "右前", "左后", "右后"], lift).map {
-                FootReading(name: $0.0, grounded: $0.1 < 0, liftTenths: max(0, $0.1))
-            }
-            setNeedsDisplay(footBar.insetBy(dx: -1, dy: -1))
+        if let lift = report.lift, lift.count == 4, guides?.joints == true, guides?.details == true {
+            if lift != session.contacts.lifts { session.contacts.lifts=lift }
         }
     }
 
@@ -246,7 +302,10 @@ final class LabCanvas: LabDisplayView {
     }
 
     override func displayVisibilityChanged(_ visible: Bool) {
-        web.send("muciPlay.visible(\(visible))")
+        pulseEpoch &+= 1
+        pulsePending = false
+        if !visible { requestScene(0);sprites.stopSleep() }
+        web.send("muciPlay.visible(\(visible),true)")
         if visible { restoreOpening() }
         else { ballRadius = 0 }
     }
@@ -257,9 +316,39 @@ final class LabCanvas: LabDisplayView {
         }
     }
 
-    override func displayTick() { updateScene() }
+    override func displayTick() {
+        // Deliver the latest native demo/drag sample before the pose. A slow
+        // renderer must never accumulate old frames in its IPC queue.
+        if nativeRate > 0 { updateScene() }
+        guard sceneRate > 0, isDisplaying, web.isReady else { return }
+        auditCallback?(ProcessInfo.processInfo.systemUptime)
+        noteDisplayLoad(busy: pulsePending)
+        if pulsePending { skippedPulses += 1; return }
+        let epoch = pulseEpoch
+        pulsePending = true
+        if useSprites && !sprites.failed {
+            web.evaluateJavaScript("muciPlay.nativeFrame(\(effectiveRate))") { [weak self] data,error in
+                guard let self, self.pulseEpoch == epoch else {return}
+                self.pulsePending=false
+                if error==nil && (data == nil || data is NSNull) {return}
+                let first = !self.sprites.ready
+                if error==nil && self.sprites.update(data) {
+                    if first { self.web.send("muciPlay.nativeVisible(true)") }
+                } else {
+                    self.web.send("muciPlay.nativeVisible(false)")
+                    self.sprites.clear(failure:true)
+                }
+            }
+            return
+        }
+        web.send("muciPlay.pulse(\(effectiveRate))") { [weak self] in
+            guard let self, self.pulseEpoch == epoch else { return }
+            self.pulsePending = false
+        }
+    }
 
     override func lostFocus() {
+        volumeDemo?.collapse()
         // A pending demo must not restart interaction after losing focus.
         // Leaving it active would also send inputs on the next native tick.
         pendingDemo = nil
@@ -286,7 +375,7 @@ final class LabCanvas: LabDisplayView {
         markInside(point != nil)
         if isDisplaying, initialized, web.isReady, let demo = pendingDemo {
             pendingDemo = nil
-            run(demo)
+            run(demo,slow:slowDemo)
         } else if acceptsInput, let point {
             web.send("muciPlay.move(\(xy(point)))")
         }
@@ -317,7 +406,7 @@ final class LabCanvas: LabDisplayView {
     // A demonstration can run while the pointer is over a button. Hold desktop
     // playback only while this visible, focused scene owns the interaction.
     private func updateAudio() {
-        let active = hasInteractionFocus && web.isReady && (inside || capture.active || session.active != nil)
+        let active = hasInteractionFocus && web.isReady && (inside || capture.active || (model.insideControls && session.active != nil))
         if active {
             model.lab = self
             model.insideLab = true
@@ -328,6 +417,7 @@ final class LabCanvas: LabDisplayView {
             model.insideLab = false
         }
     }
+    func leaveStudio() { markInside(false) }
     private func markInside(_ value: Bool) {
         let previous = inside
         inside = value && hasInteractionFocus
@@ -337,6 +427,7 @@ final class LabCanvas: LabDisplayView {
 
     override func layout() {
         super.layout()
+        if useSprites { sprites.frame = bounds }
         web.frame = bounds
         guard bounds.width > 330, bounds.height > 172, bounds.size != lastSize else { return }
         if !initialized {
@@ -351,14 +442,6 @@ final class LabCanvas: LabDisplayView {
             // bounds report, even on fractional AppKit-only size changes.
             ballCenter.y += bounds.height - lastSize.height
         }
-        if mechanism {
-            grid = NSBezierPath()
-            for x in stride(from: 12.0, to: bounds.width, by: 24) {
-                for y in stride(from: 12.0, to: bounds.height, by: 24) {
-                    grid.appendOval(in: CGRect(x: x, y: y, width: 2, height: 2))
-                }
-            }
-        }
         lastSize = bounds.size
     }
 
@@ -368,14 +451,14 @@ final class LabCanvas: LabDisplayView {
     }
 
     func reset() {
+        session.player.follow()
         initialized = true
         cancelCapture()
         sync()
         pendingDemo = nil
-        place(mechanism ? mechanismPoint : playPoint, resetToy: true)
-        footReadings.removeAll()
-        readoutBelow = false
-        panelVisible = true
+        place(playPoint, resetToy: true)
+        if !session.contacts.lifts.isEmpty { session.contacts.lifts = [] }
+        panelVisible = false
         panelOrigin = clampPanel(CGPoint(x: bounds.width - 250, y: bounds.height - 176))
         fileMenu = nil
         fileCopy = false
@@ -383,11 +466,13 @@ final class LabCanvas: LabDisplayView {
         displayedFile = "meow.txt"
         showContents = false
         openingAt = nil
-        volume = 0.54; previousVolume = volume
+        volume = VolumeDemoControl.defaultLevel; previousVolume = volume
+        volumeDemo?.setLevel(VolumeDemoControl.defaultPercent)
+        volumeDemo?.collapse()
         ballRadius = 0
         grab = nil
         if session.active != nil { session.active = nil; updateAudio() }
-        setDisplayRate(0)
+        requestNative(0)
         needsDisplay = true
     }
 
@@ -417,7 +502,7 @@ final class LabCanvas: LabDisplayView {
                 showContents = true
             }
         }
-        if openingAt == nil && session.active == nil && !capture.active { setDisplayRate(0) }
+        if openingAt == nil && session.active == nil && !capture.active { requestNative(0) }
     }
 
     func volumeChanged(_ level: Int, manual: Bool = false) {
@@ -428,13 +513,15 @@ final class LabCanvas: LabDisplayView {
     private func simulateVolume() {
         volumeChanged(volume == 0 ? -1 : (volume > previousVolume ? 1 : 0))
         previousVolume = volume
+        volumeDemo?.setLevel(Int((volume * 100).rounded()))
     }
 
-    private func changeVolume(_ point: CGPoint) {
-        let value = (min(1, max(0, (point.x - slider.minX) / slider.width)) * 100).rounded() / 100
+    private func setDemoVolume(_ percent: Int) {
+        let value = CGFloat(percent) / 100
         guard value != volume else { return }
+        manual()
+        if hasInteractionFocus { markInside(true) }
         volume = value
-        setNeedsDisplay(volumePlate)
         simulateVolume()
     }
 
@@ -442,21 +529,34 @@ final class LabCanvas: LabDisplayView {
         displayedFile = textFile
         let document = file(selected ?? 0)
         place(CGPoint(x: document.midX, y: document.midY))
-        setDisplayRate(60)
+        requestNative(FrameClock.motion)
         openingAt = t
         showContents = false
         panelVisible = true
     }
 
+    func endSlowWalk() {
+        guard slowDemo else { return }
+        slowDemo=false
+        if pendingDemo == .move { pendingDemo=nil }
+        guard session.active == .move else { return }
+        session.active=nil
+        updateAudio()
+        if openingAt == nil && !capture.active { requestNative(0) }
+    }
+
     func toggleSlowWalk() {
-        guard mechanism else { return }
-        if session.active == .move {
-            session.active = nil
-            updateAudio()
-            setDisplayRate(0)
-        } else {
-            run(.move)
-        }
+        guard guides != nil else { return }
+        if slowDemo && session.active == .move { endSlowWalk() }
+        else { run(.move, slow:true) }
+    }
+
+    func resetGuidePose() {
+        manual()
+        cancelCapture()
+        place(playPoint)
+        web.send("muciPlay.arrangePet()")
+        restoreOpening()
     }
 
     // Feed small positions into the normal pointer follower, preserving its
@@ -470,8 +570,10 @@ final class LabCanvas: LabDisplayView {
         return CGPoint(x: mechanismPoint.x - small - 55 * follow, y: mechanismPoint.y - 12.5 * follow)
     }
 
-    func run(_ item: LabDemo) {
+    func run(_ item: LabDemo, slow:Bool=false) {
         guard item.available(in: model.config) else { return }
+        session.player.follow()
+        slowDemo = slow && item == .move
         demoPet = model.config.pet.id
         guard initialized, isDisplaying, web.isReady else { pendingDemo = item; return }
         pendingDemo = nil
@@ -482,7 +584,7 @@ final class LabCanvas: LabDisplayView {
         fileMenu = nil
         openingAt = nil
         if item == .move {
-            place(mechanism ? slowPoint(0) : CGPoint(x: bounds.width * 0.24, y: bounds.midY))
+            place(slowDemo ? slowPoint(0) : CGPoint(x: bounds.width * 0.24, y: bounds.midY))
         } else if item != .loading {
             place(playPoint)
         }
@@ -490,7 +592,7 @@ final class LabCanvas: LabDisplayView {
         previewStep = 0
         session.active = item
         updateAudio()
-        setDisplayRate(60)
+        requestNative(FrameClock.motion)
         needsDisplay = true
         switch item {
         case .move: break
@@ -523,7 +625,7 @@ final class LabCanvas: LabDisplayView {
         let finish: Double
         switch item {
         case .move:
-            if mechanism {
+            if slowDemo {
                 web.send("muciPlay.move(\(xy(slowPoint(age))))")
                 finish = Self.slowDuration
             } else {
@@ -566,6 +668,7 @@ final class LabCanvas: LabDisplayView {
     }
 
     private func manual() {
+        session.player.follow()
         pendingDemo = nil
         if session.active != nil {
             web.send("muciPlay.cancel()")
@@ -599,7 +702,7 @@ final class LabCanvas: LabDisplayView {
         grab = nil
         markInside(true)
         manual()
-        setDisplayRate(60)
+        requestNative(FrameClock.motion)
         return true
     }
     private func endCapture(_ button: Int, event: NSEvent) {
@@ -618,13 +721,25 @@ final class LabCanvas: LabDisplayView {
         markInside(false)
         menuHover = nil
         if !capture.active { web.send("muciPlay.leave()") }
-        if fileMenu != nil || mechanism { needsDisplay = true }
+        if fileMenu != nil { needsDisplay = true }
     }
     override func mouseMoved(with event: NSEvent) {
         guard acceptsInput, !capture.active else { return }
         markInside(true)
         let p = location(event)
-        manual()
+        if volumeDemo?.frame.contains(p) == true { return }
+        // The readout is on top of the canvas. Crossing its buttons must not
+        // take control of a slow walk or start a new movement.
+        if let guides {
+            let depth=bounds.height-p.y
+            let width=min(524,bounds.width-12)
+            if depth<=36 && abs(p.x-bounds.midX)<=width/2 {return}
+            if guides.details && !session.volumeExpanded && p.y<=56 {
+                let w=min(580,bounds.width-74), x=max(64,bounds.midX-w/2)
+                if p.x>=x && p.x<=x+w { return }
+            }
+        }
+        if !session.player.showControls { manual() }
         web.send("muciPlay.move(\(xy(p)))")
         if let fileMenu, menuHover != command(at: p) {
             menuHover = command(at: p)
@@ -641,6 +756,7 @@ final class LabCanvas: LabDisplayView {
             }
             return
         }
+        volumeDemo?.collapse()
         guard beginCapture(0) else { return }
         let t = now, p = location(event)
         needsDisplay = true
@@ -669,22 +785,18 @@ final class LabCanvas: LabDisplayView {
             }
             if choice != nil { return }
         }
-        if !mechanism && ballRadius > 0 && p.distanceTo(ballCenter) <= ballRadius + 6 {
+        if ballRadius > 0 && p.distanceTo(ballCenter) <= ballRadius + 6 {
             grab = .yarn
             web.send("muciPlay.down(\(xy(p)),'yarn')")
             return
-        } else if !mechanism && panelVisible && panel.contains(p) {
+        } else if panelVisible && panel.contains(p) {
             if closeBox.contains(p) {
                 panelVisible = false
                 openingAt = nil
             } else {
                 grab = .panel(CGPoint(x: p.x - panel.minX, y: p.y - panel.minY))
             }
-        } else if !mechanism && slider.insetBy(dx: -8, dy: -4).contains(p) {
-            grab = .volume
-            changeVolume(p)
-            return
-        } else if !mechanism {
+        } else {
             selected = fileAt(p)
             if selected != nil && event.clickCount >= 2 {
                 openFile(at: t)
@@ -697,7 +809,7 @@ final class LabCanvas: LabDisplayView {
         needsDisplay = true
         web.send("muciPlay.down(\(xy(p)),'right')")
         fileMenu = nil
-        if !mechanism, let index = fileAt(p), !(panelVisible && panel.contains(p)) {
+        if let index = fileAt(p), !(panelVisible && panel.contains(p)) {
             selected = index
             fileMenu = CGRect(x: p.x + 12, y: max(8, p.y - 94), width: 139, height: 94)
             menuHover = nil
@@ -724,7 +836,6 @@ final class LabCanvas: LabDisplayView {
             setNeedsDisplay(panel.insetBy(dx: -24, dy: -24))
             panelOrigin = clampPanel(CGPoint(x: p.x - offset.x, y: p.y - offset.y))
             setNeedsDisplay(panel.insetBy(dx: -24, dy: -24))
-        case .volume: changeVolume(p)
         case nil: break
         }
         web.send("muciPlay.move(\(xy(p)),true)")
@@ -753,76 +864,24 @@ final class LabCanvas: LabDisplayView {
     private var paper: NSColor { NSColor(white: dark ? 0.23 : 1, alpha: 0.97) }
     private var border: NSColor { NSColor.labelColor.withAlphaComponent(0.095) }
 
-    private var footBar: CGRect {
-        let width = min(790, bounds.width - 32)
-        return CGRect(x: (bounds.width - width) / 2, y: readoutBelow ? 42 : bounds.height - 56,
-                      width: width, height: 40)
-    }
-
-    private func drawFeet() {
-        let bar = footBar
-        guard bar.width >= 620, needsToDraw(bar) else { return }
-        let bone = NSColor(srgbRed: 0.024, green: 0.459, blue: 0.937, alpha: 1)
-        let contact = NSColor.systemGreen, raised = NSColor.systemOrange
-        let y = bar.midY
-        LabInk.plate(bar, radius: 10, fill: paper, stroke: border)
-        func dot(at x: CGFloat, _ color: NSColor) {
-            color.setFill()
-            NSBezierPath(ovalIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8)).fill()
-        }
-        for (index, entry) in [("骨骼", bone), ("承重", contact), ("抬爪", raised)].enumerated() {
-            let x = bar.minX + 18 + CGFloat(index * 58)
-            dot(at: x, entry.1)
-            LabInk.text(entry.0, x: x + 10, y: y, size: 12, weight: .medium)
-        }
-        let divider = bar.minX + 186
-        border.setFill()
-        CGRect(x: divider, y: y - 9, width: 1, height: 18).fill()
-        let slot = (bar.maxX - divider - 8) / 4
-        for (i, foot) in footReadings.enumerated() {
-            let x = divider + 14 + CGFloat(i) * slot
-            LabInk.text(foot.name, x: x, y: y, size: 12, weight: .semibold)
-            dot(at: x + 36, foot.grounded ? contact : raised)
-            let showHeight = slot >= 118 && foot.liftTenths > 0
-            let lift = showHeight ? String(format: "抬 %.1f pt", Double(foot.liftTenths) / 10) : "离地"
-            LabInk.text(foot.grounded ? "接地" : lift, x: x + 46, y: y,
-                        size: 12, ink: .secondaryLabelColor, mono: true)
-        }
-    }
-
     override func draw(_ dirtyRect: NSRect) {
         guard initialized else { return }
-        let bg = NSColor(white: dark ? 0.145 : 0.928, alpha: 1)
-        bg.setFill()
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current?.shouldAntialias = true
+        StudioPalette.desk.setFill()
         bounds.fill()
-        if mechanism {
-            drawGuides()
-        } else {
-            if dirtyRect.intersects(file(0)) { drawFile(index: 0) }
-            if fileCopy && dirtyRect.intersects(file(1)) { drawFile(index: 1) }
-            if dirtyRect.intersects(volumePlate) { drawVolume() }
-            if panelVisible && dirtyRect.intersects(panel.insetBy(dx:-22,dy:-22)) { drawPanel() }
-            if let fileMenu { drawFileMenu(fileMenu) }
-        }
+        StudioPalette.ground(in:bounds,dark:dark,dirty:dirtyRect)
+        if dirtyRect.intersects(file(0)) { drawFile(index: 0) }
+        if fileCopy && dirtyRect.intersects(file(1)) { drawFile(index: 1) }
+        if panelVisible && dirtyRect.intersects(panel.insetBy(dx:-22,dy:-22)) { drawPanel() }
+        if let fileMenu { drawFileMenu(fileMenu) }
         if let failure {
             LabInk.text(failure, x: mid.x, y: mid.y, ink: .secondaryLabelColor, align: .center)
             if web.canRetry {
                 LabInk.text("点按画布重试", x: mid.x, y: mid.y - 24, ink: .labelColor, align: .center)
             }
         }
-    }
-
-    private func drawGuides() {
-        guard let guides else { return }
-        NSColor.labelColor.withAlphaComponent(0.10).setFill()
-        grid.fill()
-        if guides.path || guides.targets {
-            let labels = [guides.path ? "青线为跟随路径" : nil,
-                          guides.targets ? "橙圈为指针位置，点按后红十字为目标，绿叉为落爪点" : nil]
-                .compactMap { $0 }.joined(separator: "       ")
-            LabInk.text(labels, x: 18, y: 20, size: 11, ink: .secondaryLabelColor)
-        }
-        if guides.joints { drawFeet() }
     }
 
     private func raised(_ rect: CGRect, radius: CGFloat) {
@@ -867,12 +926,16 @@ final class LabCanvas: LabDisplayView {
         fold.line(to: CGPoint(x: x + 41, y: y + 40))
         NSColor(white: 0.84, alpha: 1).setFill()
         fold.fill()
-        for line in 0..<4 {
-            LabInk.plate(CGRect(x: x + 6, y: y + CGFloat(29 - line * 6), width: line == 3 ? 17 : 28, height: 2),
-                         radius: 1, fill: NSColor(white: 0.65, alpha: 1))
+        if let stamp=NSImage(systemSymbolName:"pawprint.fill",accessibilityDescription:nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors:[StudioPalette.amber])) {
+            stamp.draw(in:CGRect(x:x+11,y:y+21,width:18,height:18))
+        }
+        for line in 0..<2 {
+            LabInk.plate(CGRect(x:x+7,y:y+CGFloat(13-line*5),width:line == 1 ? 17:26,height:2),
+                         radius:1,fill:NSColor(white:0.74,alpha:1))
         }
         LabInk.text(index == 0 ? "meow.txt" : "meow 副本.txt", x: rect.midX, y: rect.minY + 11,
-                    size: 12, weight: .medium, align: .center)
+                    size:12,weight:.medium,ink:.secondaryLabelColor,align:.center)
     }
 
     private func drawFileMenu(_ rect: CGRect) {
@@ -908,26 +971,12 @@ final class LabCanvas: LabDisplayView {
             LabInk.text(contents, x: x, y: rect.maxY - 58, size: 14)
             LabInk.text("—  Cat", x: rect.maxX - 16, y: rect.minY + 28, ink: .secondaryLabelColor, align: .right)
         } else {
-            let rows = [("种类", "纯文本文稿"), ("大小", "\(contents.utf8.count) 字节"), ("位置", "试玩场 / 虚拟桌面")]
+            let rows = [("种类", "纯文本文稿"), ("大小", "\(contents.utf8.count) 字节"), ("位置", "虚拟桌面")]
             for (i, row) in rows.enumerated() {
                 let y = rect.maxY - 56 - CGFloat(i * 27)
                 LabInk.text(row.0, x: x + 3, y: y, size: 12, ink: .secondaryLabelColor)
                 LabInk.text(row.1, x: x + 56, y: y, size: 12)
             }
         }
-    }
-
-    private func drawVolume() {
-        LabInk.plate(volumePlate, radius: 12, fill: paper, stroke: border)
-        LabInk.text("模拟音量", x: volumePlate.minX + 16, y: volumePlate.midY, weight: .medium)
-        let bar = CGRect(x: slider.minX, y: slider.midY - 2, width: slider.width, height: 4)
-        LabInk.plate(bar, radius: 2, fill: NSColor.labelColor.withAlphaComponent(0.14))
-        var level = bar
-        level.size.width *= volume
-        LabInk.plate(level, radius: 2, fill: LabInk.orange)
-        LabInk.plate(CGRect(x: level.maxX - 7, y: level.midY - 7, width: 14, height: 14),
-                     radius: 7, fill: .white, stroke: NSColor.black.withAlphaComponent(0.2))
-        LabInk.text("\(Int((volume * 100).rounded()))%", x: volumePlate.maxX - 13, y: slider.midY, size: 11,
-                    ink: .secondaryLabelColor, align: .right, mono: true)
     }
 }

@@ -213,13 +213,15 @@
         movingHome=false;
         remember();
     }
-    function system(autoLaunch,count,desktop) {
+    function system(autoLaunch,count,desktop,note='') {
         if(typeof desktop==='boolean'){
             $('desktopRow').hidden=false;
             $('desktopFollow').checked=desktop;
             $('inputHint').textContent=desktop?'指针移出主页后，宠物会跟随指针。关闭主页仍可跟随，菜单栏可退出。':'桌面跟随已关闭，仍可在主页内试玩。菜单栏可以重新开启跟随。';
         }
         $('login').checked=autoLaunch;
+        $('loginNote').textContent=note;
+        $('loginNote').hidden=!note;
         $('manageApps').disabled=!count;
         $('manageApps').textContent=count?'管理 ('+count+')':'管理';
     }
@@ -235,7 +237,7 @@
         return [
             '<article id="systemCard"><h2>'+icon('M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M2 9h20M5 6.5h.5M9 6.5h.5')+'桌面与启动</h2>',
             '<div id="desktopRow" class="checks" hidden>'+check('desktopFollow','桌面跟随')+'</div>',
-            '<div class="checks">'+check('login','登录时自动启动')+'<small>仅预览</small></div>',
+            '<div class="checks">'+check('login','登录时自动启动')+'</div><p id="loginNote" hidden></p>',
             '<div class="rule"></div><div class="checks"><span>在指定应用中暂停</span><button id="manageApps" disabled>管理</button></div>',
             '<button id="addApp">'+icon('M12 5v14M5 12h14')+'添加应用</button></article>',
             '<article id="inputCard"><h2>'+icon('M5 2v17l5-5 4 8 3-2-4-7h8z')+'输入状态</h2>',

@@ -22,7 +22,7 @@ Cat has **12 pets and 66 looks**, including cats, dogs, spiders, a rabbit and a 
 
 1. Download [Cat.dmg](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.dmg) for macOS 14 or later. The same file works on Apple silicon and Intel Macs. A [ZIP archive](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.zip) is also available.
 2. Quit any running copy. Open the disk image, drag **Cat** to **Applications**, eject the image and launch Cat from **Applications**.
-3. Click the cat in the menu bar and choose **试玩场** to open the playground. If you move the app to another folder, turn off **登录时自动启动** in the old copy first. Turn it back on in the new one.
+3. Click the cat in the menu bar and choose **打开主页** to open the playground. If you move the app to another folder, turn off **登录时自动启动** in the old copy first. Turn it back on in the new one.
 
 The Mac build is ad hoc signed and has not been notarized by Apple. If macOS blocks it, see [Apple’s guidance](https://support.apple.com/guide/mac-help/mh40616/mac).
 
@@ -38,13 +38,12 @@ The Windows app and installer are unsigned. To uninstall, quit Cat and remove it
 
 | In the app | What it does |
 | --- | --- |
-| 试玩场 · Playground | Fling a ball of yarn, try actions or simulate a volume change. The right sidebar lets you choose a pet and pointer, toggle shorthair stripes and outline the black shorthair. Check your current choices above **恢复默认**. |
+| 打开主页 / 试玩场 · Playground | Fling a ball of yarn, try actions or simulate a volume change. The right sidebar lets you choose a pet and pointer, toggle stripes and outlines for each coat. Check your current choices above **恢复默认**. |
 | 选择宠物 · Choose a pet | Pick a species and a look. Cat remembers the last look for each pet. |
 | 放出毛线球 · Bring out the yarn | Drag the ball or its loose end on the desktop. Choose **收起毛线球** to put it away. |
-| 动作图鉴 · Animation gallery | Inspect 16 actions from eight angles, play them in slow motion or step through individual frames. |
+| 动作图鉴 · Animation gallery | Browse all 16 actions in the bottom strip. Click a thumbnail to play it and click again to replay. |
 | 动作原理 · How it moves | Follow the joints, paw positions and movement path. |
 | 设置 · Settings | Adjust size, distance, speed and sound. Enable **输入文字时让开** to hide the pet over a text cursor. |
-| 宠物特写 · Close-up | In the playground, hover over a move or click the floor. Use **返回桌面** to return to the same virtual desktop. |
 | 退出 Cat · Quit | Close the pet and its control panel. |
 
 ## Everyday tips

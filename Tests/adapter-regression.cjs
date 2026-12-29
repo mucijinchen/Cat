@@ -52,7 +52,7 @@ function page(play = false, dpr = 2) {
     w.input(x,y,coat,w.muciScale,'',0,0)
     step(3)
   }
-  return {run, w, main, appended, messages, point, step, jobs:()=>raf.size, resize:()=>{for(const f of listeners.resize||[]) f()}}
+  return {run, w, main, appended, messages, point, step, jobs:()=>raf.size, resize:(event)=>{for(const f of listeners.resize||[]) f(event)}}
 }
 test('文本避让淡出后停绘，保留手动试听和恢复',()=>{
   const p=page()
@@ -1019,6 +1019,271 @@ test('试玩场静止和睡眠中连续调节大小固定落点，恢复互动�
   a.down(410,275,'left');a.up(410,275);p.step(4)
   assert.equal(p.w.probeHot.x,410);assert.equal(p.w.probeHot.y,275)
  }
+})
+test('动态时钟不叠加 RAF，睡眠低频，输入立即恢复，隐藏时彻底取消',()=>{
+  const p=page(true), w=p.w, play=w.muciPlay
+  const timers=new Map, tasks=[]
+  let id=0
+  w.setTimeout=fn=>{timers.set(++id,fn);return id}
+  w.clearTimeout=k=>timers.delete(k)
+  w.queueMicrotask=f=>tasks.push(f)
+  const flush=()=>{while(tasks.length)tasks.shift()()}
+  const rate=()=>p.messages.filter(v=>v.startsWith('cadence ')).at(-1)
+  play.visible(true,true)
+  flush()
+  assert.equal(rate(),'cadence motion')
+  assert.equal(p.jobs(),0)
+  for(let i=0;i<360;i++){
+    p.step();play.pulse()
+    assert.equal(p.jobs(),0)
+    assert.equal(timers.size,1)
+  }
+  assert.equal(p.run('cat.state'),'sleep')
+  assert.equal(rate(),'cadence 15')
+  p.step(2)
+  play.move(406,311)
+  flush()
+  assert.equal(rate(),'cadence motion')
+  assert.equal(p.run('performance.now()-last'),0)
+  const stamp=p.run('last')
+  play.pulse()
+  assert.equal(p.run('last'),stamp)
+  // An interrupted link hands off to RAF only until native delivery returns.
+  p.step(4)
+  const [key,job]=timers.entries().next().value
+  timers.delete(key);job()
+  assert.equal(p.jobs(),1)
+  p.step(2)
+  assert.equal(p.jobs(),1)
+  play.pulse()
+  assert.equal(p.jobs(),0)
+  play.visible(false,true)
+  assert.equal(timers.size,0)
+  assert.equal(p.jobs(),0)
+  const stopped=p.run('last')
+  p.step(6);play.move(0,0);play.pulse();flush()
+  assert.equal(p.run('last'),stopped)
+  play.visible(true,true);flush();p.step(1);play.pulse()
+  assert.equal(rate(),'cadence motion')
+  assert.equal(p.jobs(),0)
+  assert.equal(timers.size,1)
+})
+
+test('不同屏幕刷新间隔不误丢正常帧，同一时刻不重复绘制',()=>{
+  const p=page(true), w=p.w, play=w.muciPlay
+  let now=1000, id=0
+  w.performance.now=()=>now
+  w.setTimeout=()=>++id; w.clearTimeout=()=>{}
+  w.queueMicrotask=f=>f()
+  play.visible(true,true)
+  p.run('let painted=0;const originalPaint=paintCat;paintCat=p=>{painted++;originalPaint(p)}')
+  for(const hz of [60,90,120,144,165,240,360,480,540,60]){
+    for(let i=0;i<12;i++){
+      now+=1000/hz
+      play.move(320+i*4,245)
+      const count=p.run('painted')
+      play.pulse(hz);play.pulse(hz)
+      assert.equal(p.run('painted'),count+1,'Hz '+hz)
+      assert.equal(p.jobs(),0)
+    }
+  }
+  play.visible(false,true)
+})
+
+
+test('新版主页在四角保留猫头与真实指针，开关侧栏不重建动画，初始毛线球避开播放条',()=>{
+ const p=page(true),w=p.w,a=w.muciPlay
+ p.run('const paintBase=paintCat;paintCat=p=>{paintBase(p);const h=CatRig.project(CatRig.solve(p.pose).head);window.headPos=[p.x+p.scale*h.x,p.y+p.scale*h.y];window.ground=[p.x,p.y]}')
+ for(const size of [.4,.64,1.4]){
+   a.configure('black',size,null,{audio:false},true)
+   a.place(330,280,true);p.step(3)
+   const rig=p.run('cat')
+   for(const [width,height] of [[904,519],[590,549],[476,424],[790,394],[904,519]]){
+      Object.assign(w,{innerWidth:width,innerHeight:height});p.resize({type:'resize'});p.step(6)
+      assert.equal(p.run('cat'),rig)
+      assert(Math.abs(w.ground[0]-width/2)<1e-5 && Math.abs(w.ground[1]-height*.605)<1e-5)
+      assert(p.run('yarn.center().y+yarn.b.r')<height-101)
+   }
+   for(const x of [1,903])for(const y of [1,518]){
+      a.move(x,y);p.step(53)
+      assert.equal(w.probeHot.x,x);assert.equal(w.probeHot.y,y)
+      const [cx,cy]=w.headPos
+      assert(cx>0&&cx<904&&cy>0&&cy<519)
+   }
+ }
+})
+
+test('主页开关原理共用当前场景，16 个动作标注与展示姿势同步',()=>{
+ const p=page(true), w=p.w,a=w.muciPlay
+ a.configure('black',.64,null,{audio:false},true)
+ a.place(306,302,true)
+ p.run('const drawHome=paintCat;paintCat=p=>{drawHome(p);window.p=p}')
+ p.step(4)
+ const cat=p.run('cat'), toy=p.run('yarn'), scale=w.p.scale
+ const guides={path:true,targets:true,joints:true,details:true}
+ a.nativeVisible(true)
+ for(let i=0;i<16;i++) {
+   a.showPreview({action:i,playing:false,elapsed:0.22,rate:1,direction:5})
+   p.step(2)
+   const pos=[w.p.x,w.p.y,w.p.scale]
+   const body=JSON.stringify(w.p.pose)
+   for(const flag of [true,false,true,false]){
+     a.setGuides(flag?guides:null);p.step(2)
+     assert.equal(p.run('cat'),cat);assert.equal(p.run('yarn'),toy)
+     assert.deepEqual([w.p.x,w.p.y,w.p.scale],pos)
+     assert.equal(JSON.stringify(w.p.pose),body)
+     assert.equal(w.p.displayAction,w.CatClips.names[i])
+     assert.equal(!!w.p.contacts,flag)
+     assert.equal(!!w.p.marks,flag)
+     if(flag)assert(w.p.marks.every(Number.isFinite))
+   }
+ }
+ a.showPreview({action:-1,playing:false,elapsed:0,rate:1,direction:5})
+ a.setGuides(guides)
+ p.step(2)
+ assert.equal(w.p.scale,scale)
+ a.setGuides({...guides,joints:false,path:false})
+ a.down(260,334,'both');a.up(260,334);p.step(4)
+ assert.equal(w.p.contacts,undefined)
+ assert.equal(w.p.marks[0],0)
+ assert.equal(w.p.marks.length,12)
+ a.nativeVisible(false)
+ a.move(355,315);p.step(2)
+ assert(!w.p.marks)
+ assert.equal(p.run('cat'),cat);assert.equal(p.run('yarn'),toy)
+})
+test('自然趴下不会提前降档，Z 跟随头部，暂停、回到网页和唤醒无残影',()=>{
+ const p=page(true),w=p.w,a=w.muciPlay
+ let t=1000
+ w.performance.now=()=>t
+ w.setTimeout=()=>1;w.clearTimeout=()=>{};w.queueMicrotask=f=>f()
+ a.configure('black',.64,null,{audio:false},true)
+ a.place(330,280,true)
+ a.nativeVisible(true)
+ p.run('const originalPaint=paintCat;paintCat=p=>{originalPaint(p);window.lastP=p}')
+ const rate=()=>p.messages.filter(v=>v.startsWith('cadence ')).at(-1)
+ a.visible(true,true)
+ let count=0,fade=0
+ while(t<6700){
+   const r=rate()
+   t+=1000/(r==='cadence motion'?120:Number(r.split(' ')[1]))
+   a.pulse(120)
+   const frame=w.lastP
+   if(frame.state==='lieDown'){
+     assert.equal(rate(),'cadence motion')
+     count++
+     if(frame.pose.fx.zzz>.01){
+       assert.equal(frame.nap[5],frame.pose.fx.zzz)
+       assert(frame.nap.every(Number.isFinite))
+       fade++
+     }
+   }
+ }
+ assert(count>150 && fade>=12,'lieDown frames '+count+' fade '+fade)
+ assert.equal(rate(),'cadence 15')
+ assert.equal(w.lastP.nap.length,7)
+ assert.equal(w.lastP.nap[5],1)
+ a.setGuides({path:true,joints:true,targets:true,details:true})
+ t+=80;a.pulse(120)
+ assert(w.lastP.nap && w.lastP.marks)
+ a.showPreview({action:6,playing:false,direction:5,elapsed:.24,rate:1})
+ t+=80;a.pulse(120)
+ assert(!w.lastP.nap && w.lastP.pose.fx.zzz>.01)
+ a.showPreview({action:-1,playing:false,direction:5,elapsed:0,rate:1})
+ a.nativeVisible(false)
+ for(let i=0;i<80;i++){t+=10;a.pulse(120)}
+ assert(!w.lastP.nap)
+ assert.equal(rate(),'cadence motion')
+ a.nativeVisible(true);a.move(600,250)
+ for(let i=0;i<48;i++){t+=10;a.pulse(120)}
+ assert(!w.lastP.nap && w.lastP.state!=='sleep')
+ a.visible(false,true)
+})
+test('宠物位图收掉透明空白后原点对齐且像素不丢失，覆盖边界、跨行和空白帧',()=>{
+ for (const dpr of [1,1.25,1.5,1.9/1.6,2]) {
+   const p=page(true,dpr), w=p.w,a=w.muciPlay
+   w.btoa=s=>Buffer.from(s,'binary').toString('base64')
+   w.setTimeout=()=>1;w.clearTimeout=()=>{};w.queueMicrotask=f=>f()
+   a.configure('black',.64,null,{audio:false},true)
+   a.place(330,280,true)
+   a.visible(true,true);a.nativeVisible(true)
+   for(const pattern of ['tight','edges','rows','empty','entire','sparse','streaks','alpha']) {
+     let source
+     p.main.getContext('2d').getImageData=(x,y,width,height)=>{
+       const u=new Uint32Array(width*height)
+       if(width===p.main.width && height===p.main.height){
+         const ink=0xff1296ee,mid=width*Math.floor(height/2)+Math.floor(width/2)
+         if(pattern==='tight') {u[mid]=ink;u[mid-2*width+2]=ink}
+         if(pattern==='edges') {u[0]=ink;u[u.length-1]=ink}
+         if(pattern==='rows') u.fill(ink,2*width-2,3*width+2)
+         if(pattern==='entire') u.fill(ink)
+         if(pattern==='streaks') for(let j=0;j<u.length;j+=57){
+           u.fill(ink,j,j+15);u.fill(0xffbca711,j+15,j+32)
+           u.fill(0xff010101,j+32,j+35);u.fill(ink,j+37,j+47)
+           u[j+49]=ink
+         }
+         if(pattern==='alpha')for(let j=0;j<u.length;j++)u[j]=j%40>12?0x800040f0:0xff000010+j%10
+
+         if(pattern==='sparse') for(let j=257;j<u.length;j+=127)u[j]=ink
+         source=u
+       }
+       return {data:new Uint8ClampedArray(u.buffer)}
+     }
+     p.step()
+     const [ratio,left,top,data]=a.nativeFrame(120)
+     const [cx,cy]=p.run('[canvasX,canvasY]')
+     const dx=(left-cx)*ratio,dy=(top-cy)*ratio
+     assert(Math.abs(dx-Math.round(dx))<1e-6 && Math.abs(dy-Math.round(dy))<1e-6)
+     const bytes=Buffer.from(data,'base64')
+     const packet=new Uint32Array(bytes.buffer,bytes.byteOffset,bytes.length/4)
+     const [width,height]=packet,restored=new Uint32Array(source.length)
+     assert(height>0 && width>0 && height+Math.round(dy)<=p.main.height && width+Math.round(dx)<=p.main.width)
+     if(pattern==='tight') assert(width*height<source.length*.1)
+     for(let i=2;i<packet.length;){
+       const at=packet[i++],v=packet[i++],len=v&0x7fffffff,run=v>>>31
+       const color=run?packet[i++]:0
+       assert(at+len<=width*height)
+       for(let j=at;j<at+len;j++){
+         const pos=(Math.floor(j/width)+Math.round(dy))*p.main.width+j%width+Math.round(dx)
+         restored[pos]=run?color:packet[i++]
+       }
+     }
+     if(pattern==='alpha')for(let j=0;j<source.length;j++)if(source[j]===0x800040f0)source[j]=0x80002078
+     if(pattern==='entire')assert.equal(packet.length,5)
+     assert.deepEqual(restored,source)
+   }
+   a.visible(false,true)
+ }
+})
+test('主页移动、回放、拖球、休息和切屏始终按显示器原生比例绘制',()=>{
+ const p=page(true,2), w=p.w, a=w.muciPlay
+ w.localSpriteOutput=true
+ w.setTimeout=()=>1;w.clearTimeout=()=>{};w.queueMicrotask=f=>f()
+ a.configure('black',.64,null,{audio:false},true)
+ a.place(330,280,true);a.visible(true,true);a.nativeVisible(true)
+ const checkFrame=()=>{
+   p.step();a.pulse(120)
+   assert.equal(p.run('ratio'),w.devicePixelRatio)
+   assert.equal(p.main.width,p.run('Math.ceil(250*scaleGoal*devicePixelRatio)'))
+   assert.equal(p.main.height,p.run('Math.ceil(235*scaleGoal*devicePixelRatio)'))
+   assert.equal(p.run('ballCanvas.width'),Math.round(300*w.devicePixelRatio))
+ }
+ for(const dpr of [2,1,1.25,1.5,2]){
+    w.devicePixelRatio=dpr
+    for(let n=0;n<8;n++){a.move(160+20*n,230);checkFrame()}
+    a.showPreview({action:1,rate:1,playing:true,elapsed:0,direction:5})
+    checkFrame()
+    a.showPreview({action:-1,rate:1,playing:false,elapsed:0,direction:5})
+    a.down(318,212,'left');a.move(432,233);checkFrame()
+    a.up(432,233);a.scroll(408,240,0,10);checkFrame()
+ }
+ a.place(310,300,true)
+ for(let i=0;i<380;i++)checkFrame()
+ assert.equal(p.run('cat.state'),'sleep')
+ a.move(550,245)
+ checkFrame()
+ for(const size of [.4,1.4,1.2,.64]){a.configure('black',size,null,{audio:false},true);checkFrame()}
+ a.visible(false,true)
 })
 console.log('Passed',total-failed,'of',total)
 if(failed) process.exitCode=1

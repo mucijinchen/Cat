@@ -12,11 +12,11 @@
     async function encode({id,width,height,ratio,coat,stripe,pose,view}) {
         prepare(width,height);
         CatRig.coat = coat;
-        CatRig.COATS[coat].stripe = stripe;
+        muciSetStripe(coat, stripe);
         context.setTransform(ratio,0,0,ratio,0,0);
         context.clearRect(0,0,width/ratio,height/ratio);
         context.save();
-        CatRig.draw(context,pose,view);
+        (globalThis.muciDrawCoverage || CatRig.draw)(context,pose,view,ratio);
         context.restore();
         const data = await canvas.convertToBlob({type:'image/png'});
         postMessage({id,blob:data});

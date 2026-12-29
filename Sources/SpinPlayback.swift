@@ -17,6 +17,7 @@ final class SpinPlayback {
         self.clock = clock
         self.wall = wall
     }
+    var ownsSurface: Bool { surface.superlayer != nil }
     private let surface = CALayer()
     private var frames = [Frame]()
     private var start: Double?

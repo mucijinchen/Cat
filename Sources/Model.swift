@@ -42,6 +42,8 @@ enum CursorMark: String, Codable, CaseIterable {
 struct CatStripe: Codable, Equatable {
     var on: Bool
     var ink: String? = nil
+    // Absent on older profiles. Non-black coats originally used a sticker edge.
+    var outline: Bool? = nil
 }
 
 private struct PreferenceKey: CodingKey {
@@ -83,14 +85,14 @@ struct CatConfig: Codable, Equatable {
     var last: [String:String] = [:]
     var debug = false
     var soundEnabled = true
-    var volume: Double = 0.65
+    var volume: Double = 0.5
     var launchReaction = true
     // Missing in 1.0 preferences. Nil follows the system accessibility setting.
-    var fullRoll: Bool? = nil
+    var fullRoll: Bool? = true
     var excluded: [String:String] = [:]
     mutating func resetInteraction() {
         let defaults = CatConfig()
-        size = defaults.size
+        // Appearance has its own reset, including pet size.
         distance = defaults.distance
         speed = defaults.speed
         chase = defaults.chase
@@ -120,7 +122,7 @@ struct CatConfig: Codable, Equatable {
     }
     mutating func enableAll() { off = []; petting = true }
     func stripe(for id: String) -> CatStripe {
-        stripes[id] ?? CatStripe(on: id == "orange" || id == "cat-brown")
+        stripes[id] ?? CatStripe(on: ["orange","cat-brown","mainecoon","mainecoon-silver","mainecoon-red"].contains(id))
     }
     static func validInk(_ value: String?) -> String? {
         guard let value, value.utf8.count == 7, value.first == "#",
@@ -184,12 +186,14 @@ extension CatConfig {
             }
         }
         if let saved = entries(.stripes) {
-            for coat in PetModel.all[0].variants {
+            for coat in PetModel.all.flatMap(\.variants) {
                 let key = PreferenceKey(stringValue: coat.id)
                 guard let item = try? saved.nestedContainer(keyedBy: PreferenceKey.self, forKey: key) else { continue }
                 let on = try? item.decode(Bool.self, forKey: PreferenceKey(stringValue: "on"))
                 let ink = try? item.decode(String.self, forKey: PreferenceKey(stringValue: "ink"))
-                stripes[coat.id] = CatStripe(on: on ?? stripe(for: coat.id).on, ink: Self.validInk(ink))
+                let outline = try? item.decode(Bool.self, forKey: PreferenceKey(stringValue: "outline"))
+                stripes[coat.id] = CatStripe(on: on ?? stripe(for: coat.id).on, ink: Self.validInk(ink),
+                                             outline: coat.id == "black" ? nil : outline)
             }
         }
         debug = read(.debug, debug)

@@ -289,6 +289,82 @@ final class DesktopController: NSObject {
   private var wheel = ScrollBatch()
   private var backingScale: CGFloat?
   private var displayHz = 60
+  // A dedicated plane submits real rig bitmaps. Interpolating the window's
+  // position alone cannot animate a paw between two WebKit callbacks.
+  private let body = PlaygroundSprites(frame:.zero)
+  private var bodyBudget = MotionBudget()
+  private var bodyActive = false, bodyBusy = false
+  private var bodyEpoch = 0
+  private var bodyIdleSince = -Double.infinity, bodyObserveFrom = 0.0
+  var bodyCeiling:Int { bodyBudget.limit }
+  var bodyFrames: Int { body.presented }
+  var shownBody:CGImage? { body.visibleBody }
+  var bodyDensity: CGFloat? { body.displayScale }
+  var bodyTarget: Int { bodyBudget.rate }
+  private func configureBody(_ target: NSScreen?) {
+    let ceiling=FrameClock.target(FrameClock.motion,peak:target?.maximumFramesPerSecond ?? 60,
+                                  lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled)
+    guard bodyBudget.limit != ceiling else { return }
+    setBodyActive(false)
+    bodyBudget.reset(ceiling)
+    updateClockRate()
+    web.send("window.muciBodyHz=\(ceiling)")
+  }
+  private func setBodyActive(_ on: Bool) {
+    let requested=on && !overText && bodyBudget.limit>60
+    guard requested != bodyActive else { return }
+    bodyActive=requested
+    if requested {
+      // Do not attribute an idle interval or WebKit cold start to GPU
+      // overload. Later, sustained misses use the same budget as the home view.
+      let now=CACurrentMediaTime()
+      if now-bodyIdleSince>0.35 {
+        bodyBudget.reset(bodyBudget.limit)
+        bodyObserveFrom=now+0.35
+      }
+    } else {
+      bodyIdleSince=CACurrentMediaTime()
+      bodyEpoch &+= 1
+      bodyBusy=false
+      readyFrame=nil
+      if body.ready {
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        body.clear()
+        if !spin.ownsSurface { web.layer?.opacity=1 }
+        CATransaction.commit()
+      }
+    }
+    updateClockRate()
+  }
+  private func drawBody() {
+    guard bodyActive else {return}
+    guard awaitingFrames, !overText, !spin.ownsSurface else { setBodyActive(false);return }
+    let now=CACurrentMediaTime()
+    if now>=bodyObserveFrom && bodyBudget.observe(now:now,busy:bodyBusy) { updateClockRate() }
+    guard !bodyBusy else {return}
+    let epoch=bodyEpoch
+    bodyBusy=true
+    web.evaluateJavaScript("window.muciBodyFrame?.(\(bodyBudget.rate))") { [weak self] value,error in
+      guard let self, self.bodyEpoch==epoch else {return}
+      self.bodyBusy=false
+      guard error==nil, self.awaitingFrames, !self.overText, !self.spin.ownsSurface else {
+        self.setBodyActive(false); return
+      }
+      if value is NSNull {return}
+      guard value != nil else {self.setBodyActive(false);return}
+      if self.immediate || !self.body.ready {self.presentBody(value)}
+      else {self.readyFrame=value}
+    }
+  }
+  private let immediate=CommandLine.arguments.contains("--desktop-immediate")
+  private var readyFrame:Any?
+  private func presentBody(_ frame: Any?) {
+    CATransaction.begin();CATransaction.setDisableActions(true)
+    if body.update(frame) {
+      if web.layer?.opacity != 0 {web.layer?.opacity=0}
+    } else {setBodyActive(false)}
+    CATransaction.commit()
+  }
   var dragging: Bool { gesture.dragging }
   private var longPress: Bool { gesture.holding }
   let mark = CursorMarker()
@@ -317,7 +393,7 @@ final class DesktopController: NSObject {
         let text = c.avoidText && shape == .text && !gesture.pressed && !toyVisible
         if text != overText {
             overText = text
-            if text { arrow.release(); mark.clear(); sleepMarks.stop() }
+            if text { setBodyActive(false); arrow.release(); mark.clear(); sleepMarks.stop() }
             web.send("muciText(\(text))")
         }
         let busy = c.busyCursor && shape == .busy
@@ -339,7 +415,7 @@ final class DesktopController: NSObject {
   private var visibilityCheck: DispatchWorkItem?
   private var loginCheck: DispatchWorkItem?
   private let spin = SpinPlayback()
-  private let sleepMarks = SleepMarks()
+  private let sleepMarks = SleepMarks(desktop: true)
   private var cadence = DesktopHandoff()
   // WebKit can defer both the animation callback and the JS timer.
   // Keep one reschedulable native deadline, armed only by active draws.
@@ -407,6 +483,7 @@ final class DesktopController: NSObject {
     endHandoff.activate()
     for handle in handles { handle.contentView = ToyHandle() }
     web.onReady = { [weak self] in
+      self?.bodyBudget.reset(0)
       guard let self, self.running else { return }
       self.syncOptions()
       self.model.desktopBecameReady()
@@ -437,6 +514,10 @@ final class DesktopController: NSObject {
     web.frame = host.bounds
     web.autoresizingMask = [.width, .height]
     host.addSubview(web)
+    body.resolvedCanvas=true
+    body.frame=host.bounds
+    body.autoresizingMask=[.width,.height]
+    host.addSubview(body)
     panel.contentView = host
   }
 
@@ -602,6 +683,7 @@ final class DesktopController: NSObject {
        let target = NSScreen.screens.first(where: { $0.frame == screen && $0.backingScaleFactor == backingScale }) {
       // A refresh-rate or power change affects the next clip only. Do
       // not reset pointer capture or change a clip that's already playing.
+      configureBody(target)
       let rate = spinRate(on:target)
       if rate != displayHz {
         displayHz = rate
@@ -618,9 +700,9 @@ final class DesktopController: NSObject {
   }
 
   private func updateClockRate() {
-    let top = Float(displayHz)
+    let top = Float(bodyActive ? bodyBudget.rate : displayHz)
     timer?.preferredFrameRateRange = CAFrameRateRange(
-        minimum:protectingHandoff ? top : 60, maximum:top, preferred:top)
+        minimum:(bodyActive || protectingHandoff) ? top : 60, maximum:top, preferred:top)
   }
 
   private func finishHandoff() {
@@ -759,7 +841,11 @@ final class DesktopController: NSObject {
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
-    if pulse.ticket != nil { sendRestPulse() }
+    if let readyFrame {
+      self.readyFrame=nil
+      if bodyActive && awaitingFrames && !overText && !spin.ownsSurface {presentBody(readyFrame)}
+    }
+    if !bodyActive && pulse.ticket != nil { sendRestPulse() }
     spin.observe()
     spin.display(web,now:CACurrentMediaTime())
     flushWheel()
@@ -767,6 +853,7 @@ final class DesktopController: NSObject {
       displayUpdates += 1
       onSelfCheckFrame?()
     } else { move() }
+    drawBody()
   }
   private func flushWheel() {
     if let script = wheel.drain() { web.send(script) }
@@ -897,6 +984,7 @@ final class DesktopController: NSObject {
       // asynchronous. Tell the renderer which physical viewport to await.
       let target = NSScreen.screens.first(where: { $0.frame == frame })
       displayHz = spinRate(on:target)
+      configureBody(target)
       updateClockRate()
       let dpr = target?.backingScaleFactor ?? panel.backingScaleFactor
       backingScale = dpr
@@ -914,6 +1002,7 @@ final class DesktopController: NSObject {
     let batchScroll = !switched && p == previous && commands == ["scroll"] &&
         !gesture.pressed && !wasDragging
     if !batchScroll { flushWheel() }
+    if !overText { setBodyActive(true) }
     previous = p
     mark.move(to:p,in:frame)
     if wasDragging != gesture.dragging { invalidateHandles() }
@@ -1013,6 +1102,7 @@ final class DesktopController: NSObject {
   }
 
   private func stopMotion() {
+    setBodyActive(false)
     resetDescent()
     pulse.cancel()
     frameCheck.schedule(deadline:.distantFuture)
@@ -1138,7 +1228,9 @@ final class DesktopController: NSObject {
 
   private func received(_ info:String) {
     guard !paused, web.isReady else { return }
-    if info == "cursor live" {
+    if info == "body on" || info == "body off" {
+      setBodyActive(info == "body on" && awaitingFrames)
+    } else if info == "cursor live" {
       if !testing && !probe && model.config.replaceArrow && mark.ready {
         arrow.renew(CACurrentMediaTime())
         updatePointer()

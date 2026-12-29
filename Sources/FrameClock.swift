@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// Only drives AppKit UI controls and simulated pointer input in the studio.
+/// One source for a visible studio canvas, native controls and demo input.
 final class FrameClock {
     private final class Callback: NSObject {
         var tick: ((Double?) -> Void)?
@@ -19,7 +19,9 @@ final class FrameClock {
     private weak var view: NSView?
     private var link: CADisplayLink?
     private var timer: Timer?
-    private var rate = 0
+    private(set) var rate = 0
+    static let motion = Int.max
+    private var budget = MotionBudget()
     private var maximum = 0
     private weak var screen: NSScreen?
 
@@ -28,50 +30,82 @@ final class FrameClock {
         callback.tick = tick
     }
 
-    /// 60 means native active cadence, including high refresh rate displays.
-    /// Long idle intervals use a timer so an idle app does not request high refresh.
+    // Keep motion display-linked, subject to the screen and power policy.
+    // The paused link is reused on wake. Hidden pages release it entirely.
+    static func target(_ requested: Int, peak: Int, lowPower: Bool) -> Int {
+        let limit = peak > 0 ? peak : 60
+        return max(0, min(requested, limit, lowPower ? 60 : limit))
+    }
+    private func apply(_ hz: Int, to source: CADisplayLink) {
+        let top = Float(hz)
+        source.preferredFrameRateRange = CAFrameRateRange(minimum:top,maximum:top,preferred:top)
+    }
+    func observe(busy: Bool) {
+        guard let link, !link.isPaused, budget.limit > 60,
+              budget.observe(now: CACurrentMediaTime(), busy: busy) else { return }
+        rate = budget.rate
+        apply(rate, to: link)
+    }
     func setRate(_ fps: Int) {
         guard fps > 0, let view else { stop(); return }
         let target = view.window?.screen ?? NSScreen.main
         // A disconnected display can leave both weak references nil. An
         // orphaned link is not a working fallback timer in that case.
-        let ceiling = target.map { max(1,$0.maximumFramesPerSecond) } ?? 0
-        if rate == fps {
-            if fps >= 60, let target {
+        let ceiling = target?.maximumFramesPerSecond ?? 0
+        let limit = Self.target(fps,peak:ceiling,lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled)
+        let activeLimit = fps == Self.motion ? limit : 0
+        if budget.limit != activeLimit || screen !== target || ceiling != maximum {
+            budget.reset(activeLimit)
+        }
+        let desired = activeLimit > 0 ? budget.rate : limit
+        // A timer in the locked-screen test process exercises the same
+        // callback path. It makes no claims about physical display delivery.
+        let useLink = fps >= 60 && target != nil && !PreviewGeometry.offline
+        if rate == desired {
+            if useLink, let target {
                 if target === screen && ceiling == maximum && link?.isPaused == false { return }
             } else if timer?.isValid == true { return }
         }
-        rate = fps
+        rate = desired
         callback.reanchoring = true
         timer?.invalidate()
         timer = nil
-        if fps >= 60, let target {
+        if useLink, let target {
             if target !== screen || link == nil || ceiling != maximum {
                 link?.invalidate()
                 let selector = #selector(Callback.display(_:))
                 let next = view.displayLink(target:callback,selector:selector)
-                let top = Float(ceiling)
-                next.preferredFrameRateRange = CAFrameRateRange(minimum: min(60,top),maximum:top,preferred:top)
+                apply(desired, to: next)
                 maximum = ceiling
                 callback.active = next
                 next.add(to:.main,forMode:.common)
                 link = next
                 screen = target
+            } else if let link {
+                apply(desired, to: link)
             }
             link?.isPaused = false
         } else {
             link?.isPaused = true
-            let next = Timer(timeInterval:1/Double(fps),repeats:true) { [weak self] timer in
+            if target == nil || target !== screen || maximum != ceiling {
+                link?.invalidate()
+                callback.active = nil
+                link = nil
+                maximum = 0
+                screen = nil
+            }
+            let next = Timer(timeInterval:1/Double(desired),repeats:true) { [weak self] timer in
                 guard let self, self.timer === timer else { timer.invalidate(); return }
                 self.callback.tick?(nil)
             }
-            next.tolerance = fps < 60 ? 0.005 : 0.001
+            next.tolerance = desired < 60 ? 0.003 : 0
             timer = next
             RunLoop.main.add(next,forMode:.common)
         }
     }
 
     func stop() {
+        budget.reset(0)
         rate = 0
         timer?.invalidate()
         timer = nil
@@ -82,4 +116,59 @@ final class FrameClock {
         screen = nil
     }
     deinit { stop() }
+}
+
+// Input stays responsive in active motion. A single miss never lowers the
+// target. Only consecutive busy windows back off, and recovery is slower.
+// Tiers are whole refresh intervals to keep fixed-rate displays even.
+struct MotionBudget {
+    private(set) var limit = 0
+    private(set) var rate = 0
+    private var first: Double?
+    private var count = 0, ready = 0
+    private var slow = 0, good = 0, recovery = 5
+    private var lastRise: Double?
+    var floor: Int { min(60, limit) }
+
+    mutating func reset(_ peak: Int) {
+        self = MotionBudget()
+        rate = max(0, peak)
+        limit = rate
+    }
+
+    mutating func observe(now: Double, busy: Bool) -> Bool {
+        guard limit > 60 else { return false }
+        guard let start = first, now > start, now-start < 2 else {
+            first = now
+            count = 0; ready = 0; slow = 0; good = 0
+            return false
+        }
+        count += 1
+        if !busy { ready += 1 }
+        let duration = now-start
+        guard duration >= 0.5 else { return false }
+        let ratio = Double(ready) / (Double(rate)*duration)
+        let free = Double(ready) / Double(count)
+        first = now; count = 0; ready = 0
+        slow = ratio < 0.84 || free < 0.89 ? slow+1 : 0
+        good = ratio >= 0.96 && free >= 0.98 ? good+1 : 0
+        let divisor = max(1, Int((Double(limit)/Double(rate)).rounded()))
+        if slow >= 2 && rate > floor {
+            let sustainable = max(1, Double(rate)*ratio)
+            let next = max(divisor+1, Int((Double(limit)/sustainable).rounded()))
+            rate = max(floor, Int((Double(limit)/Double(next)).rounded()))
+            if let rise = lastRise, now-rise < 3 {
+                recovery = min(40, recovery*2)
+            } else { recovery = 5 }
+            lastRise = nil
+        } else if good >= recovery && rate < limit {
+            // The 60 Hz floor need not be an exact divisor (e.g. 144 Hz).
+            let next = max(1, Int(ceil(Double(limit)/Double(rate)))-1)
+            let higher = Int((Double(limit)/Double(next)).rounded())
+            rate = higher > rate ? higher : limit
+            lastRise = now
+        } else { return false }
+        slow = 0; good = 0
+        return true
+    }
 }

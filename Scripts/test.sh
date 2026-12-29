@@ -5,6 +5,7 @@ node Tests/upstream.js
 node Tests/audio-ready.js
 node Tests/parity.js
 node Tests/viewport.js
+node Tests/settings-controls.cjs Tests/trial-state.js
 python3 -B Tests/Continuity/test_analyse_capture.py
 if [[ -d Windows ]]; then
     node Windows/test.cjs

@@ -54,6 +54,18 @@ func testSheetStep(_ check: (Bool,String) -> Void) {
     check(backwards, "图鉴 · 连续倒退 20 轮和多圈负向步进")
     check(interpolation, "图鉴 · 0.25 倍正常播放保留帧间插值")
     check(changingRate, "图鉴 · 切换 0.25 到 0.5 倍时保留子帧进度")
+    let player = SheetPlayer()
+    for action in CatAction.allCases {
+        player.choose(action)
+        let start = player.playback.origin
+        player.step(1)
+        player.choose(action)
+        check(player.action == action && player.playback.playing && player.playback.offset == 0 &&
+              player.playback.origin >= start && player.playback.duration == action.duration,
+              "原位播放和重播 · " + action.title)
+    }
+    player.choose(nil,play:false)
+    check(!player.playback.playing && player.action == nil, "返回试玩场后停止特写")
     let grid = SheetPlayback(playing:false,rate:1,origin:0,offset:0,duration:4)
     let end = grid.scrubbed(4,action:nil)
     check(equal(grid.stepped(0,by:-1,action:nil),end) &&
@@ -69,7 +81,7 @@ private func testDetailPlayback(_ check: (Bool,String) -> Void) {
     var timings = true, boundaries = true, counter = true, resume = true
     for action in CatAction.allCases {
         let oneShot = singles.contains(action)
-        let d = action.duration, n = action.frames, hold = action.detailEndHold
+        let d = action.duration, n = action.frames, hold = action.previewEndHold
         let span = d + hold
         let p = SheetPlayback(playing:true,rate:1,origin:0,offset:0,duration:d,endHold:hold)
         timings = timings && hold == (oneShot ? 0.6 : 0)
@@ -106,10 +118,10 @@ private func testDetailPlayback(_ check: (Bool,String) -> Void) {
                 near(next.position(next.elapsed(at:10+0.21/speed)),0.01)
         }
     }
-    check(timings, "图鉴详情 · 八个单次动作末帧停留 0.6 秒，循环动作与总览不延长")
-    check(boundaries, "图鉴详情 · 动作结束和停留期间双向步进，首尾不重复")
-    check(counter, "图鉴详情 · 每帧采样、拖动和帧号一致，单次动作按最近帧对齐")
-    check(resume, "图鉴详情 · 停留中暂停，再按三种倍速继续保留剩余时间")
+    check(timings, "图鉴特写 · 八个单次动作末帧停留 0.6 秒，循环动作与总览不延长")
+    check(boundaries, "图鉴特写 · 动作结束和停留期间双向步进，首尾不重复")
+    check(counter, "图鉴特写 · 每帧采样、拖动和帧号一致，单次动作按最近帧对齐")
+    check(resume, "图鉴特写 · 停留中暂停，再按三种倍速继续保留剩余时间")
 }
 
 /// Exercise ownership independently of real user input. The native display

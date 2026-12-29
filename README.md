@@ -16,7 +16,7 @@
 
 ## 把它带到桌面
 
-**macOS 14 及以上** · Apple 芯片和 Intel 通用 · [下载 ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.zip)<br>把 DMG 里的 Cat 拖进「应用程序」并打开。点击菜单栏猫脸，选择「试玩场」。
+**macOS 14 及以上** · Apple 芯片和 Intel 通用 · [下载 ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.zip)<br>把 DMG 里的 Cat 拖进「应用程序」并打开。点击菜单栏猫脸，选择「打开主页」。
 
 **Windows 10 / 11** · x64 · [下载便携版 ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip)<br>安装后，从开始菜单打开 Cat。左击托盘猫脸进入试玩场。
 
@@ -25,8 +25,8 @@
 ## 试着逗逗它
 
 - **换个伙伴**　12 种宠物，66 款外观。除了猫咪，还能选腊肠犬、兔子，甚至跳蛛。
-- **抛个毛线球**　在「试玩场」拖住毛线球，甩动鼠标再松手。试试能把球抛多远。
-- **看清每一步**　在「动作图鉴」中慢放 16 个动作，换个方向看看爪子怎么落地。
+- **抛个毛线球**　在主页拖住毛线球，甩动鼠标再松手。试试能把球抛多远。
+- **看清每一步**　点击下方缩略图播放动作，再点一次重播。打开「动作原理」，看看每一步爪子落在哪里。
 
 在「设置」里打开「输入文字时让开」，指针变成文本光标时，宠物就会淡出。
 
