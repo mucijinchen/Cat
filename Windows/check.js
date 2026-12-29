@@ -9,8 +9,9 @@
  const log=s=>chrome.webview.postMessage('diagnostic:'+String(s).slice(0,180));
  addEventListener('error',e=>log(e.message+' at line '+e.lineno));
  // Sample only Cat's final canvas. Keep GPU readback out of timed draws.
- async function measure(view,label,drive){
+ async function measure(view,label,drive,moving=false){
    const rate=view.catDisplay,original=view.paintCat;
+   const mode=moving?'move':'roll';
    if(rate.hz==null||!original)throw Error(label+' missing display or renderer');
    let raf=0,paints=0,changed=0,pitch,id,previous,maximum=0,active=false;
    view.paintCat=function(p){
@@ -19,8 +20,9 @@
      const t=view.performance.now();
      if(previous)maximum=Math.max(maximum,t-previous);
      previous=t;paints++;
-     if(p.state==='roll'&&p.pose.root.pitch!==pitch)changed++;
-     pitch=p.pose.root.pitch;
+     const value=moving?p.x:p.pose.root.pitch;
+     if((moving||p.state==='roll')&&value!==pitch)changed++;
+     pitch=value;
    };
    function next(){
      if(active)raf++;
@@ -32,7 +34,7 @@
      const start=performance.now();active=true;
      await wait(1550);active=false;
      const elapsed=(performance.now()-start)/1000;
-     log('cadence '+label+' modeHz='+rate.hz+' callbacks='+raf+' draws='+paints+' angles='+changed+
+     log('cadence '+label+' '+mode+' modeHz='+rate.hz+' callbacks='+raf+' draws='+paints+' changed='+changed+
          ' callbackHz='+(raf/elapsed).toFixed(1)+' bodyHz='+(paints/elapsed).toFixed(1)+' maxMs='+maximum.toFixed(1));
      if(raf<10||Math.abs(paints-raf)>2||changed<paints*.75)throw Error(label+' missed body updates');
      const c=view.document.querySelector('canvas'),g=c.getContext('2d');
@@ -45,14 +47,15 @@
        if(hash&&hash!==last)unique++;
        last=hash;
      }
-     log('pixels '+label+' changed='+unique+'/5 size='+c.width+'x'+c.height);
+     log('pixels '+label+' '+mode+' changed='+unique+'/5 size='+c.width+'x'+c.height);
      if(unique<2)throw Error(label+' frozen canvas');
    }finally{
      view.cancelAnimationFrame(id);view.paintCat=original;
    }
  }
- let started=false;
+ let started=false,desktopPassed=false;
  chrome.webview.addEventListener('message',async({data:m})=>{
+  if(m.desktopPassed)desktopPassed=true;
   if(started||!(m.hardware?.test||m.state?.test))return;
   started=true;log(window.CatModels?"Desktop state received":"Studio state received");
   try{
@@ -145,6 +148,8 @@
     probe('micro');await wait(700);rows.length=0;
     for(let i=0;i<48;i++){probe('micro');await wait(75)}
     stats('micro');
+    await measure(window,'desktop',()=>probe('follow'),true);
+    rows.length=0;
     for(let i=0;i<144;i++){probe(Math.floor(i/18)%2?'up':'down');await wait(27)}
     stats('roll');CatRig.draw=render;
     await measure(window,'desktop',()=>probe('down'));
@@ -166,7 +171,9 @@
     if(!icon.currentSrc.startsWith('data:image/png;base64,')||!icon.naturalWidth||!icon.naturalHeight)
      throw Error('Invalid embedded studio icon');
     log('Embedded studio icon OK');
-    await wait(16000);
+    // Keep interaction ownership and timing tests isolated even on slow CI.
+    for(let i=0;i<400&&!desktopPassed;i++)await wait(90);
+    if(!desktopPassed)throw Error('desktop tests did not finish');
     const pixels=()=>{
      const c=scene.contentDocument?.querySelector('canvas');
      return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x);
@@ -179,6 +186,9 @@
     $('freePlay').click();await until(()=>!closeUp);
     const surface=scene.contentWindow;
     await until(()=>surface.catDisplay?.hz===window.catDisplay.hz&&surface.muciPlay);
+    const begin=performance.now();
+    await measure(surface,'studio',()=>surface.muciPlay.move(
+      surface.innerWidth*(.26+.48*((performance.now()-begin)%2400)/2400),surface.innerHeight*.48),true);
     await measure(surface,'studio',()=>surface.muciPlay.scroll(surface.innerWidth*.45,surface.innerHeight*.53,0,32));
     await wait(550);
     const slider=$('mockVolume');

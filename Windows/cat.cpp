@@ -64,6 +64,7 @@ IAudioEndpointVolume* output;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 WCHAR path[MAX_PATH],exe[MAX_PATH],data[MAX_PATH],page[32]=L"play";
+bool testDeskDone;
 bool pendingTab,testing,openPending,mouseOK,active,paused,toy,locked,opened,enabled=true;
 bool sessionLocked,suspended,trayPresent;
 bool menuOpen,dialogOpen,insideStudio,cursorBusy,saveNotice;
@@ -460,6 +461,7 @@ void message(bool main,PCWSTR s){
   v.ready=true;KillTimer(v.h,ReadyTimeout);
   refreshDisplay(v,true);
   if(!main)pendingTab=true;
+  if(testing&&!main&&testDeskDone)ui.send(L"{\"desktopPassed\":true}");
   panelVisibility();
   hardware();
   if(main&&openPending)PostMessageW(desk.h,OPEN,1,0);
@@ -479,7 +481,15 @@ void message(bool main,PCWSTR s){
  if(testing&&main&&!wcsncmp(s,L"probe:",6)){
   // Test only our WebView bridge. Never move the cursor or change system sound.
   const auto cmd=s+6;
-  if(!lstrcmpW(cmd,L"micro")){
+  if(!lstrcmpW(cmd,L"follow")){
+   // A 2.4 s sweep expressed in client units, confined to the test app.
+   static ULONGLONG start=0;
+   if(!start)start=GetTickCount64();
+   double u=((GetTickCount64()-start)%2400)/2400.0;
+   wchar_t line[100];
+   StringCchPrintfW(line,100,L"{\"point\":[%.2f,320,\"\",0,0]}",230.0+420.0*u);
+   desk.send(line);
+  }else if(!lstrcmpW(cmd,L"micro")){
    static int i=0;wchar_t line[100];
    StringCchPrintfW(line,100,L"{\"point\":[%.1f,320,\"\",0,0]}",400.0+.5*i++);
    desk.send(line);
@@ -499,13 +509,16 @@ void message(bool main,PCWSTR s){
  if(testing&&(!lstrcmpW(s,L"passed")||!lstrcmpW(s,L"failed"))){
   static int mask;
   if(*s&&s[0]==L'f'){report(L"FAIL renderer");PostQuitMessage(1);return;}
+  if(main){testDeskDone=true;ui.send(L"{\"desktopPassed\":true}");}
   mask|=main?1:2;
   report(main?L"Desktop passed":L"Studio passed");
   if(mask==3)SetTimer(desk.h,4,500,nullptr);
   return;
  }
  if(main){
-  if(!wcsncmp(s,L"sync:",5)){
+  if(!lstrcmpW(s,L"sampleCursor")){
+   if(!mouseOK&&!testing)sample();
+  }else if(!wcsncmp(s,L"sync:",5)){
    ui.send(s+5);
    // A voice/mark delivery may precede the full settings snapshot.
    if(ui.ready&&pendingTab&&wcsstr(s+5,L"\"state\":{")){tab();pendingTab=false;}
@@ -778,6 +791,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   break;
  case WM_ACTIVATE:
   if(h==ui.h&&LOWORD(w)==WA_INACTIVE)deactivateStudio();
+  if(h==ui.h&&LOWORD(w)!=WA_INACTIVE)refreshDisplay(ui,true);
   break;
  case WM_GETMINMAXINFO:
   if(h==ui.h){auto p=(MINMAXINFO*)l;UINT dpi=GetDpiForWindow(h);p->ptMinTrackSize={MulDiv(860,dpi,96),MulDiv(670,dpi,96)};}

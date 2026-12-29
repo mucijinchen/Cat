@@ -15,8 +15,14 @@
    },
    // Once still, coalesce idle frames. During any visible transition,
    // gesture or playback, consume every available compositor callback.
-   canNap(state){
-     return state==='idle'||state==='sleep';
+   idleDelay(state,still){
+     const sleeping=state==='sleep'&&still>1000;
+     if(!sleeping&&!(state==='idle'&&still>400)&&!(state==='sit'&&still>1000))return 0;
+     // A single requestAnimationFrame follows the timeout. Leave room
+     // for it based on this monitor, without gating any interactive frame.
+     const interval=this.hz>1?1000/this.hz:0;
+     if(!interval)return sleeping?50:25;
+     return Math.max(0,1000/(sleeping?15:30)-interval);
    }
  };
  let failed=false;

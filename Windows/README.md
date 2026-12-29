@@ -30,6 +30,10 @@ Cat 会跟着鼠标走，滚动时翻身，停下来就打盹。支持 Windows 1
 
 设置里可以逐项开关点击、拖动、滚动、猛摇、轻摇、自动休息和音量键反应。关闭相应互动后，动作卡片仍可播放和逐帧查看。「恢复互动默认值」会重置动作开关和跟随参数，保留外观、声音和启动设置。
 
+### 显示器和刷新率
+
+主页和桌面跟随各自使用所在屏幕的刷新回调。跨屏或更改显示模式时会重新读取显示器信息。移动、拖动和播放动作时按收到的刷新回调绘制，静止和熟睡后减少绘制。程序不会更改 Windows 的显示设置。请在系统中选择需要的刷新率，实际帧率还受 WebView2 和系统负载影响。
+
 ## 后台退出
 
 右击托盘猫脸，选择「退出 Cat」。若找不到图标，可双击应用目录中的 **Exit Cat.cmd**，或在同一目录打开 PowerShell 并运行
@@ -92,6 +96,8 @@ node Windows/engine-test.cjs
 Start-Process -FilePath .\Cat.exe -ArgumentList '--self-check' -Wait
 Get-Content .\selfcheck.txt
 ```
+
+自检日志中，`studio` 代表主页，`desktop` 代表桌面跟随。`modeHz` 是 Windows 报告的当前刷新率，0 表示驱动未提供数值。`callbackHz` 是 WebView2 的实际回调频率，`bodyHz` 是身体绘制频率。`pixels` 单独检查宠物画布画面变化。这些数据不能代替物理屏幕逐帧观测。
 
 程序使用 Win32、DirectComposition、WebView2 和 Cat 共用的本地动画资源。安装包包含 WebView2 加载器，浏览器内核由系统提供。
 

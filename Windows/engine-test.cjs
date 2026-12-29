@@ -39,6 +39,9 @@ for(const [name,hash] of [['desktop',''],['scene','#play']]){
  for(const hz of [60,75,90,120,144,165,240,360,480,59.94,60,0]){
    v.send({displayHz:hz});
    assert.equal(v.run('catDisplay.hz'),hz);
+   assert.equal(v.run('catDisplay.idleDelay("lieDown",4000)'),0);
+   assert.equal(v.run('catDisplay.idleDelay("roll",4000)'),0);
+   assert(v.run('catDisplay.idleDelay("sleep",4000)>catDisplay.idleDelay("idle",4000)'));
    v.run('painted=changes=0');
    const n=24,period=1000/(hz||144);
    for(let i=0;i<n;i++){roll();v.step(period)}

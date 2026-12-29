@@ -264,6 +264,8 @@
    if(m.hardware){
      const first=!initialized;
      hardware=m.hardware;
+     if(window.catDisplay)window.catDisplay.pollCursor=!hardware.mouse&&!hardware.test?
+       ()=>{if(active)post('sampleCursor')}:null;
      if('locked' in hardware)locked=hardware.locked;
      if(!initialized){
        if(hardware.test)cfg=clean({...cfg,coat:'black',fullRoll:true},animals);

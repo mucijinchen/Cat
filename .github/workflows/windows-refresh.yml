@@ -39,10 +39,10 @@ jobs:
           tar -xf "$env:RUNNER_TEMP/zig.zip" -C "$env:RUNNER_TEMP"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "ZIG=$env:RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" >> $env:GITHUB_ENV
+          "ZIG_GLOBAL_CACHE_DIR=$PWD/.build/windows/cache" >> $env:GITHUB_ENV
+          "ZIG_LOCAL_CACHE_DIR=$PWD/.build/windows/local" >> $env:GITHUB_ENV
       - name: Check inputs and package Cat
         run: |
-          $env:ZIG_GLOBAL_CACHE_DIR="$PWD/.build/windows/cache"
-          $env:ZIG_LOCAL_CACHE_DIR="$PWD/.build/windows/local"
           & $env:ZIG cc -std=c++17 -fno-exceptions -fno-rtti Windows/startup-test.cpp -o startup-test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\startup-test.exe
@@ -119,8 +119,10 @@ jobs:
             if (!(Select-String -Path selfcheck.txt -SimpleMatch 'Embedded studio icon OK')) { throw "Icon check failed ($case)" }
             Copy-Item selfcheck.txt "check-$case.txt"
             foreach ($view in 'desktop','studio') {
-              foreach ($key in 'refresh','cadence','pixels') {
-                if (!(Select-String -Path selfcheck.txt -SimpleMatch "$key $view ")) { throw "Missing $key ($view)" }
+              if (!(Select-String -Path selfcheck.txt -SimpleMatch "refresh $view ")) { throw "Missing monitor ($view)" }
+              foreach ($activity in 'move','roll') {
+                if (!(Select-String -Path selfcheck.txt -SimpleMatch "cadence $view $activity ")) { throw "Missing $view $activity" }
+                if (!(Select-String -Path selfcheck.txt -SimpleMatch "pixels $view $activity ")) { throw "Missing pixels for $view $activity" }
               }
             }
             Write-Output "PASS embedded studio icon ($case)"

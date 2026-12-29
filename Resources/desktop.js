@@ -191,11 +191,13 @@ function renderNext(now,state,recovered) {
         },Math.max(21,now+3*1000/window.muciBodyHz-performance.now()));
         return;
     }
-    if (window.desktopMotion || (window.catDisplay && !window.catDisplay.canNap(state)))
-        return nextFrame(now,recovered);
-    // Other hosts retain their idle pacing and input cancellation.
+    if (window.desktopMotion) return nextFrame(now,recovered);
+    // The Windows overlay may need a fresh cursor sample even when a
+    // high-rate display is faster than the fallback Win32 timer.
+    if (window.muciDesktop) window.catDisplay?.pollCursor?.();
     const still = now-lastInput;
-    const wait = still > 1000 && state === 'sleep' ? 50 :
+    const wait = window.catDisplay ? window.catDisplay.idleDelay(state,still) :
+        still > 1000 && state === 'sleep' ? 50 :
         still > 400 && ['idle','sit','loading','lieDown'].includes(state) ? 25 : 0;
     if (wait && window.muciDesktop && !yarn && !window.muciMeasuring &&
         now >= (recoverUntil || 0) && typeof setTimeout === 'function') {
