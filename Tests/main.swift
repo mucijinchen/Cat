@@ -47,6 +47,49 @@ do {
           "桌面猫跨空间及全屏辅助显示，不激活也不拦截点击")
     pet.close()
 }
+// Both literal and repeated spans cross row boundaries. Check every pixel,
+// including transparent borders, as the backing store grows and shrinks.
+do {
+    let view = PlaygroundSprites(frame:NSRect(x:0,y:0,width:600,height:300))
+    view.resolvedCanvas = true
+    let colors: [UInt32] = [0xff102030,0xff203040,0xff304050,0xff405060]
+    let words: [UInt32] = [3,3,0,4] + colors + [4,0x80000005,0xff556677]
+    let packet = words.withUnsafeBytes { Data($0).base64EncodedString() }
+    let expected = colors + [UInt32](repeating:0xff556677,count:5)
+    func intact(_ layer: CALayer, at x: CGFloat, _ y: CGFloat, _ scale: CGFloat) -> Bool {
+        guard let raw = layer.contents, CFGetTypeID(raw as CFTypeRef) == CGImage.typeID else {return false}
+        let image = raw as! CGImage
+        guard let bytes = image.dataProvider?.data else {return false}
+        let mx = (image.width-3)/2, my = (image.height-3)/2
+        guard mx>0, my>0, layer.contentsScale==scale,
+              layer.frame.minX+CGFloat(mx)/scale==x,
+              view.bounds.height-layer.frame.maxY+CGFloat(my)/scale==y else {return false}
+        return (bytes as Data).withUnsafeBytes { buffer in
+            let pixels = buffer.bindMemory(to:UInt32.self)
+            for i in pixels.indices {
+                let sx = i%image.width-mx, sy = i/image.width-my
+                let inside = (0..<3).contains(sx) && (0..<3).contains(sy)
+                if pixels[i] != (inside ? expected[3*sy+sx] : 0) {return false}
+            }
+            return true
+        }
+    }
+    for scale: CGFloat in [1,2] {
+        view.clear()
+        var widths = [CGFloat]()
+        let positions: [CGFloat] = [42,150,118] + [CGFloat](repeating:118,count:12)
+        let preserved = positions.allSatisfy { x in
+            let y: CGFloat = 25
+            let message: [Any] = [scale,x,y,packet,y,x,packet,false]
+            guard view.update(message), let layers = view.layer?.sublayers, layers.count>=2 else {return false}
+            widths.append(layers[0].frame.width)
+            return view.displayScale==scale && intact(layers[0],at:x,y,scale) &&
+                intact(layers[1],at:y,x,scale) && layers[1].zPosition<layers[0].zPosition
+        }
+        check(preserved && widths[1]>widths[0] && widths.last==widths.first,
+              "快速移动、反向和停止时猫和球原像素、锚点与前后关系不变 " + String(describing:scale))
+    }
+}
 // The rates above the physical test panel are deterministic clock inputs.
 do {
     var budget = MotionBudget()

@@ -4,6 +4,31 @@ import AppKit
 // The game engine retains the rig, timing, z order and input. Only its two
 // small, transparent sprites cross this boundary. Neither is a screen image.
 final class PlaygroundSprites: NSView {
+    // A tightly cropped sprite can move outside the area invalidated by
+    // the previous transaction. Give the compositor transparent pixels to
+    // either side of fast movement. Do not scale or filter the original.
+    struct Margin {
+        private var last: CGPoint?
+        private var x=0, y=0
+        private var timeX=0, timeY=0
+        private static func extent(_ delta:CGFloat, _ scale:CGFloat,
+                                   _ size:inout Int, _ hold:inout Int) {
+            // Device pixels, quantized so a small speed fluctuation does
+            // not resize the backing store. Retain coverage across a turn.
+            let reach=min(160, max(24, abs(delta)*4))
+            let pixels=Int(ceil(reach*min(4,scale)/32))*32
+            if pixels>=size || hold==0 { size=pixels; hold=8 }
+            else { hold-=1 }
+        }
+        mutating func advance(_ position:CGPoint, _ scale:CGFloat) -> (Int,Int) {
+            let previous=last ?? position
+            last=position
+            Self.extent(position.x-previous.x,scale,&x,&timeX)
+            Self.extent(position.y-previous.y,scale,&y,&timeY)
+            return (x,y)
+        }
+    }
+    private var petMargin=Margin(), ballMargin=Margin()
     // Desktop canvases already resolve edges at native density.
     var resolvedCanvas=false
     weak var thumbnail:ActionThumbnail?
@@ -133,7 +158,7 @@ final class PlaygroundSprites: NSView {
     // Transparent pixels dominate the two small canvases. Each payload is
     // [width,height] followed by [offset,count,RGBA...] spans, in device pixels.
     // The high bit on count means one premultiplied colour fills the span.
-    private func decode(_ raw:Any) -> CGImage? {
+    private func decode(_ raw:Any, margin:(Int,Int)) -> CGImage? {
         guard let value=raw as? String, !value.isEmpty, value.utf8.count<24000000,
               let data=Data(base64Encoded:value),data.count>=8,data.count%4==0 else {return nil}
         return data.withUnsafeBytes { buf -> CGImage? in
@@ -141,7 +166,9 @@ final class PlaygroundSprites: NSView {
             let w=Int(src[0]),h=Int(src[1])
             guard w>0 && w<=2048 && h>0 && h<=2048 else{return nil}
             let area=w*h
-            var pixels=Data(count:area*4)
+            let (mx,my)=margin, width=w+2*mx, height=h+2*my
+            guard width*height<=4096*2048 else{return nil}
+            var pixels=Data(count:width*height*4)
             let valid=pixels.withUnsafeMutableBytes { dst -> Bool in
                 var i=2, end=0
                 while i+2<=src.count {
@@ -149,16 +176,24 @@ final class PlaygroundSprites: NSView {
                     let solid=src[i+1] & 0x8000_0000 != 0
                     i+=2
                     guard p>=end && p<=area && n>0 && n<=area-p else{return false}
-                    let dest=dst.baseAddress!.advanced(by:4*p)
-                    if solid {
-                        guard i<src.count else{return false}
-                        dest.initializeMemory(as:UInt32.self,repeating:src[i],count:n)
-                        i+=1
-                    } else {
-                        guard n<=src.count-i else{return false}
-                        memcpy(dest,buf.baseAddress!.advanced(by:i*4),n*4)
-                        i+=n
+                    guard (solid ? 1 : n)<=src.count-i else{return false}
+                    // Runs are linear in the source; a single run can span
+                    // several rows. Skip each row's side margins exactly.
+                    var offset=p
+                    while offset<p+n {
+                        let column=offset%w
+                        let count=mx==0 ? n : min(w-column,p+n-offset)
+                        let index=(offset/w+my)*width+column+mx
+                        let dest=dst.baseAddress!.advanced(by:4*index)
+                        if solid {
+                            dest.initializeMemory(as:UInt32.self,repeating:src[i],count:count)
+                        } else {
+                            memcpy(dest,buf.baseAddress!.advanced(by:i*4),count*4)
+                            i+=count
+                        }
+                        offset+=count
                     }
+                    if solid {i+=1}
                     end=p+n
                 }
                 guard i==src.count else { return false }
@@ -166,7 +201,7 @@ final class PlaygroundSprites: NSView {
                 return true
             }
             guard valid, let provider=CGDataProvider(data:pixels as CFData) else{return nil}
-            return CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:w*4,
+            return CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,
                            space:Self.colorSpace,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
                            provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
         }
@@ -184,27 +219,32 @@ final class PlaygroundSprites: NSView {
         CATransaction.begin();CATransaction.setDisableActions(true)
         stopSleep()
         marks?.detach();marks=nil
+        petMargin=Margin();ballMargin=Margin()
         pet.contents=nil;ball.contents=nil
         CATransaction.commit()
     }
     func update(_ data:Any?) -> Bool {
         guard let v=data as? [Any],(8...11).contains(v.count),let d=v[0] as? CGFloat,d>0,
-              let x=v[1] as? CGFloat,let y=v[2] as? CGFloat,let cat=decode(v[3]),
-              let bx=v[4] as? CGFloat,let by=v[5] as? CGFloat,let front=v[7] as? Bool else {return false}
-        let toy=decode(v[6])
+              let x=v[1] as? CGFloat,let y=v[2] as? CGFloat,
+              let bx=v[4] as? CGFloat,let by=v[5] as? CGFloat,let front=v[7] as? Bool,
+              d.isFinite,x.isFinite,y.isFinite,bx.isFinite,by.isFinite else {return false}
+        let m=resolvedCanvas ? petMargin.advance(CGPoint(x:x,y:y),d) : (0,0)
+        guard let cat=decode(v[3],margin:m) else {return false}
+        let b=resolvedCanvas ? ballMargin.advance(CGPoint(x:bx,y:by),d) : (0,0)
+        let toy=decode(v[6],margin:b)
         if toy==nil && (v[6] as? String) != "" {return false}
         CATransaction.begin();CATransaction.setDisableActions(true)
-        place(pet,cat,x,y,d)
+        place(pet,cat,x-CGFloat(m.0)/d,y-CGFloat(m.1)/d,d)
         if v.count==11, let anchor=v[10] as? [CGFloat] {
             thumbnail?.present(cat,density:d,anchor:anchor)
         }
         if let toy {
-            place(ball,toy,bx,by,d)
+            place(ball,toy,bx-CGFloat(b.0)/d,by-CGFloat(b.1)/d,d)
             if resolvedCanvas, v.count==9, let alpha=v[8] as? NSNumber {
                 ball.opacity=min(1,max(0,alpha.floatValue))
             }
             ball.zPosition=front ? 1 : -1
-        } else {ball.contents=nil}
+        } else {ball.contents=nil;ballMargin=Margin()}
         setSleep(v)
         if v.count>=9,let points=v[8] as? [CGFloat],[8,10,12].contains(points.count),
            points.allSatisfy({$0.isFinite && abs($0)<1_000_000}),let layer {
