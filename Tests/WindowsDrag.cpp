@@ -313,7 +313,12 @@ static bool observePromotions(){
   if(!SetWindowPos(board,HWND_TOPMOST,0,0,0,0,keep)){ok=false;break;}
   const double returned=ms();
   const bool overtook=inFront(board,overlay);
-  while(!inFront(overlay,board)&&ms()-returned<1500)pump(.5);
+  // Avoid rounding every sub-ms repair to the observer's Sleep(1).
+  // Keep the original 5 ms checkStack comparator unchanged.
+  while(!inFront(overlay,board)&&ms()-returned<1500){
+   if(ms()-returned<2.)SwitchToThread();
+   else pump(.5);
+  }
   const double recovered=ms();
   moments.push_back({request,returned,recovered,overtook});
   if(!inFront(overlay,board)||!ours(W/2,H/2)||GetForegroundWindow()!=board||
@@ -332,7 +337,10 @@ static bool observePromotions(){
   for(const auto& f:frames){
    if(f.time<m.request-80||f.time>m.recovered+100)continue;
    if(f.time<m.request)++pre;else if(f.time>=m.recovered)++post;
-   if(f.count<100)++missing;
+   if(f.count<100){
+    ++missing;
+    printf("Promotion gap sample=%.2fms relativeToRequest=%.2fms pixels=%d\n",f.time,f.time-m.request,f.count);
+   }
   }
   if(pre&&post)++covered;
   printf("Promotion %zu overtook=%d return=%.2fms recovery=%.2fms total=%.2fms before=%d after=%d blank=%d\n",

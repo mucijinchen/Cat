@@ -439,7 +439,8 @@ bool passive(){
 }
 // Observe the desktop window order on the thread that owns the overlay.
 // Receive only event notifications. No input hooks, title reads or changes
-// to peer windows. Post one wakeup instead of re-entering USER32 in a hook.
+// to peer windows. Out-of-context notifications run on this same thread.
+// A nested notification must not re-enter an unfinished SetWindowPos.
 constexpr UINT orderChanged=WM_APP+19;
 struct DesktopOrder {
  HWINEVENTHOOK focus{},show{},reorder{};
@@ -458,7 +459,7 @@ struct DesktopOrder {
 
 void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
  auto& order=desktopOrder;
- if(!order.running||order.queued||!active||locked||paused||window==desk.h||window==ui.h)return;
+ if(!order.running||!active||locked||paused||window==desk.h||window==ui.h)return;
  // REORDER identifies the parent (the desktop for a top-level reorder).
  // Ignore events from list views, menus and other controls.
  if(event==EVENT_OBJECT_REORDER){
@@ -466,7 +467,10 @@ void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LON
  }else if(event==EVENT_OBJECT_SHOW){
   if(object!=OBJID_WINDOW||child!=CHILDID_SELF||!window||GetAncestor(window,GA_ROOT)!=window)return;
  }
- order.queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
+ // Act before returning to the WebView message pump. Re-read the live
+ // order rather than trusting a possibly stale event's HWND.
+ if(!order.checking)order.check(true);
+ else if(!order.queued)order.queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
 }
 void DesktopOrder::start(){
  running=true;
@@ -500,14 +504,19 @@ void DesktopOrder::check(bool notified){
    if(!GetClassNameW(above,cls,ARRAYSIZE(cls))||!lstrcmpW(cls,L"#32768")||
       !lstrcmpiW(cls,L"tooltips_class32")||!lstrcmpW(cls,L"Shell_TrayWnd")||
       !lstrcmpW(cls,L"Shell_SecondaryTrayWnd"))continue;
-   DWORD cloaked=0;
-   if(SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
+   // A visible, non-minimized foreground window just promoted above
+   // the pet need not wait for a DWM round trip. Background windows
+   // (in particular those on other virtual desktops) still need it.
+   if(above!=current||!pinned){
+    DWORD cloaked=0;
+    if(SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
+   }
    peer=above;covered=true;break;
   }
  }
  if(covered&&passive()&&budget.repair(peer,now)){
   SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,
-               SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+               SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOSENDCHANGING);
  }
 }
 void setActive(bool on){
