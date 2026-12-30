@@ -4,8 +4,11 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) { throw 'Hosted Windows CI only' }
 $exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
 if ((Get-Process Cat -ErrorAction SilentlyContinue) -or [IO.Path]::GetFileName($exe) -ne 'Cat.exe') { throw 'Not isolated' }
-Add-Type -AssemblyName Accessibility
-Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @'
+$helper=Join-Path $env:RUNNER_TEMP "CatDesktopItem.exe"
+$tools=(& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+& cmd.exe /d /s /c "`"`"$tools\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /std:c++17 /EHsc /Fo:`"$env:RUNNER_TEMP\item.obj`" /Fe:`"$helper`" `"$PSScriptRoot\desktop-item.cpp`" ole32.lib shell32.lib uuid.lib`""
+if ($LASTEXITCODE) {throw 'Shell helper build failed'}
+Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class CatShellTest {
@@ -23,21 +26,6 @@ public static class CatShellTest {
  [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr r,int x,int y);
  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr r);
  [DllImport("shell32.dll",CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(int id,int flags,string first,IntPtr second);
- [DllImport(lib)] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
- [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible a);
- public static int[] Item(IntPtr list, string name) {
-  var iid=typeof(Accessibility.IAccessible).GUID;
-  Accessibility.IAccessible view;
-  Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(list,0xfffffffc,ref iid,out view));
-  for (int i=1; i<=view.accChildCount; i++) {
-   string text=view.get_accName(i);
-   if(text!=name && text!=name+".txt") continue;
-   int x,y,w,h;view.accLocation(out x,out y,out w,out h,i);
-   int selected=(int)SendMessage(list,0x102c,(IntPtr)(i-1),(IntPtr)2);
-   return new int[]{x+w/2,y+h/2,selected};
-  }
-  return null;
- }
  public static IntPtr Icons() {
   IntPtr top=IntPtr.Zero;
   while((top=FindWindowEx(IntPtr.Zero,top,null,null))!=IntPtr.Zero){
@@ -72,7 +60,9 @@ function Await-Test([scriptblock]$Check, [string]$Name) {
   throw "Timeout $Name"
 }
 function Get-DesktopItem([string]$Name) {
-  [CatShellTest]::Item($list,$Name)
+  $coords=& $helper $Name
+  if ($LASTEXITCODE) { throw "Explorer item query failed $LASTEXITCODE" }
+  if ($coords) { return [int[]]($coords -split ' ') }
 }
 function Test-Item([string]$Name, [int]$Clicks, $Window) {
   $item=Get-DesktopItem $Name
@@ -83,7 +73,7 @@ function Test-Item([string]$Name, [int]$Clicks, $Window) {
   if ($Window -and !$Baseline -and ![CatShellTest]::Protected($Window,$x,$y)) {throw 'Cat still owns the desktop pointer pixel'}
   [CatShellTest]::Click($list,$x,$y,$Clicks)
   if ($Clicks -eq 1) {
-    Await-Test { (Get-DesktopItem $Name)[2] -eq 2 } 'select temporary item'
+    Await-Test { (Get-DesktopItem $Name)[2] -eq 1 } 'select temporary item'
   }
 }
 $token = [Guid]::NewGuid().ToString('N').Substring(0,8)
