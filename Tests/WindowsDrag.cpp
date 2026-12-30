@@ -368,7 +368,9 @@ static DWORD WINAPI watchOutput(void*){
 // The original stack checks sample pixels only after recovery. Keep those
 // checks, and also watch the board continuously before, during and after
 // independent promotions while the foreground and pointer stay unchanged.
-static bool observePromotions(){
+static bool observePromotions(bool concurrentRead){
+ printf("Probe mode=%s\n",concurrentRead?"DXGI+GDI":"DXGI");
+ trace.samples.clear();trace.available=false;trace.ready=false;trace.status=E_FAIL;
  const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
  if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
  pump(160);
@@ -377,10 +379,10 @@ static bool observePromotions(){
  RECT before{},after{};
  if(!GetWindowRect(overlay,&before))return false;
  frames.clear();active=true;ok=true;
- HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
- if(!observer){active=false;return false;}
+ HANDLE observer=concurrentRead?CreateThread(nullptr,0,observe,nullptr,0,nullptr):nullptr;
+ if(concurrentRead&&!observer){active=false;return false;}
  HANDLE output=CreateThread(nullptr,0,watchOutput,nullptr,0,nullptr);
- if(!output){active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);return false;}
+ if(!output){active=false;if(observer){WaitForSingleObject(observer,INFINITE);CloseHandle(observer);}return false;}
  const double warm=ms();
  while(!trace.ready&&ms()-warm<3000)pump(5);
  pump(200);
@@ -407,7 +409,7 @@ static bool observePromotions(){
   // some virtual displays that do not support duplicating a DXGI output.
   DWM_TIMING_INFO timing{};timing.cbSize=sizeof(timing);
   LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);
-  if(SUCCEEDED(DwmGetCompositionTimingInfo(nullptr,&timing))){
+  if(concurrentRead&&SUCCEEDED(DwmGetCompositionTimingInfo(nullptr,&timing))){
    printf("Clock %d compose=%+.3fms vblank=%+.3fms refresh=%.3fms\n",i+1,
           timing.qpcCompose*1000./freq.QuadPart-request,timing.qpcVBlank*1000./freq.QuadPart-request,
           timing.qpcRefreshPeriod*1000./freq.QuadPart);
@@ -416,7 +418,7 @@ static bool observePromotions(){
      !(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)){ok=false;break;}
   pump(176);
  }
- active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
+ active=false;if(observer){WaitForSingleObject(observer,INFINITE);CloseHandle(observer);}
  WaitForSingleObject(output,INFINITE);CloseHandle(output);
  int displayedGaps=0,skipped=0;
  for(const auto& p:trace.samples){
@@ -426,6 +428,16 @@ static bool observePromotions(){
  printf("Output DXGI available=%d status=%08lx frames=%zu blank=%d skipped=%d\n",
         trace.available,(unsigned long)trace.status,trace.samples.size(),displayedGaps,skipped);
  const bool presentationOK=!trace.available||(SUCCEEDED(trace.status)&&!trace.samples.empty()&&!displayedGaps);
+ // In the first pass, use only timestamped desktop presents. In the
+ // second, run the original simultaneous BitBlt stress case as well.
+ // Neither pass drops a frame whose capture overlaps the promotion.
+ if(!concurrentRead){
+  if(!trace.available){
+   printf("No desktop duplication on this runner; requiring GDI checks.\n");
+   return ok&&moments.size()==16;
+  }
+  for(const auto& p:trace.samples)frames.push_back({p.when,0,0,int(p.pixels),0,p.when,false});
+ }
  int blank=0,taken=0,covered=0;
  std::vector<double> delays;
  for(const auto& f:frames)if(f.count<100)++blank;
@@ -505,7 +517,8 @@ int main(int argc,char** argv){
   if(!checkStack("ordinary",false,false)||!checkStack("pinned",true,false)||
      !checkStack("borderless-fullscreen",true,true)){valid=false;break;}
  }
- if(ok&&!observePromotions())valid=false;
+ if(ok&&!observePromotions(false))valid=false;
+ if(ok&&!observePromotions(true))valid=false;
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;
 }

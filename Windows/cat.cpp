@@ -515,10 +515,10 @@ void DesktopOrder::check(bool notified){
   }
  }
  if(covered&&passive()&&budget.repair(peer,now)){
-  // Only reorder the disabled host. Defer synchronous erase messages,
-  // without suppressing invalidation when Windows needs another paint.
+  // Only move our host in the z-order. Keep normal DWM invalidation
+  // and paint handling, including when a screen read is in progress.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
-                         SWP_NOSENDCHANGING|SWP_DEFERERASE;
+                         SWP_NOSENDCHANGING;
   SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote);
  }
 }
