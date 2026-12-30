@@ -55,6 +55,38 @@ for(const [name,hash] of [['desktop',''],['scene','#play']]){
  assert.equal(v.run('painted'),25);
  console.log('PASS simulated '+name+' cadence 60/75/90/120/144/165/240/360/480/59.94/60/unknown, controller retained, pause/resume');
 }
+// The preview is drawn in the center while the simulation may be beside
+// the toy. Resuming pointer input must not expose the old position for a frame.
+for(const hz of [60,120,240,360]){
+ const v=view('scene','#play'),{run,events:e}=v,step=()=>v.step(1000/hz);
+ v.send({state:{...config,scale:.64,coat:'black'},reset:true});step();
+ run('const renderBody=paintCat;let at;paintCat=p=>{renderBody(p);at={x:p.x,y:p.y}}');
+ const cursor={clientX:845,clientY:440,pointerId:1,isPrimary:true,button:0,buttons:0};
+ e.pointermove(cursor);
+ for(let i=0;i<hz;i++)step();
+ assert(run('at.x')>700);
+ for(const toy of [false,true]){
+  const ball=run('yarn.center()');
+  v.send({previewFrame:{action:1,playing:true,elapsed:0,rate:1,direction:5}});
+  for(let i=0;i<5;i++)step();
+  assert.equal(run('at.x'),512);
+  const start=toy?{...cursor,clientX:ball.x,clientY:ball.y}:cursor;
+  const press={...start,buttons:1};
+  e.pointerdown(press);
+  let last=run('at'),peak=0;
+  for(let i=0;i<hz*.60;i++){
+   e.pointermove({...press,clientX:press.clientX-72*i/hz});
+   step();const next=run('at');
+   peak=Math.max(peak,Math.hypot(next.x-last.x,next.y-last.y));last=next;
+   assert.equal(run('held'),toy);
+  }
+  assert(peak<2400/hz,'jump when dragging after playback: '+peak+' px at '+hz+' Hz');
+  assert(last.x>630,'stuck on mat after input');
+  e.pointerup({...start,clientX:start.clientX-43});step();
+  assert(!run('held'));
+ }
+ console.log('PASS continuous playback to ordinary drag and toy grip at '+hz+' Hz');
+}
 // Do not change system preferences for the timing probe. Reduced motion
 // still freezes the spin, and freezes rolling only when explicitly opted out.
 for(const fullRoll of [false,true]){

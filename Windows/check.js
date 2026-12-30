@@ -9,11 +9,11 @@
  const log=s=>chrome.webview.postMessage('diagnostic:'+String(s).slice(0,180));
  addEventListener('error',e=>log(e.message+' at line '+e.lineno));
  // Sample only Cat's final canvas. Keep GPU readback out of timed draws.
- async function measure(view,label,drive,moving=false){
+ async function measure(view,label,drive,moving=false,drag=false){
    const rate=view.catDisplay,original=view.paintCat;
-   const mode=moving?'move':'roll';
+   const mode=drag?'drag':moving?'move':'roll';
    if(rate.hz==null||!original)throw Error(label+' missing display or renderer');
-   let raf=0,paints=0,changed=0,pitch,id,previous,maximum=0,active=false;
+   let grips=0,peak=0,raf=0,paints=0,changed=0,pitch,id,previous,maximum=0,active=false;
    view.paintCat=function(p){
      original(p);
      if(!active)return;
@@ -22,6 +22,10 @@
      previous=t;paints++;
      const value=moving?p.x:p.pose.root.pitch;
      if((moving||p.state==='roll')&&value!==pitch)changed++;
+     if(drag){
+       if(p.state==='stretch')grips++;
+       if(pitch!=null)peak=Math.max(peak,Math.abs(value-pitch));
+     }
      pitch=value;
    };
    function next(){
@@ -37,6 +41,10 @@
      log('cadence '+label+' '+mode+' modeHz='+rate.hz+' callbacks='+raf+' draws='+paints+' changed='+changed+
          ' callbackHz='+(raf/elapsed).toFixed(1)+' bodyHz='+(paints/elapsed).toFixed(1)+' maxMs='+maximum.toFixed(1));
      if(raf<10||Math.abs(paints-raf)>2||changed<paints*.75)throw Error(label+' missed body updates');
+     if(drag){
+       log('grip '+label+' frames='+grips+'/'+paints+' peakStep='+peak.toFixed(1));
+       if(grips<paints*.75||peak>40)throw Error(label+' drag interrupted');
+     }
      const c=view.document.querySelector('canvas'),g=c.getContext('2d');
      let last,unique=0;
      for(let i=0;i<5;i++){
@@ -149,6 +157,9 @@
     for(let i=0;i<48;i++){probe('micro');await wait(75)}
     stats('micro');
     await measure(window,'desktop',()=>probe('follow'),true);
+    probe('dragStart');
+    try{await measure(window,'desktop',()=>probe('dragMove'),true,true)}
+    finally{probe('dragEnd')}
     rows.length=0;
     for(let i=0;i<144;i++){probe(Math.floor(i/18)%2?'up':'down');await wait(27)}
     stats('roll');CatRig.draw=render;
@@ -190,6 +201,11 @@
     const begin=performance.now();
     await measure(surface,'studio',()=>surface.muciPlay.move(
       surface.innerWidth*(.26+.48*((performance.now()-begin)%2400)/2400),surface.innerHeight*.48),true);
+    const dragStart=performance.now(),y=surface.innerHeight*.48;
+    const x=()=>surface.innerWidth*(.73-.42*Math.min(1,(performance.now()-dragStart)/2500));
+    surface.muciPlay.down(x(),y,'left');
+    try{await measure(surface,'studio',()=>surface.muciPlay.move(x(),y,true),true,true)}
+    finally{surface.muciPlay.up(x(),y)}
     await measure(surface,'studio',()=>surface.muciPlay.scroll(surface.innerWidth*.45,surface.innerHeight*.53,0,32));
     await wait(550);
     const slider=$('mockVolume');

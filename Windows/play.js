@@ -124,6 +124,28 @@
     // Stable rig-space margins across poses. Project the body and its guides
     // together without moving the real pointer, strike target or controller.
     const topRoom = 116, footRoom = 44, sideRoom = 105;
+    // Playback is centered for inspection, but the live controller still
+    // knows the previous pointer. Blend the displayed root back into its
+    // live path once, leaving input, the ball and grip physics untouched.
+    let onMat=false, returning=null;
+    function followFromMat(p,centered) {
+        // Use the same WebView frame timestamp as the controller.
+        const now=typeof last==='number'?last:performance.now();
+        if(centered){
+            returning=null;
+        } else if(onMat && latest){
+            const distance=Math.hypot(latest.x-p.x,latest.y-p.y);
+            if(distance>5) returning={x:latest.x,y:latest.y,at:now,
+                duration:Math.max(120,Math.min(340,distance*.85))};
+        }
+        onMat=centered;
+        if(!returning)return;
+        const t=Math.max(0,now-returning.at)/returning.duration;
+        if(t>=1){returning=null;return}
+        const k=t*t*(3-2*t);
+        p.x=returning.x+(p.x-returning.x)*k;
+        p.y=returning.y+(p.y-returning.y)*k;
+    }
     function align(p) {
         alignBody(p);
         const playing=preview?.action>=0 && !held && !press;
@@ -131,13 +153,15 @@
             const elapsed=preview.elapsed+(preview.playing?(performance.now()-started)*preview.rate/1000:0);
             p.pose=window.muciGalleryPose(preview.action,preview,elapsed);
         }
-        if ((arranged||playing||closeUp) && !held && !press) {
+        const centered=(arranged||playing||closeUp) && !held && !press;
+        if (centered) {
             p.x=innerWidth*.5;p.y=innerHeight*.605;
         }
         const x=p.x,y=p.y,margin=Math.min(innerWidth/2,(playing?108:68)*p.scale);
         p.x=Math.max(margin,Math.min(innerWidth-margin,p.x));
         const top=(preview?.action===14||p.state==='meow'?153:topRoom)*p.scale;
         p.y=Math.max(top,Math.min(innerHeight-footRoom*p.scale,p.y));
+        followFromMat(p,centered);
         if(p.hotspot&&!held&&!press)p.hotspot={x:p.hotspot.x+p.x-x,y:p.hotspot.y+p.y-y};
     }
     function stopWalk(){
@@ -200,6 +224,7 @@
         // Release a carried toy without throwing it into the next scene.
         if (held && yarn) releaseYarn(performance.now(),true);
         stopWalk();
+        onMat=false;returning=null;
         if(resetToy)arranged=true;
         const toy = !resetToy && yarn;
         if (cat) stopCat();

@@ -532,6 +532,15 @@ void message(bool main,PCWSTR s){
    wchar_t line[100];
    StringCchPrintfW(line,100,L"{\"point\":[%.2f,320,\"\",0,0]}",230.0+420.0*u);
    desk.send(line);
+  }else if(!lstrcmpW(cmd,L"dragStart")||!lstrcmpW(cmd,L"dragMove")||!lstrcmpW(cmd,L"dragEnd")){
+   static ULONGLONG start=0;
+   const auto t=GetTickCount64();
+   const bool down=!lstrcmpW(cmd,L"dragStart"),up=!lstrcmpW(cmd,L"dragEnd");
+   if(down)start=t;
+   const double u=(t-start)/2500.0;
+   wchar_t line[100];
+   StringCchPrintfW(line,100,L"{\"point\":[%.2f,320,\"%s\",0,0]}",620.0-360.0*(u>1?1:u),down?L"left":up?L"up":L"");
+   desk.send(line);
   }else if(!lstrcmpW(cmd,L"micro")){
    static int i=0;wchar_t line[100];
    StringCchPrintfW(line,100,L"{\"point\":[%.1f,320,\"\",0,0]}",400.0+.5*i++);

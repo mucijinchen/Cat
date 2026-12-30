@@ -101,6 +101,7 @@ Tests/OriginalOverlay.html
 Tests/SheetStepTests.swift
 Tests/SoundTests.swift
 Tests/Startup/main.swift
+Tests/WindowsDrag.cpp
 Tests/adapter-regression.cjs
 Tests/audio-ready.js
 Tests/compare-overlay.js
