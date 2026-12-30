@@ -50,8 +50,14 @@ public static class CatShellTest {
   try{return GetWindowRgn(host,r)>0 && !PtInRegion(r,(int)p,(int)(p>>32));}
   finally{DeleteObject(r);}
  }
+ [DllImport(lib,CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int cap);
  public static void Click(IntPtr list,int x,int y,int count) {
-  if(list==IntPtr.Zero || WindowFromPoint(Point(x,y))!=list)throw new Exception("Desktop item covered");
+  IntPtr hit=WindowFromPoint(Point(x,y));
+  if(list==IntPtr.Zero||hit!=list){
+   var name=new System.Text.StringBuilder(120);
+   GetClassName(hit,name,name.Capacity);
+   throw new Exception("Desktop item covered by "+name+" at "+x+","+y);
+  }
   for(int i=0;i<count;i++){
    mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
   }
@@ -103,6 +109,7 @@ try {
   $p=Start-Process $exe -ArgumentList '--tray' -PassThru
   Await-Test { [CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')) } 'live overlay'
   Write-Output 'PASS Cat overlay visible'
+  Start-Sleep -Milliseconds 1100
   $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
   foreach ($round in 1..3) {
     Test-Item $fileName 1 $overlay; Test-Item $folderName 1 $overlay
