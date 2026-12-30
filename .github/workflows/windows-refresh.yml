@@ -2,12 +2,25 @@ name: Windows refresh verification
 on:
   push:
     branches: ['trial/release-*', 'trial/windows-refresh-*']
-    paths: [Resources/Info.plist, 'Windows/**', 'Resources/desktop*.js', .github/workflows/windows-refresh.yml]
+    paths: ['Resources/**', 'Sources/**', 'Windows/**', 'Tests/**', .github/workflows/windows-refresh.yml]
   workflow_dispatch:
   workflow_call:
 permissions:
   contents: read
 jobs:
+  mac-follow:
+    if: startsWith(github.ref, 'refs/heads/trial/windows-refresh-')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify shared movement, gesture recognition and Mac display timing
+        run: bash Scripts/test.sh
   native:
     strategy:
       fail-fast: false
@@ -131,6 +144,9 @@ jobs:
             Copy-Item selfcheck.txt "check-$case.txt"
             foreach ($view in 'desktop','studio') {
               if (!(Select-String -Path selfcheck.txt -SimpleMatch "refresh $view ")) { throw "Missing monitor ($view)" }
+              foreach ($rate in 60,120) {
+                if (!(Select-String -Path selfcheck.txt -SimpleMatch "follow $view simulatedHz=$rate ")) { throw "Missing follow and shake check ($view $rate)" }
+              }
               foreach ($activity in 'move','roll','drag') {
                 if (!(Select-String -Path selfcheck.txt -SimpleMatch "cadence $view $activity ")) { throw "Missing $view $activity" }
                 if (!(Select-String -Path selfcheck.txt -SimpleMatch "pixels $view $activity ")) { throw "Missing pixels for $view $activity" }

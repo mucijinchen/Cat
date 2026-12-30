@@ -54,6 +54,33 @@ function page(play = false, dpr = 2) {
   }
   return {run, w, main, appended, messages, point, step, jobs:()=>raf.size, resize:(event)=>{for(const f of listeners.resize||[]) f(event)}}
 }
+test('快速大幅折返保持跟随，保留猛摇和轻抚的判断',()=>{
+  for(const play of [false,true]){
+    const p=page(play)
+    for(const hz of [60,120,240,360]){
+      const trace=(cycles,amplitude,seconds)=>{
+        const c=p.w.CatController.create({x:400,y:260,scale:.64}), states=[]
+        c.on('state',e=>states.push(e.state))
+        let peak=0
+        for(let i=0;i<=seconds*hz;i++){
+          const t=1000+i*1000/hz
+          const x=400+amplitude*Math.sin(2*Math.PI*cycles*i/hz)
+          c.pointerMove(x,260,t)
+          const pose=c.update(1/hz,t)
+          peak=Math.max(peak,Math.abs(pose.x-x))
+        }
+        return {peak,states}
+      }
+      // Three wide strokes cannot count as a confirmed four-stroke shake.
+      const sweep=trace(2,320,.75)
+      assert(sweep.peak<60,'wide sweep lag at '+hz+' Hz: '+sweep.peak)
+      for(const [speed,arc,duration,action] of [[6,120,1,'spinFall'],[3,30,1.5,'purr360']]){
+        const {states}=trace(speed,arc,duration)
+        assert.equal(states.filter(s=>s===action).length,1,action+' at '+hz+' Hz')
+      }
+    }
+  }
+})
 test('文本避让淡出后停绘，保留手动试听和恢复',()=>{
   const p=page()
   p.point()

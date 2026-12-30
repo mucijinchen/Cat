@@ -8,6 +8,29 @@
  }
  const log=s=>chrome.webview.postMessage('diagnostic:'+String(s).slice(0,180));
  addEventListener('error',e=>log(e.message+' at line '+e.lineno));
+ // Separate controllers use the actual WebView2 gesture code without
+ // changing the user's pointer, view, sound, or the live animation clock.
+ function checkFollow(view,label){
+   for(const hz of [60,120]){
+     const make=()=>view.CatController.create({x:173,y:290,scale:.64});
+     const leg=hz/4;
+     let peak=0,spins=0;
+     const c=make(),s=make();
+     s.on('state',e=>{if(e.state==='spinFall')spins++});
+     for(let i=0;i<=hz;i++){
+       const t=1000+i*1000/hz;
+       const x=173+640*(1-Math.abs(1-Math.min(3,i/leg)%2));
+       c.pointerMove(x,290,t);
+       const p=c.update(1/hz,t);
+       peak=Math.max(peak,Math.abs(p.x-x));
+       if(p.state==='spinFall'||p.state==='purr360')throw Error(label+' false shake');
+       s.pointerMove(173+120*Math.sin(2*Math.PI*6*i/hz),290,t);
+       s.update(1/hz,t);
+     }
+     log('follow '+label+' simulatedHz='+hz+' maxRootGap='+peak.toFixed(1)+' spins='+spins);
+     if(!(peak<60)||spins!==1)throw Error(label+' follow or shake');
+   }
+ }
  // Sample only Cat's final canvas. Keep GPU readback out of timed draws.
  async function measure(view,label,drive,moving=false,drag=false){
    const rate=view.catDisplay,original=view.paintCat;
@@ -114,6 +137,7 @@
     if(!startup)throw Error('startup bitmap or scale mismatch');
     await until(()=>ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x));
     await until(()=>sound.diagnostics().decoded===43);
+    checkFollow(window,'desktop');
     log('Audio '+JSON.stringify(sound.diagnostics()));
     log('Host reduced motion='+matchMedia('(prefers-reduced-motion: reduce)').matches+' isolated timing profile=full');
     // Suspend only Cat's desktop draws, leaving the muted audio clock
@@ -218,6 +242,7 @@
     $('speaker').click();await until(()=>$('mockVolume').clientWidth);
     const surface=scene.contentWindow;
     await until(()=>surface.catDisplay?.hz===window.catDisplay.hz&&surface.muciPlay);
+    checkFollow(surface,'studio');
     const begin=performance.now();
     await measure(surface,'studio',()=>surface.muciPlay.move(
       surface.innerWidth*(.26+.48*((performance.now()-begin)%2400)/2400),surface.innerHeight*.48),true);

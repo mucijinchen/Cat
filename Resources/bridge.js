@@ -222,6 +222,11 @@
             r.kind = null;
         }
         if (r.kind === 'soft' && !enabled('purr')) r.kind = null;
+        // The controller holds the pet at the midpoint after two strokes,
+        // even before it knows the gesture. Wide strokes exceed the gentle petting range.
+        // Suppress only that provisional hold, keeping the stroke history
+        // and every confirmed gesture (including the fourth hard stroke).
+        if (r.n >= 2 && !r.kind && r.len > T.soft.lenMax) r.n = 0;
         return r;
     };
     const demos = {

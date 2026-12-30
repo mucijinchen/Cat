@@ -129,6 +129,45 @@ static bool sweep(double duration,int dir,bool drag){
  fflush(stdout);
  return !blank&&travel>250&&changes>10&&!jumps&&!reversals;
 }
+// Three long strokes reverse twice, short of an intentional four-stroke
+// shake. The previous follower waited at the midpoint for ~300 ms.
+static bool wideTurns(int dir){
+ const int left=80,right=W-left,from=dir>0?left:right,to=W-from;
+ if(!pointer(from,0))return false;
+ pump(1000);
+ frames.clear();active=true;ok=true;
+ HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
+ if(!observer){active=false;return false;}
+ pump(80);
+ int events=0;
+ for(int leg=0;leg<3&&ok;leg++){
+  const int a=leg==1?to:from,b=W-a;
+  const double start=ms();
+  while(ok){
+   const double u=std::min(1.,(ms()-start)/250.);
+   if(!pointer(int(std::round(a+(b-a)*u)),0)){ok=false;break;}
+   events++;
+   if(u>=1)break;
+   pump(3);
+  }
+ }
+ const double stopped=ms();
+ pump(260);
+ active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
+ double gap=0,when=-1000,minX=W,maxX=0;
+ int blank=0;
+ for(auto &f:frames){
+  if(f.count<100){blank++;continue;}
+  minX=std::min(minX,f.x);maxX=std::max(maxX,f.x);
+  const double age=f.time-stopped;
+  if(std::abs(age-100)<std::abs(when-100)){
+   when=age;gap=std::abs(f.x-to);
+  }
+ }
+ printf("Observation wide turns dir=%d events=%d samples=%zu travel=%.1fpx blank=%d gap=%.1fpx after=%.1fms\n",
+        dir,events,frames.size(),maxX-minX,blank,gap,when);
+ return ok&&!blank&&maxX-minX>450&&std::abs(when-100)<50&&gap<105;
+}
 int main(int argc,char** argv){
  char runner[48]{},ci[16]{};
  if(argc!=2||!GetEnvironmentVariableA("GITHUB_ACTIONS",ci,sizeof(ci))||lstrcmpA(ci,"true")||
@@ -155,6 +194,10 @@ int main(int argc,char** argv){
   bool pass=sweep(n==3||n==4?1250:2600,n%2?-1:1,n!=0&&n!=5);
   valid=valid&&pass;
   if(!ok)break;
+ }
+ for(int dir=-1;dir<=1&&ok;dir+=2){
+  const bool pass=wideTurns(dir);
+  valid=valid&&pass;
  }
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;
