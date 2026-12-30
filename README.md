@@ -18,10 +18,10 @@
 
 ## 试着逗逗它
 
-拖住毛线球，甩动鼠标再松手。点击下方的动作缩略图就能播放，再点一次重播。
+在 Cat 里，把毛线球甩出去，看小猫追上来。点击底部的动作缩略图就能播放，再点一次重播。
 
 <p align="center">
-  <a href="Docs/Screenshots/studio-home.png"><img src="Docs/Screenshots/studio-home.png" width="100%" alt="Mac 主页里的黑猫、毛线球和六个动作缩略图"></a>
+  <a href="Docs/Screenshots/studio-home.png"><img src="Docs/Screenshots/studio-play.png" width="100%" alt="黑猫追上滚动的毛线球，伸出双爪把球拍回去" title="查看高清静态截图"></a>
 </p>
 
 <table>

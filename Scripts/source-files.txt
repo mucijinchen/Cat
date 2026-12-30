@@ -17,6 +17,7 @@ Docs/Screenshots/playground.png
 Docs/Screenshots/studio-guides-dark.png
 Docs/Screenshots/studio-home.png
 Docs/Screenshots/studio-pets.png
+Docs/Screenshots/studio-play.png
 Docs/验收记录/1.8.2/优化前.txt
 Docs/验收记录/1.8.2/分批加载自检.txt
 Docs/验收记录/1.8.2/启动对照.txt
