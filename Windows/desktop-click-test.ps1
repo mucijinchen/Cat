@@ -6,7 +6,13 @@ $exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
 if ((Get-Process Cat -ErrorAction SilentlyContinue) -or [IO.Path]::GetFileName($exe) -ne 'Cat.exe') { throw 'Not isolated' }
 $helper=Join-Path $env:RUNNER_TEMP "CatDesktopItem.exe"
 $tools=(& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
-& cmd.exe /d /s /c "`"`"$tools\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /std:c++17 /EHsc /Fo:`"$env:RUNNER_TEMP\item.obj`" /Fe:`"$helper`" `"$PSScriptRoot\desktop-item.cpp`" ole32.lib shell32.lib uuid.lib`""
+$compile=Join-Path $env:RUNNER_TEMP 'BuildCatItem.cmd'
+@"
+@echo off
+call "$tools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
+cl /nologo /std:c++17 /EHsc /Fo"$env:RUNNER_TEMP\item.obj" /Fe"$helper" "$PSScriptRoot\desktop-item.cpp" ole32.lib shell32.lib uuid.lib
+"@ | Set-Content -Encoding ASCII -LiteralPath $compile
+& $compile
 if ($LASTEXITCODE) {throw 'Shell helper build failed'}
 Add-Type -TypeDefinition @'
 using System;
