@@ -479,8 +479,8 @@ struct DesktopOrder {
  // is reused, never z-order, visibility, monitor bounds or pinned state.
  HWND knownPeer{};
  ULONG_PTR knownClass{};
- bool eligibleClass(HWND h){
-  const ULONG_PTR atom=GetClassLongPtrW(h,GCW_ATOM);
+ bool eligibleClass(HWND h,ULONG_PTR atom=0){
+  if(!atom)atom=GetClassLongPtrW(h,GCW_ATOM);
   if(h==knownPeer && atom && atom==knownClass)return true;
   WCHAR cls[64]{};
   if(!GetClassNameW(h,cls,ARRAYSIZE(cls))||!wcscmp(cls,L"#32768")||
@@ -539,16 +539,23 @@ void DesktopOrder::check(bool notified){
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  bool covered=!(GetWindowLongPtrW(desk.h,GWL_EXSTYLE)&WS_EX_TOPMOST);
  if(!covered){
-  const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
+  // A newly pinned foreground window is usually immediately above us.
+  // Fetch its current style, rectangle and class atom in one call on the
+  // event path. Do not reuse a previous event's visibility or geometry.
+  WINDOWINFO front{sizeof(WINDOWINFO)};
+  const HWND snapshot=notified&&above&&above==current&&GetWindowInfo(above,&front)?above:nullptr;
+  const bool pinned=current&&((snapshot?front.dwExStyle:GetWindowLongPtrW(current,GWL_EXSTYLE))&WS_EX_TOPMOST);
   if(!budget.scan(above,current,pinned,now,notified)||!above)return;
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
   // Bound the walk even if other processes are rapidly reordering windows.
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
-   if(!IsWindowVisible(above)||IsIconic(above))continue;
    RECT rect{},overlap{};
-   if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
-   if(!eligibleClass(above))continue;
+   if(above==snapshot){
+    if(!(front.dwStyle&WS_VISIBLE)||(front.dwStyle&WS_MINIMIZE))continue;
+    rect=front.rcWindow;
+   }else if(!IsWindowVisible(above)||IsIconic(above)||!GetWindowRect(above,&rect))continue;
+   if(!IntersectRect(&overlap,&rect,&screen)||!eligibleClass(above,above==snapshot?front.atomWindowType:0))continue;
    // A visible, non-minimized foreground window just promoted above
    // the pet need not wait for a DWM round trip. Background windows
    // (in particular those on other virtual desktops) still need it.
@@ -1287,22 +1294,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=cls;
  wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
  RegisterClassW(&wc);
- // Only the DirectComposition tree supplies pixels for the desktop.
- // Avoid a second, monitor-sized bitmap on host z-order changes. Keep
- // the same click-through styles in both paths, including the fallback.
- auto makeOverlay=[&](bool direct)->HWND{
-  constexpr DWORD flags=WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED;
-  HWND h=CreateWindowExW(flags|(direct?WS_EX_NOREDIRECTIONBITMAP:0),
-   cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
-  if(!h)return nullptr;
-  if(!direct){MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(h,&glass);}
-  if(SetLayeredWindowAttributes(h,0,255,LWA_ALPHA))return h;
-  DestroyWindow(h);
-  return nullptr;
- };
- desk.h=makeOverlay(true);
- if(!desk.h)desk.h=makeOverlay(false);
- if(!desk.h)return 1;
+ desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
+  cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
+ MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
+ if(!SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA))return 1;
  int dpi=GetDpiForSystem();
  RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
  auto min=[](int a,int b){return a<b?a:b;};
@@ -1334,7 +1329,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  launch.mark(L"Cat.Start.request");
  HRESULT hr=requestEnvironment();
  launch.mark(L"Cat.Start.queued");
- if(FAILED(hr)){
+ if(FAILED(hr)&&!bootEnv.done&&!testing&&hr!=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)){
+  // A synchronous request failure will never deliver a completion.
+  // Use the same single retry as an asynchronous failure.
+  bootFailed(bootEnv);
+ }else if(FAILED(hr)&&!bootEnv.done){
+  // The repair prompt runs a nested message loop. No late startup pet
+  // or second initialization attempt should run behind it.
+  bootEnv.done=bootView.done=true;
+  KillTimer(desk.h,BootDeadline);
+  finishFirstPose();
   if(testing)report(L"FAIL WebView2 Runtime");
   else if(MessageBoxW(nullptr,L"无法启动 WebView2。是否打开微软官方下载页安装或修复运行时？",L"Cat",MB_YESNO)==IDYES)
     ShellExecuteW(nullptr,L"open",L"https://developer.microsoft.com/microsoft-edge/webview2/",nullptr,nullptr,SW_SHOW);

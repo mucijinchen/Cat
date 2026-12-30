@@ -486,7 +486,6 @@ int main(int argc,char** argv){
   Sleep(125);
  }
  if(!overlay||pid!=owner||!IsWindowVisible(overlay))return 2;
- printf("Overlay direct=%d\n",!!(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP));
  RECT area{};
  if(!SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0)||area.right-area.left<W+40||area.bottom-area.top<H+40)return 3;
  WNDCLASSW c{};c.lpfnWndProc=wnd;c.hInstance=GetModuleHandleW(nullptr);
