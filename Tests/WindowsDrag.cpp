@@ -198,10 +198,13 @@ static bool inFront(HWND a,HWND b){
 // activation. Establish focus before measuring. Never send a click to that
 // dialog, move a foreign window or discard a sample after the test starts.
 static bool focusBoard(){
- const POINT p{origin.x+W/2,origin.y+H/2};
+ POINT p{origin.x+W/2,origin.y+H/2};
  DWORD cat=0;
  if(!GetWindowThreadProcessId(overlay,&cat))return false;
- for(int attempt=0;attempt<12;attempt++){
+ // Host startup can leave an unrelated modal dialog above the center
+ // of the desktop. Allow it to settle before the first measured input.
+ const double deadline=ms()+12000;
+ for(int attempt=0;ms()<deadline;attempt++){
   HWND hit=WindowFromPoint(p);
   DWORD pid=0;
   GetWindowThreadProcessId(hit,&pid);
@@ -211,6 +214,16 @@ static bool focusBoard(){
    char cls[80]{};
    if(hit)GetClassNameA(hit,cls,sizeof cls);
    printf("Board preflight waiting for activation: class=%s pid=%lu\n",cls,pid);
+  }
+  if(attempt>0 && attempt%8==0 && hit!=board){
+   // Reposition only our plain board, before the measured scenario.
+   // No input is ever sent to a window covering the board.
+   RECT area{};
+   if(!SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0))return false;
+   int y=(attempt/8)%2?area.top+20:area.bottom-H-20;
+   if(!SetWindowPos(board,HWND_TOP,origin.x-16,y-16,W+32,H+32,SWP_NOACTIVATE))return false;
+   origin.y=y;
+   p.y=y+H/2;
   }
   if(!SetWindowPos(board,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE))return false;
   SetForegroundWindow(board);

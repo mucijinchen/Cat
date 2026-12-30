@@ -144,7 +144,7 @@ jobs:
             Copy-Item selfcheck.txt "check-$case.txt"
             foreach ($view in 'desktop','studio') {
               if (!(Select-String -Path selfcheck.txt -SimpleMatch "refresh $view ")) { throw "Missing monitor ($view)" }
-              foreach ($rate in 60,120) {
+              foreach ($rate in 60,120,240,360) {
                 if (!(Select-String -Path selfcheck.txt -SimpleMatch "follow $view simulatedHz=$rate ")) { throw "Missing follow and shake check ($view $rate)" }
               }
               foreach ($activity in 'move','roll','drag') {
