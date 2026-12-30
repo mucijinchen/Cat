@@ -94,18 +94,39 @@ static int startupGap(){
  puts("PASS quit during startup waited for delayed stop event");
  return 0;
 }
+// Explorer can still own foreground activation after the real icon test.
+// Acquire focus on the isolated target before simulating the notification
+// area. Never inject a focus click into the shell, Cat or an unknown HWND.
+static bool focusTarget(HWND h){
+ SetForegroundWindow(h);
+ if(waitFor([h]{return GetForegroundWindow()==h;},120))return true;
+ puts("Foreground remains with the shell or another window, checking our isolated target");
+ POINT p{80,80};
+ if(!ClientToScreen(h,&p)||!SetWindowPos(h,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE))return false;
+ pump(40);
+ if(WindowFromPoint(p)!=h||!SetCursorPos(p.x,p.y))return false;
+ pump(50);
+ POINT actual{};
+ if(!GetCursorPos(&actual)||actual.x!=p.x||actual.y!=p.y||GetCapture()||WindowFromPoint(p)!=h)return false;
+ INPUT pair[2]{};
+ pair[0].type=pair[1].type=INPUT_MOUSE;
+ pair[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;pair[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+ if(SendInput(2,pair,sizeof(INPUT))!=2)return false;
+ pump(80);
+ return GetForegroundWindow()==h&&clicks==releases;
+}
 static bool openEarly(HWND h){
  // Deliver a tray click as soon as the real host window exists, even if
  // WebView2 has not created either controller yet.
  if(!waitFor([]{
   overlay=FindWindowW(desktopClass,desktopTitle);
   return catThread(overlay)!=0;
- },10000))return false;
- if(!postTray(h,WM_LBUTTONUP))return false;
+ },10000)){puts("No startup overlay for this process");return false;}
+ if(!postTray(h,WM_LBUTTONUP)){puts("Could not post early tray click");return false;}
  if(!waitFor([]{
   panel=FindWindowW(desktopClass,L"Cat");
   return catThread(panel)&&IsWindowVisible(panel)&&GetWindow(panel,GW_CHILD);
- },25000))return false;
+ },25000)){puts("Panel or WebView did not appear after the tray request");return false;}
  pump(900);
  if(!PostMessageW(panel,WM_CLOSE,0,0))return false;
  if(!waitFor([]{return catThread(panel)&&!IsWindowVisible(panel)&&passive();}))return false;
@@ -182,7 +203,8 @@ int main(int argc,char** argv){
   Sleep(20000);return 6;
  }
  if(!bindCat(argv[1],stalled))return 7;
- ShowWindow(h,SW_SHOW);SetForegroundWindow(h);
+ ShowWindow(h,SW_SHOW);
+ if(!focusTarget(h)){puts("Test target could not get initial focus");return 37;}
  if(stalled){
   if(!waitFor([]{
    overlay=FindWindowW(desktopClass,desktopTitle);

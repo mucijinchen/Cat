@@ -138,6 +138,14 @@ jobs:
             }
             Write-Output "PASS embedded studio icon ($case)"
           }
+      - name: Export the tested portable trial without an installer
+        if: startsWith(github.ref, 'refs/heads/trial/windows-refresh-')
+        uses: actions/upload-artifact@v6
+        with:
+          name: Cat-Windows-x64-Portable-Trial-${{ matrix.os }}
+          path: unpacked/
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify background clicks, independent quit and hung pump recovery
         shell: pwsh
         run: |
