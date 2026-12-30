@@ -8,6 +8,26 @@ on:
 permissions:
   contents: read
 jobs:
+  shell-baseline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Recheck released Windows desktop behavior
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: powershell
+        run: |
+          curl.exe -fsSL --retry 3 https://github.com/mucijinchen/Cat/releases/download/v1.10.14/Cat-Windows-x64.zip -o stable.zip
+          if ((Get-FileHash stable.zip).Hash -ne 'e43c514932ddef0b3d73893643c0458944dc5830d9234eb5586d89020b689a43') { throw 'Unexpected release' }
+          Expand-Archive stable.zip stable
+          ./Windows/desktop-click-test.ps1 stable/Cat/Cat.exe -Baseline
   native:
     strategy:
       fail-fast: false

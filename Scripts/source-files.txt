@@ -145,6 +145,7 @@ Windows/build.mjs
 Windows/cat.cpp
 Windows/check.js
 Windows/classic.js
+Windows/desktop-click-test.ps1
 Windows/desktop-client.js
 Windows/engine-test.cjs
 Windows/guard-test.cpp

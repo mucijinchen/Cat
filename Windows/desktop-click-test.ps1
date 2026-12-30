@@ -1,0 +1,122 @@
+# Real shell test, confined to two temporary items on a disposable hosted runner.
+param([Parameter(Mandatory)][string]$Exe, [switch]$Baseline)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) { throw 'Hosted Windows CI only' }
+$exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
+if ((Get-Process Cat -ErrorAction SilentlyContinue) -or [IO.Path]::GetFileName($exe) -ne 'Cat.exe') { throw 'Not isolated' }
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CatShellTest {
+ const string lib="user32.dll";
+ [DllImport(lib)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+ [DllImport(lib)] public static extern IntPtr FindWindow(string name, string title);
+ [DllImport(lib)] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport(lib)] static extern IntPtr GetAncestor(IntPtr h, uint type);
+ [DllImport(lib)] public static extern bool SetCursorPos(int x,int y);
+ [DllImport(lib)] static extern IntPtr WindowFromPoint(long p);
+ [DllImport(lib)] static extern void mouse_event(uint buttons,uint x,uint y,uint data,UIntPtr info);
+ [DllImport(lib)] static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+ [DllImport(lib)] static extern bool ScreenToClient(IntPtr hwnd, ref long p);
+ [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
+ [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr r,int x,int y);
+ [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr r);
+ public static IntPtr Icons() {
+  IntPtr top=IntPtr.Zero;
+  while((top=FindWindowEx(IntPtr.Zero,top,null,null))!=IntPtr.Zero){
+    IntPtr shell=FindWindowEx(top,IntPtr.Zero,"SHELLDLL_DefView",null);
+    if(shell!=IntPtr.Zero){
+     IntPtr list=FindWindowEx(shell,IntPtr.Zero,"SysListView32",null);
+     if(IsWindowVisible(list))return list;
+    }
+  }
+  return IntPtr.Zero;
+ }
+ static long Point(int x,int y){return ((long)y<<32)|(uint)x;}
+ public static bool Protected(IntPtr host,int x,int y) {
+  long p=Point(x,y);if (!ScreenToClient(host,ref p))return false;
+  var r=CreateRectRgn(0,0,0,0);
+  try{return GetWindowRgn(host,r)>0 && !PtInRegion(r,(int)p,(int)(p>>32));}
+  finally{DeleteObject(r);}
+ }
+ public static void Click(IntPtr list,int x,int y,int count) {
+  if(list==IntPtr.Zero || WindowFromPoint(Point(x,y))!=list)throw new Exception("Desktop item covered");
+  for(int i=0;i<count;i++){
+   mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
+  }
+ }
+}
+'@
+function Await-Test([scriptblock]$Check, [string]$Name) {
+  foreach ($step in 1..80) {
+    if (& $Check) { return }
+    Start-Sleep -Milliseconds 150
+  }
+  throw "Timeout $Name"
+}
+function Get-DesktopItem([string]$Name) {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($list)
+  $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+  $rows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $match)
+  foreach ($item in $rows) {if ($item.Current.Name -eq $Name -or $item.Current.Name -eq "$Name.txt") {return $item}}
+}
+function Test-Item([string]$Name, [int]$Clicks, $Window) {
+  $item=Get-DesktopItem $Name
+  if (!$item) {throw 'Missing temporary item'}
+  $r=$item.Current.BoundingRectangle
+  $x=[int]($r.Left+$r.Width/2); $y=[int]($r.Top+$r.Height/2)
+  if (![CatShellTest]::SetCursorPos($x,$y)) {throw 'Cursor positioning failed'}
+  Start-Sleep -Milliseconds 350
+  if ($Window -and !$Baseline -and ![CatShellTest]::Protected($Window,$x,$y)) {throw 'Cat still owns the desktop pointer pixel'}
+  [CatShellTest]::Click($list,$x,$y,$Clicks)
+  if ($Clicks -eq 1) {
+    Await-Test { (Get-DesktopItem $Name).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } 'select temporary item'
+  }
+}
+$token = [Guid]::NewGuid().ToString('N').Substring(0,8)
+$desk=[Environment]::GetFolderPath('DesktopDirectory')
+$fileName="CatFile$token"; $folderName="CatFolder$token"
+$file=Join-Path $desk "$fileName.txt"; $folder=Join-Path $desk $folderName
+$p=$null; $explorer=$null
+try {
+  $shell=New-Object -ComObject Shell.Application
+  if (![CatShellTest]::Icons().ToInt64()) {Start-Process explorer.exe; Start-Sleep -Seconds 3}
+  $shell.MinimizeAll()
+  Await-Test { [CatShellTest]::Icons().ToInt64() -ne 0 } 'Explorer desktop'
+  $list=[CatShellTest]::Icons()
+  New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
+  New-Item -ItemType File -Path $file -Value 'Cat test' -ErrorAction Stop | Out-Null
+  Await-Test { (Get-DesktopItem $folderName) -and (Get-DesktopItem $fileName) } 'new desktop icons'
+  Test-Item $fileName 1 $null; Test-Item $folderName 1 $null
+  Write-Output 'PASS Explorer selected temporary file and folder before Cat started'
+  $p=Start-Process $exe -ArgumentList '--tray' -PassThru
+  Await-Test { [CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')) } 'live overlay'
+  $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+  foreach ($round in 1..3) {
+    Test-Item $fileName 1 $overlay; Test-Item $folderName 1 $overlay
+  }
+  Write-Output 'PASS Explorer selected the file and folder three times with Cat'
+  Test-Item $fileName 1 $overlay; Test-Item $folderName 2 $overlay
+  function Get-TestExplorer { $shell.Windows() | Where-Object { $_.LocationURL -and ([uri]$_.LocationURL).LocalPath.TrimEnd('\') -eq $folder } | Select-Object -First 1 }
+  Await-Test { Get-TestExplorer } 'open desktop folder'
+  $explorer=Get-TestExplorer
+  Write-Output 'PASS opened a real desktop folder by double-click through Cat'
+  $explorer.Quit(); $explorer=$null
+  Start-Sleep -Milliseconds 700
+  Test-Item $fileName 2 $overlay
+  function Get-TestNotepad { Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$fileName*" } | Select-Object -First 1 }
+  Await-Test { Get-TestNotepad } 'open desktop text file'
+  $pad=Get-TestNotepad
+  $pad.CloseMainWindow() | Out-Null
+  if ($p.HasExited -or ![CatShellTest]::IsWindowVisible($overlay)) { throw 'Missing overlay' }
+  Write-Output 'PASS opened a real desktop text file by double-click through Cat'
+} finally {
+  if ($explorer) { $explorer.Quit() }
+  if ($p -and !$p.HasExited) {
+    Start-Process $exe -ArgumentList '--quit' -Wait
+    if (!$p.WaitForExit(8000)) { $p.Kill();throw 'App quit failed' }
+  }
+  if (Test-Path -LiteralPath $file) {[IO.File]::Delete($file)}
+  if (Test-Path -LiteralPath $folder) {[IO.Directory]::Delete($folder,$false)}
+}
