@@ -188,11 +188,48 @@ static bool inFront(HWND a,HWND b){
  }
  return false;
 }
+// On a fresh hosted desktop a shell dialog may still have foreground
+// activation. Establish focus before measuring. Never send a click to that
+// dialog, move a foreign window or discard a sample after the test starts.
+static bool focusBoard(){
+ const POINT p{origin.x+W/2,origin.y+H/2};
+ DWORD cat=0;
+ if(!GetWindowThreadProcessId(overlay,&cat))return false;
+ for(int attempt=0;attempt<12;attempt++){
+  HWND hit=WindowFromPoint(p);
+  DWORD pid=0;
+  GetWindowThreadProcessId(hit,&pid);
+  if(pid==cat||hit==overlay){puts("FAIL Cat captured the board");return false;}
+  if(hit==board&&GetForegroundWindow()==board)return true;
+  if(!attempt){
+   char cls[80]{};
+   if(hit)GetClassNameA(hit,cls,sizeof cls);
+   printf("Board preflight waiting for activation: class=%s pid=%lu\n",cls,pid);
+  }
+  if(!SetWindowPos(board,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE))return false;
+  SetForegroundWindow(board);
+  pump(150);
+  if(WindowFromPoint(p)!=board||GetForegroundWindow()==board)continue;
+  if(!SetCursorPos(p.x,p.y))return false;
+  pump(70);
+  POINT actual{};
+  if(!GetCursorPos(&actual)||actual.x!=p.x||actual.y!=p.y||GetCapture()||WindowFromPoint(p)!=board)continue;
+  INPUT pair[2]{};
+  pair[0].type=pair[1].type=INPUT_MOUSE;
+  pair[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;pair[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+  seenDown=seenUp=false;
+  if(SendInput(2,pair,sizeof(INPUT))!=2)return false;
+  pump(120);
+  if(!seenDown||!seenUp||down)return false;
+ }
+ puts("FAIL isolated board never acquired foreground");
+ return false;
+}
 static bool checkStack(const char* name,bool pinned,bool full){
  const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
  if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
  pump(100);
- if(!pointer(W/2,0))return false;
+ if(!focusBoard()||!pointer(W/2,0))return false;
  pump(500);
  RECT before{},after{};
  if(!GetWindowRect(overlay,&before))return false;
@@ -257,7 +294,7 @@ int main(int argc,char** argv){
  if(!floating||!valid){DestroyWindow(normal);timeEndPeriod(1);return 6;}
  board=floating;
  SetForegroundWindow(board);UpdateWindow(board);pump(180);
- valid=GetForegroundWindow()==board&&checkStack("switch-pinned",true,false);
+ valid=checkStack("switch-pinned",true,false);
  DestroyWindow(floating);board=normal;
  SetForegroundWindow(board);UpdateWindow(board);pump(200);
  if(!valid||!checkStack("switch-back",false,false)){DestroyWindow(board);timeEndPeriod(1);return 6;}
