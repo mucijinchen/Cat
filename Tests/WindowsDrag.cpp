@@ -32,7 +32,8 @@ static constexpr int W=800,H=234;
 static HWND board,overlay;
 static POINT origin;
 static std::atomic<bool> active,ok;
-struct Row{double time,x,y;int count;uint64_t hash;};
+struct Row{double time,x,y;int count;uint64_t hash;double started;bool missedFront;};
+static bool inFront(HWND,HWND);
 static std::vector<Row> frames;
 static bool ours(int x,int y){
  const HWND hit=WindowFromPoint({origin.x+x,origin.y+y});
@@ -67,7 +68,7 @@ static DWORD WINAPI observe(void*){
     hash=hash*65599+j;
    }
   }
-  frames.push_back({t,x/double(count?count:1),y/double(count?count:1),count,hash});
+  frames.push_back({t,x/double(count?count:1),y/double(count?count:1),count,hash,start,count<100&&!inFront(overlay,board)});
   double delay=5-(ms()-start);
   Sleep(delay>1?DWORD(delay):1);
  }
@@ -339,7 +340,8 @@ static bool observePromotions(){
    if(f.time<m.request)++pre;else if(f.time>=m.recovered)++post;
    if(f.count<100){
     ++missing;
-    printf("Promotion gap sample=%.2fms relativeToRequest=%.2fms pixels=%d\n",f.time,f.time-m.request,f.count);
+    printf("Promotion gap captureStart=%+.2fms captureEnd=%+.2fms pixels=%d lostOrder=%d\n",
+           f.started-m.request,f.time-m.request,f.count,f.missedFront);
    }
   }
   if(pre&&post)++covered;
@@ -348,7 +350,8 @@ static bool observePromotions(){
  }
  if(delays.empty())return false;
  std::sort(delays.begin(),delays.end());
- const bool stable=GetWindowRect(overlay,&after)&&EqualRect(&before,&after);
+ const bool stable=GetWindowRect(overlay,&after)&&EqualRect(&before,&after)&&
+                   inFront(overlay,board)&&GetForegroundWindow()==board;
  printf("Promotion summary count=%zu taken=%d median=%.2fms max=%.2fms samples=%zu bracketed=%d blank=%d bounds=%d\n",
      delays.size(),taken,delays[delays.size()/2],delays.back(),frames.size(),covered,blank,stable);
  fflush(stdout);

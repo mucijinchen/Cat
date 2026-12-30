@@ -515,8 +515,12 @@ void DesktopOrder::check(bool notified){
   }
  }
  if(covered&&passive()&&budget.repair(peer,now)){
-  SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,
-               SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOSENDCHANGING);
+  // This is a pure order change: the DirectComposition visual already
+  // contains the live pixels. Do not invalidate/erase that surface or
+  // synchronously repaint the desktop. Resizes still use normal redraw.
+  constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
+                         SWP_NOSENDCHANGING|SWP_DEFERERASE|SWP_NOREDRAW;
+  SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote);
  }
 }
 void setActive(bool on){
@@ -1151,6 +1155,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  RegisterClassW(&wc);
  desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
   cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
+ // The transparent desktop host has no window animation of its own.
+ // Leave the studio, all other windows and the pet animations untouched.
+ BOOL noTransition=TRUE;
+ DwmSetWindowAttribute(desk.h,DWMWA_TRANSITIONS_FORCEDISABLED,&noTransition,sizeof(noTransition));
  MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
  if(!SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA))return 1;
  int dpi=GetDpiForSystem();
