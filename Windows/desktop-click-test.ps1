@@ -22,6 +22,8 @@ public static class CatShellTest {
  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
  [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr r,int x,int y);
  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr r);
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(int id,int flags,string first,IntPtr second);
+ [DllImport(lib)] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
  public static IntPtr Icons() {
   IntPtr top=IntPtr.Zero;
   while((top=FindWindowEx(IntPtr.Zero,top,null,null))!=IntPtr.Zero){
@@ -58,7 +60,7 @@ function Await-Test([scriptblock]$Check, [string]$Name) {
 function Get-DesktopItem([string]$Name) {
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($list)
   $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
-  $rows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $match)
+  $rows = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $match)
   foreach ($item in $rows) {if ($item.Current.Name -eq $Name -or $item.Current.Name -eq "$Name.txt") {return $item}}
 }
 function Test-Item([string]$Name, [int]$Clicks, $Window) {
@@ -87,6 +89,12 @@ try {
   $list=[CatShellTest]::Icons()
   New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
   New-Item -ItemType File -Path $file -Value 'Cat test' -ErrorAction Stop | Out-Null
+  [CatShellTest]::SHChangeNotify(0x1000, 0x1005, $desk, [IntPtr]::Zero)
+  Start-Sleep -Milliseconds 1250
+  $view=[System.Windows.Automation.AutomationElement]::FromHandle($list)
+  $count=[CatShellTest]::SendMessage($list,0x1004,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
+  Write-Output "Shell list items $count. Virtual desktop contains test folder $($null -ne $shell.NameSpace(0).ParseName($folderName))"
+  $view.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 20 | ForEach-Object {Write-Output "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name)"}
   Await-Test { (Get-DesktopItem $folderName) -and (Get-DesktopItem $fileName) } 'new desktop icons'
   Test-Item $fileName 1 $null; Test-Item $folderName 1 $null
   Write-Output 'PASS Explorer selected temporary file and folder before Cat started'

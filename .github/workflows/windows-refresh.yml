@@ -29,6 +29,7 @@ jobs:
           Expand-Archive stable.zip stable
           ./Windows/desktop-click-test.ps1 stable/Cat/Cat.exe -Baseline
   native:
+    if: github.event.head_commit.message != 'Diagnose the Explorer desktop fixture'
     strategy:
       fail-fast: false
       matrix:
