@@ -61,6 +61,26 @@
      view.cancelAnimationFrame(id);view.paintCat=original;
    }
  }
+ // The controller gradually lowers its paws after mouse-up. Observe the
+ // release separately, so the next roll test only measures wheel frames.
+ async function releaseGrip(view,label,up){
+   const paint=view.paintCat,start=performance.now();
+   let frames=0,freeSince=0,maxStep=0,prev;
+   view.paintCat=function(p){
+     paint(p);
+     frames++;
+     if(prev)maxStep=Math.max(maxStep,Math.hypot(p.x-prev.x,p.y-prev.y));
+     prev={x:p.x,y:p.y};
+     if(p.grip||p.state==='stretch')freeSince=0;
+     else if(!freeSince)freeSince=performance.now();
+   };
+   try{
+     up();
+     while((!freeSince||performance.now()-freeSince<85)&&performance.now()-start<1000)await wait(16);
+     log('release '+label+' frames='+frames+' peakStep='+maxStep.toFixed(1)+' ms='+Math.round(performance.now()-start));
+     if(!freeSince||performance.now()-freeSince<85||frames<3||maxStep>40)throw Error(label+' did not release smoothly');
+   }finally{view.paintCat=paint}
+ }
  let started=false,desktopPassed=false;
  chrome.webview.addEventListener('message',async({data:m})=>{
   if(m.desktopPassed)desktopPassed=true;
@@ -159,7 +179,7 @@
     await measure(window,'desktop',()=>probe('follow'),true);
     probe('dragStart');
     try{await measure(window,'desktop',()=>probe('dragMove'),true,true)}
-    finally{probe('dragEnd')}
+    finally{await releaseGrip(window,'desktop',()=>probe('dragEnd'))}
     rows.length=0;
     for(let i=0;i<144;i++){probe(Math.floor(i/18)%2?'up':'down');await wait(27)}
     stats('roll');CatRig.draw=render;
@@ -205,7 +225,7 @@
     const x=()=>surface.innerWidth*(.73-.42*Math.min(1,(performance.now()-dragStart)/2500));
     surface.muciPlay.down(x(),y,'left');
     try{await measure(surface,'studio',()=>surface.muciPlay.move(x(),y,true),true,true)}
-    finally{surface.muciPlay.up(x(),y)}
+    finally{await releaseGrip(surface,'studio',()=>surface.muciPlay.up(x(),y))}
     await measure(surface,'studio',()=>surface.muciPlay.scroll(surface.innerWidth*.45,surface.innerHeight*.53,0,32));
     await wait(550);
     const slider=$('mockVolume');
