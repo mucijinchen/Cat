@@ -11,6 +11,7 @@ Docs/English.md
 Docs/Guide.md
 Docs/Screenshots/actions.png
 Docs/Screenshots/demo.gif
+Docs/Screenshots/demo.png
 Docs/Screenshots/joints.png
 Docs/Screenshots/playground.png
 Docs/Screenshots/studio-guides-dark.png

@@ -10,7 +10,7 @@ Move your pointer and a little cat trots after it. Scroll to make it roll. Stop 
 
 [简体中文](../README.md) · [All releases](https://github.com/mucijinchen/Cat/releases)
 
-![A black cat walking, a tabby rolling and a Siamese cat asleep](Screenshots/demo.gif)
+![A black cat walking, a tabby rolling and a Siamese cat asleep](Screenshots/demo.png)
 
 </div>
 
