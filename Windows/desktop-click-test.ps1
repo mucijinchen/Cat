@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) { throw 'Hosted Windows CI only' }
 $exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
 if ((Get-Process Cat -ErrorAction SilentlyContinue) -or [IO.Path]::GetFileName($exe) -ne 'Cat.exe') { throw 'Not isolated' }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
-Add-Type -TypeDefinition @'
+Add-Type -AssemblyName Accessibility
+Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class CatShellTest {
@@ -24,6 +24,20 @@ public static class CatShellTest {
  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr r);
  [DllImport("shell32.dll",CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(int id,int flags,string first,IntPtr second);
  [DllImport(lib)] public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+ [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible a);
+ public static int[] Item(IntPtr list, string name) {
+  var iid=typeof(Accessibility.IAccessible).GUID;
+  Accessibility.IAccessible view;
+  Marshal.ThrowExceptionForHR(AccessibleObjectFromWindow(list,0xfffffffc,ref iid,out view));
+  for (int i=1; i<=view.accChildCount; i++) {
+   string text=view.get_accName(i);
+   if(text!=name && text!=name+".txt") continue;
+   int x,y,w,h;view.accLocation(out x,out y,out w,out h,i);
+   int selected=(int)SendMessage(list,0x102c,(IntPtr)(i-1),(IntPtr)2);
+   return new int[]{x+w/2,y+h/2,selected};
+  }
+  return null;
+ }
  public static IntPtr Icons() {
   IntPtr top=IntPtr.Zero;
   while((top=FindWindowEx(IntPtr.Zero,top,null,null))!=IntPtr.Zero){
@@ -58,22 +72,18 @@ function Await-Test([scriptblock]$Check, [string]$Name) {
   throw "Timeout $Name"
 }
 function Get-DesktopItem([string]$Name) {
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle($list)
-  $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
-  $rows = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $match)
-  foreach ($item in $rows) {if ($item.Current.Name -eq $Name -or $item.Current.Name -eq "$Name.txt") {return $item}}
+  [CatShellTest]::Item($list,$Name)
 }
 function Test-Item([string]$Name, [int]$Clicks, $Window) {
   $item=Get-DesktopItem $Name
   if (!$item) {throw 'Missing temporary item'}
-  $r=$item.Current.BoundingRectangle
-  $x=[int]($r.Left+$r.Width/2); $y=[int]($r.Top+$r.Height/2)
+  $x=$item[0]; $y=$item[1]
   if (![CatShellTest]::SetCursorPos($x,$y)) {throw 'Cursor positioning failed'}
   Start-Sleep -Milliseconds 350
   if ($Window -and !$Baseline -and ![CatShellTest]::Protected($Window,$x,$y)) {throw 'Cat still owns the desktop pointer pixel'}
   [CatShellTest]::Click($list,$x,$y,$Clicks)
   if ($Clicks -eq 1) {
-    Await-Test { (Get-DesktopItem $Name).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } 'select temporary item'
+    Await-Test { (Get-DesktopItem $Name)[2] -eq 2 } 'select temporary item'
   }
 }
 $token = [Guid]::NewGuid().ToString('N').Substring(0,8)
@@ -91,10 +101,6 @@ try {
   New-Item -ItemType File -Path $file -Value 'Cat test' -ErrorAction Stop | Out-Null
   [CatShellTest]::SHChangeNotify(0x1000, 0x1005, $desk, [IntPtr]::Zero)
   Start-Sleep -Milliseconds 1250
-  $view=[System.Windows.Automation.AutomationElement]::FromHandle($list)
-  $count=[CatShellTest]::SendMessage($list,0x1004,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
-  Write-Output "Shell list items $count. Virtual desktop contains test folder $($null -ne $shell.NameSpace(0).ParseName($folderName))"
-  $view.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 20 | ForEach-Object {Write-Output "$($_.Current.ControlType.ProgrammaticName) $($_.Current.Name)"}
   Await-Test { (Get-DesktopItem $folderName) -and (Get-DesktopItem $fileName) } 'new desktop icons'
   Test-Item $fileName 1 $null; Test-Item $folderName 1 $null
   Write-Output 'PASS Explorer selected temporary file and folder before Cat started'
