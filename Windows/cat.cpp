@@ -91,6 +91,22 @@ POINT previous={LONG_MIN,LONG_MIN};
 void show(PCWSTR tab);
 void updateIcon(bool add);
 void sample(PCWSTR action=L"",int dx=0,int dy=0);
+// Opt-in cold-start diagnostics. Publish only elapsed milliseconds on our
+// own HWND, never paths, settings or input. No I/O or per-frame polling.
+struct StartupTrace {
+ LARGE_INTEGER start{},freq{};
+ void begin(){
+  WCHAR value[2]{};
+  if(GetEnvironmentVariableW(L"CAT_STARTUP_TIMINGS",value,2)==1&&value[0]==L'1'){
+   QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&start);
+  }
+ }
+ void mark(PCWSTR key){
+  if(!freq.QuadPart||GetPropW(desk.h,key))return;
+  LARGE_INTEGER now;QueryPerformanceCounter(&now);
+  SetPropW(desk.h,key,reinterpret_cast<HANDLE>(1+(now.QuadPart-start.QuadPart)*1000/freq.QuadPart));
+ }
+} launch;
 void report(PCWSTR text){
  if(!testing)return;
  FILE* f=_wfopen(L"selfcheck.txt",L"a");
@@ -602,6 +618,7 @@ void message(bool main,PCWSTR s){
   scheduleRepair(v,false);return;
  }
  if(!lstrcmpW(s,L"ready")){
+  launch.mark(main?L"Cat.Start.script":L"Cat.Start.home");
   report(main?L"Desktop ready":L"Studio ready");
   v.ready=true;KillTimer(v.h,ReadyTimeout);
   refreshDisplay(v,true);
@@ -686,6 +703,7 @@ void message(bool main,PCWSTR s){
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(!enabled||paused)for(auto& channel:channels)channel.stop();
    setActive(on);
+   if(active)launch.mark(L"Cat.Start.active");
   }else if(!lstrcmpW(s,L"cursor:true")&&!testing&&active&&!locked&&!paused){
    arrow.deadline=GetTickCount64()+600;
    sampleBusy();
@@ -739,6 +757,7 @@ Handler<ICoreWebView2WebMessageReceivedEventHandler,Web,ICoreWebView2WebMessageR
  });
 Handler<ICoreWebView2NavigationStartingEventHandler,Web,ICoreWebView2NavigationStartingEventArgs*> navigation(
  [](Web src,ICoreWebView2NavigationStartingEventArgs* args)->HRESULT{
+  if(src==desk.web)launch.mark(L"Cat.Start.navigation");
   LPWSTR url=nullptr;
   if(FAILED(args->get_Uri(&url))||!url||lstrcmpW(url,src==desk.web?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html"))args->put_Cancel(TRUE);
   CoTaskMemFree(url);return S_OK;
@@ -778,6 +797,7 @@ Handler<ICoreWebView2NavigationCompletedEventHandler,Web,ICoreWebView2Navigation
 void loadView(View& v){
  v.ready=false;
  if(!SetTimer(v.h,ReadyTimeout,15000,nullptr)){scheduleRepair(v,true);return;}
+ if(&v==&desk)launch.mark(L"Cat.Start.navigate");
  if(FAILED(v.web->Navigate(&v==&desk?L"https://cat.internal/desktop.html":L"https://cat.internal/studio.html")))scheduleRepair(v,true);
 }
 HRESULT attach(View& v,ICoreWebView2Controller* c){
@@ -836,6 +856,7 @@ void show(PCWSTR name){
 }
 Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*> desktopReady(
  [](HRESULT hr,ICoreWebView2CompositionController* cc)->HRESULT{
+  launch.mark(L"Cat.Start.controller");
   if(FAILED(hr)&&desk.recovery.attempts){desk.loading=false;scheduleRepair(desk,true);return S_OK;}
   CHECK(hr);
   ICoreWebView2Controller* c=nullptr;
@@ -850,6 +871,7 @@ Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRE
 Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*> environmentReady(
  [](HRESULT hr,ICoreWebView2Environment* e)->HRESULT{
   CHECK(hr);
+  launch.mark(L"Cat.Start.environment");
   env=e;env->AddRef();
   ICoreWebView2Environment3* e3=nullptr;
   CHECK(e->QueryInterface(IID_PPV_ARGS(&e3)));
@@ -1099,6 +1121,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  return DefWindowProcW(h,msg,w,l);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
+ launch.begin();
  // Some ShellExecute launchers append spaces after the last argument.
  // Keep --tray and --quit headless in those sessions too.
  int length=lstrlenW(cmd);
@@ -1180,10 +1203,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  if(!desk.h||!ui.h){fail(L"无法创建 Cat 窗口",E_FAIL);return 1;}
  tray.cbSize=sizeof(tray);tray.hWnd=desk.h;tray.uID=1;tray.uCallbackMessage=TRAY;tray.hIcon=wc.hIcon;
  StringCchCopyW(tray.szTip,128,L"Cat");taskbar=RegisterWindowMessageW(L"TaskbarCreated");
+ launch.mark(L"Cat.Start.host");
  if(!testing){
   if(!startGuard(desk.h))return 1;
   updateIcon(true);
  }
+ launch.mark(L"Cat.Start.tray");
  RAWINPUTDEVICE mouse{1,2,RIDEV_INPUTSINK,desk.h};
  mouseOK=RegisterRawInputDevices(&mouse,1,sizeof(mouse));
  WTSRegisterSessionNotification(desk.h,NOTIFY_FOR_THIS_SESSION);
@@ -1194,7 +1219,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   desktopOrder.start();
   volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,50,nullptr);
  }else SetTimer(desk.h,3,60000,nullptr);
+ launch.mark(L"Cat.Start.request");
  HRESULT hr=create(nullptr,data,nullptr,&environmentReady);
+ launch.mark(L"Cat.Start.queued");
  if(FAILED(hr)){
   if(testing)report(L"FAIL WebView2 Runtime");
   else if(MessageBoxW(nullptr,L"无法启动 WebView2。是否打开微软官方下载页安装或修复运行时？",L"Cat",MB_YESNO)==IDYES)

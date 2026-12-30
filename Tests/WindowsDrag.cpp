@@ -207,6 +207,15 @@ static bool inFront(HWND a,HWND b){
  }
  return false;
 }
+// Measure from SetWindowPos return, without imposing a 5 ms timer tick
+// on a sub-ms event. Only yield briefly on the disposable test board.
+static double waitForFront(double returned){
+ while(!inFront(overlay,board)&&ms()-returned<1500){
+  if(ms()-returned<2.)SwitchToThread();
+  else pump(.5);
+ }
+ return ms();
+}
 // On a fresh hosted desktop a shell dialog may still have foreground
 // activation. Establish focus before measuring. Never send a click to that
 // dialog, move a foreign window or discard a sample after the test starts.
@@ -268,11 +277,12 @@ static bool checkStack(const char* name,bool pinned,bool full){
  MONITORINFO m{sizeof(m)};
  if(!GetMonitorInfoW(MonitorFromWindow(board,MONITOR_DEFAULTTONEAREST),&m))return false;
  const RECT r=full?m.rcMonitor:RECT{origin.x-16,origin.y-16,origin.x+W+16,origin.y+H+16};
+ const double request=ms();
  if(!SetWindowPos(board,pinned?HWND_TOPMOST:HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,flags))return false;
+ const double returned=ms();
  const bool overtook=inFront(board,overlay);
- const double start=ms();
- while(!inFront(overlay,board)&&ms()-start<1500)pump(5);
- const double delay=ms()-start;
+ const double recovered=waitForFront(returned);
+ const double delay=recovered-returned;
  pump(200);
  frames.clear();active=true;ok=true;
  HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
@@ -291,8 +301,8 @@ static bool checkStack(const char* name,bool pinned,bool full){
  const bool front=inFront(overlay,board);
  const bool stable=GetWindowRect(overlay,&after)&&EqualRect(&before,&after);
  const bool kept=!!(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinned;
- printf("Observation stack %s overtook=%d recovery=%.1fms samples=%zu blank=%d front=%d click=%d bounds=%d boardStyle=%d\n",
-        name,overtook,delay,frames.size(),blank,front,clicks,stable,kept);
+ printf("Observation stack %s overtook=%d recovery=%.3fms samples=%zu blank=%d front=%d click=%d bounds=%d boardStyle=%d api=%.3fms total=%.3fms\n",
+        name,overtook,delay,frames.size(),blank,front,clicks,stable,kept,returned-request,recovered-request);
  fflush(stdout);
  return ok&&frames.size()>=3&&!blank&&clicks&&front&&stable&&kept&&delay<1000./30;
 }
@@ -397,13 +407,7 @@ static bool observePromotions(bool concurrentRead){
   if(!SetWindowPos(board,HWND_TOPMOST,0,0,0,0,keep)){ok=false;break;}
   const double returned=ms();
   const bool overtook=inFront(board,overlay);
-  // Avoid rounding every sub-ms repair to the observer's Sleep(1).
-  // Keep the original 5 ms checkStack comparator unchanged.
-  while(!inFront(overlay,board)&&ms()-returned<1500){
-   if(ms()-returned<2.)SwitchToThread();
-   else pump(.5);
-  }
-  const double recovered=ms();
+  const double recovered=waitForFront(returned);
   moments.push_back({request,returned,recovered,overtook});
   // Record compositor timing after measuring recovery. This also works on
   // some virtual displays that do not support duplicating a DXGI output.

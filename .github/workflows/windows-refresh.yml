@@ -108,6 +108,13 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./Windows/desktop-click-test.ps1 unpacked/Cat/Cat.exe
+      - name: Preserve cold-start stage timings
+        if: always() && startsWith(github.ref, 'refs/heads/trial/windows-refresh-')
+        uses: actions/upload-artifact@v6
+        with:
+          name: startup-metrics-${{ matrix.os }}
+          path: startup-metrics.txt
+          retention-days: 3
       - name: Check interactive home and desktop in WebView2
         shell: pwsh
         run: |

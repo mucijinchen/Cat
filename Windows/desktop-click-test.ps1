@@ -21,6 +21,7 @@ public static class CatShellTest {
  const string lib="user32.dll";
  [DllImport(lib)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
  [DllImport(lib)] public static extern IntPtr FindWindow(string name, string title);
+ [DllImport(lib,CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h, string name);
  [DllImport(lib)] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport(lib)] static extern IntPtr GetAncestor(IntPtr h, uint type);
  [DllImport(lib)] public static extern bool SetCursorPos(int x,int y);
@@ -77,6 +78,15 @@ function Await-Test([scriptblock]$Check, [string]$Description) {
   }
   throw "Timeout $Description"
 }
+$env:CAT_STARTUP_TIMINGS='1'
+function Write-StartupTrace($Window,[string]$Launch) {
+  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','script','active','home') {
+    $value=[CatShellTest]::GetProp($Window,"Cat.Start.$name").ToInt64()
+    if ($value) { "$name=$($value-1)" }
+  }
+  $line="Startup ms $Launch $($stages -join ' ')"
+  $line | Tee-Object -FilePath 'startup-metrics.txt' -Append
+}
 # Track creation and visibility separately without relaxing the live-overlay
 # deadline. A hidden tray host has no MainWindowTitle even when it is healthy.
 function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) {
@@ -88,6 +98,7 @@ function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) 
     if ($h -ne [IntPtr]::Zero) {
       if ($null -eq $created) { $created = $clock.ElapsedMilliseconds }
       if ([CatShellTest]::IsWindowVisible($h)) {
+        Write-StartupTrace $h $Launch
         Write-Output "PASS $Launch Cat overlay visible in $($clock.ElapsedMilliseconds) ms, created in $created ms"
         return
       }
@@ -95,6 +106,7 @@ function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) 
     Start-Sleep -Milliseconds 150
   }
   $stage = if ($null -eq $created) {'host not created'} else {"host created after $created ms, still hidden"}
+  if ($h -ne [IntPtr]::Zero) { Write-StartupTrace $h $Launch }
   throw "Timeout live overlay ($Launch, $stage, elapsed $($clock.ElapsedMilliseconds) ms)"
 }
 function Get-DesktopItem([string]$Name) {
@@ -181,6 +193,17 @@ try {
   }
   Start-Process $exe -ArgumentList '--quit' -Wait
   if (!$p.WaitForExit(8000)) {throw 'App restart quit failed'}
+  # Distinguish the machine's first WebView use from initializing a new
+  # profile. Exercise a normal (non-tray) launch in isolation as well.
+  $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP "CatFresh-$token"
+  $p=Start-Process -FilePath $exe -PassThru
+  Wait-CatOverlay $p 'new-profile'
+  $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+  Await-Test { [CatShellTest]::GetProp($overlay,'Cat.Start.home') -ne [IntPtr]::Zero } 'home script'
+  Write-StartupTrace $overlay 'home-ready'
+  if (!(Test-Path -LiteralPath $env:WEBVIEW2_USER_DATA_FOLDER)) {throw 'Profile was not isolated'}
+  Start-Process $exe -ArgumentList '--quit' -Wait
+  if (!$p.WaitForExit(8000)) {throw 'New profile quit failed'}
 } catch {
   if ($p -and !$p.HasExited) {
     $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)"
