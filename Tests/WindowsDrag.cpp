@@ -117,7 +117,7 @@ static bool sweep(double duration,int dir,bool drag){
  }
  int blank=0,changes=0,jumps=0,reversals=0,minPixels=INT_MAX,maxPixels=0;
  double maxGap=0,peak=0,first=0,travel=0,maxSample=0,lastSample=0;
- std::vector<double> gaps;
+ std::vector<double> gaps,distances;
  Row prev{};
  for(auto &f:frames){
   if(lastSample)maxSample=std::max(maxSample,f.time-lastSample);
@@ -125,6 +125,9 @@ static bool sweep(double duration,int dir,bool drag){
   if(f.count<100)blank++;
   minPixels=std::min(minPixels,f.count);maxPixels=std::max(maxPixels,f.count);
   if(f.time<t+200||f.time>finish||f.count<100)continue;
+  // Include repeated poses. An average FPS can hide a stalled follower.
+  double target=from+dir*(W-250)*std::min(1.,(f.time-t)/duration);
+  distances.push_back(std::abs(target-f.x));
   if(!prev.count){prev=f;first=f.x;continue;}
   if(f.hash==prev.hash)continue;
   double gap=f.time-prev.time,dx=(f.x-prev.x)*dir;
@@ -133,6 +136,9 @@ static bool sweep(double duration,int dir,bool drag){
   peak=std::max(peak,std::abs(dx));maxGap=std::max(maxGap,gap);
   travel=(f.x-first)*dir;changes++;gaps.push_back(gap);prev=f;
  }
+ std::sort(distances.begin(),distances.end());
+ if(!distances.empty())printf("Cursor path to body center p50=%.1fpx p95=%.1fpx max=%.1fpx\n",
+    distances[distances.size()/2],distances[size_t(.95*distances.size())],distances.back());
  std::sort(gaps.begin(),gaps.end());
  double p95=gaps.empty()?0:gaps[size_t(.95*gaps.size())];
  printf("Observation %s dir=%d duration=%.0fms packets=%d samples=%zu pixels=%d..%d blank=%d travel=%.1fpx changes=%d rate=%.1f/s p95=%.1fms longest=%.1fms readGap=%.1fms peak=%.1fpx jumps=%d reversals=%d\n",drag?"drag":"move",dir,finish-t,events,frames.size(),minPixels,maxPixels,blank,travel,changes,changes*1000/(finish-t-200),p95,maxGap,maxSample,peak,jumps,reversals);

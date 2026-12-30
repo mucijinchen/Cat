@@ -136,7 +136,7 @@ struct MotionBudget {
         limit = rate
     }
 
-    mutating func observe(now: Double, busy: Bool) -> Bool {
+    mutating func observe(now: Double, busy: Bool, desktop: Bool = false) -> Bool {
         guard limit > 60 else { return false }
         guard let start = first, now > start, now-start < 2 else {
             first = now
@@ -147,8 +147,10 @@ struct MotionBudget {
         if !busy { ready += 1 }
         let duration = now-start
         guard duration >= 0.5 else { return false }
-        let ratio = Double(ready) / (Double(rate)*duration)
         let free = Double(ready) / Double(count)
+        // The desktop sees only the callbacks provided by the compositor.
+        // A lower callback rate by itself says nothing about render cost.
+        let ratio = desktop ? free : Double(ready) / (Double(rate)*duration)
         first = now; count = 0; ready = 0
         slow = ratio < 0.84 || free < 0.89 ? slow+1 : 0
         good = ratio >= 0.96 && free >= 0.98 ? good+1 : 0

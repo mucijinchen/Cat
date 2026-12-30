@@ -131,7 +131,7 @@ const muciSpritePacket=(()=>{
 })();
 
 const canvas = document.querySelector('canvas');
-const ctx = canvas.getContext('2d',{willReadFrequently:!!window.localSpriteOutput});
+const ctx = canvas.getContext('2d',{willReadFrequently:!!(window.localSpriteOutput || window.muciNativeMotion)});
 let ratio = devicePixelRatio;
 canvas.width = canvas.height = 300 * ratio;
 ctx.scale(ratio, ratio);

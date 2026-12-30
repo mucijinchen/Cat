@@ -78,6 +78,13 @@ do {
     budget.reset(360)
     for i in 0...600 { _ = budget.observe(now:Double(i)/120,busy:false) }
     check(budget.rate==120,"实际回调只能稳定在 120 时，按可持续速度请求")
+    budget.reset(120)
+    for i in 0...240 { _ = budget.observe(now:Double(i)/60,busy:false,desktop:true) }
+    check(budget.rate==120,"系统合并回调时，空闲的桌面渲染器不应自行限帧")
+    for i in 241...360 { _ = budget.observe(now:Double(i)/60,busy:true,desktop:true) }
+    check(budget.rate==60,"持续渲染过载时桌面仍可主动降档")
+    for i in 361...600 { _ = budget.observe(now:Double(i)/60,busy:false,desktop:true) }
+    check(budget.rate==120,"过载结束后桌面恢复高刷")
     budget.reset(0)
     check(budget.rate == 0 && budget.limit==0,"隐藏后清空负载记录")
 }

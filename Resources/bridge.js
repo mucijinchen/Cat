@@ -126,7 +126,7 @@
         if (!sampleLayer) {
             const sheet = typeof document === 'object' ?
                 document.createElement('canvas') : new OffscreenCanvas(w,h);
-            const pen = sheet.getContext('2d');
+            const pen = sheet.getContext('2d',{willReadFrequently:!!globalThis.muciNativeMotion});
             if (!pen) return false;
             // The rig uses getTransform() to choose mesh density and line
             // widths. Do not switch to the print mesh or change thin strokes.

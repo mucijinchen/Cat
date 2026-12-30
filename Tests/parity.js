@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
 const root = path.resolve(__dirname, '..');
-function makeWorld(adapted) {
+function makeWorld(adapted,chase) {
     const ctx = new Proxy({}, {get: (o,k) => o[k] || (() => {})});
     function canvas() { return {style:{}, cloneNode:canvas, getContext: () => ctx}; }
     const screen = canvas();
@@ -32,7 +32,13 @@ function makeWorld(adapted) {
     if (adapted) {
         run('Resources/bridge.js');
         run('Resources/desktopUI.js');
-        world.desktopOptions({rest:1,speed:1,distance:9,chase:false,sensitivity:1,petting:true,reduced:false,debug:false});
+        world.desktopOptions({rest:1,speed:1,distance:9,chase,sensitivity:1,petting:true,reduced:false,debug:false});
+    }
+    else {
+        // Only the desktop leash is a product setting. Keep the reference
+        // controller independent and compare every pose and physics value.
+        world.CatController.TUNE.tow = chase ? .026 * 2.3 : .008;
+        world.CatController.TUNE.towMax = chase ? 64 : 8;
     }
     const body = new vm.Script('({state:cat.state, yaw:cat._.yaw, held, b:yarn?.b})');
     return (now, input) => {
@@ -46,8 +52,8 @@ function makeWorld(adapted) {
         return JSON.stringify([captured,body.runInContext(world)]);
     };
 }
-for (const rate of [60,120]) {
-    const upstream = makeWorld(false), muci = makeWorld(true);
+for (const chase of [false,true]) for (const rate of [60,120]) {
+    const upstream = makeWorld(false,chase), muci = makeWorld(true,chase);
     const states = new Set(); let resting=false;
     for (let i=0;i<15*rate;i++) {
         const time = 1000 + i*1000/rate, age=i/rate;
@@ -68,5 +74,5 @@ for (const rate of [60,120]) {
         states.add(state);
     }
     for (const s of ['walk','run','roll','pawRight','stretch','sit','lieDown','sleep']) assert.ok(states.has(s),s);
-    console.log('✓ DMG 核心接入 Cat 默认设置前后相符', rate+' Hz',15*rate,'帧',Array.from(states).join(' / '));
+    console.log('✓ 参考动作逐帧一致', chase?'追随':'贴近光标', rate+' Hz',15*rate,'帧',Array.from(states).join(' / '));
 }

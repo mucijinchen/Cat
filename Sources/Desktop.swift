@@ -295,6 +295,8 @@ final class DesktopController: NSObject {
   private var bodyBudget = MotionBudget()
   private var bodyActive = false, bodyBusy = false
   private var bodyEpoch = 0
+  private var bodyRequested = false
+  private var bodyStarted = -Double.infinity
   private var bodyIdleSince = -Double.infinity, bodyObserveFrom = 0.0
   var bodyCeiling:Int { bodyBudget.limit }
   var bodyFrames: Int { body.presented }
@@ -310,9 +312,46 @@ final class DesktopController: NSObject {
     updateClockRate()
     web.send("window.muciBodyHz=\(ceiling)")
   }
-  private func setBodyActive(_ on: Bool) {
+  private var bodyReturn: DispatchWorkItem?
+  private func revealWebBody() {
+    bodyReturn?.cancel()
+    bodyReturn=nil
+    guard body.ready else { return }
+    CATransaction.begin();CATransaction.setDisableActions(true)
+    body.clear()
+    if !spin.ownsSurface { web.layer?.opacity=1 }
+    CATransaction.commit()
+  }
+
+  // The JS release message precedes the WebKit compositing transaction.
+  // Hold just the last complete bitmap until the canvas has had a paint
+  // opportunity. A new native frame, explicit stop or monitor change
+  // invalidates the pending handoff. Never retain it across a suspension.
+  private func returnBodyAfterPaint() {
+    guard body.ready else {return}
+    let epoch=bodyEpoch
+    let timeout=DispatchWorkItem { [weak self] in
+      guard let self, !self.bodyActive, self.bodyEpoch==epoch else {return}
+      self.revealWebBody()
+    }
+    bodyReturn=timeout
+    DispatchQueue.main.asyncAfter(deadline:.now()+0.08,execute:timeout)
+    web.callAsyncJavaScript("""
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+      """,arguments:[:],in:nil,in:.page) { [weak self] _ in
+      guard let self, !self.bodyActive, self.bodyEpoch==epoch, self.bodyReturn != nil else {return}
+      self.revealWebBody()
+    }
+  }
+
+  private func setBodyActive(_ on: Bool, afterPaint:Bool=false) {
     let requested=on && !overText && bodyBudget.limit>60
-    guard requested != bodyActive else { return }
+    guard requested != bodyActive else {
+      if !requested && !afterPaint && bodyReturn != nil {revealWebBody()}
+      return
+    }
+    bodyReturn?.cancel()
+    bodyReturn=nil
     bodyActive=requested
     if requested {
       // Do not attribute an idle interval or WebKit cold start to GPU
@@ -326,13 +365,9 @@ final class DesktopController: NSObject {
       bodyIdleSince=CACurrentMediaTime()
       bodyEpoch &+= 1
       bodyBusy=false
-      readyFrame=nil
-      if body.ready {
-        CATransaction.begin();CATransaction.setDisableActions(true)
-        body.clear()
-        if !spin.ownsSurface { web.layer?.opacity=1 }
-        CATransaction.commit()
-      }
+      bodyRequested=false
+      if afterPaint && !overText && !spin.ownsSurface && awaitingFrames {returnBodyAfterPaint()}
+      else {revealWebBody()}
     }
     updateClockRate()
   }
@@ -340,24 +375,37 @@ final class DesktopController: NSObject {
     guard bodyActive else {return}
     guard awaitingFrames, !overText, !spin.ownsSurface else { setBodyActive(false);return }
     let now=CACurrentMediaTime()
-    if now>=bodyObserveFrom && bodyBudget.observe(now:now,busy:bodyBusy) { updateClockRate() }
-    guard !bodyBusy else {return}
-    let epoch=bodyEpoch
+    // Display callbacks can bunch up during an activation or drag. Only
+    // count a miss if the last draw really occupied its whole budget.
+    let late = bodyBusy && now-bodyStarted >= 1/Double(bodyBudget.rate)
+    if now>=bodyObserveFrom && bodyBudget.observe(now:now,busy:late,desktop:true) { updateClockRate() }
+    guard !bodyBusy else {bodyRequested=true;return}
+    requestBody()
+  }
+  private func requestBody() {
+    let epoch=bodyEpoch, now=CACurrentMediaTime()
     bodyBusy=true
+    bodyRequested=false
+    bodyStarted=now
     web.evaluateJavaScript("window.muciBodyFrame?.(\(bodyBudget.rate))") { [weak self] value,error in
       guard let self, self.bodyEpoch==epoch else {return}
       self.bodyBusy=false
       guard error==nil, self.awaitingFrames, !self.overText, !self.spin.ownsSurface else {
         self.setBodyActive(false); return
       }
-      if value is NSNull {return}
-      guard value != nil else {self.setBodyActive(false);return}
-      if self.immediate || !self.body.ready {self.presentBody(value)}
-      else {self.readyFrame=value}
+      if let active = value as? Bool, !active {
+        self.setBodyActive(false,afterPaint:true)
+        return
+      }
+      if !(value is NSNull) {
+        guard value != nil else {self.setBodyActive(false);return}
+        self.presentBody(value)
+      }
+      // One outstanding draw plus at most one coalesced request. Resolve
+      // the latest input without a second display interval in the queue.
+      if self.bodyRequested && self.bodyActive { self.requestBody() }
     }
   }
-  private let immediate=CommandLine.arguments.contains("--desktop-immediate")
-  private var readyFrame:Any?
   private func presentBody(_ frame: Any?) {
     CATransaction.begin();CATransaction.setDisableActions(true)
     if body.update(frame) {
@@ -841,10 +889,6 @@ final class DesktopController: NSObject {
   }
 
   @objc private func refresh(_ clock: CADisplayLink) {
-    if let readyFrame {
-      self.readyFrame=nil
-      if bodyActive && awaitingFrames && !overText && !spin.ownsSurface {presentBody(readyFrame)}
-    }
     if !bodyActive && pulse.ticket != nil { sendRestPulse() }
     spin.observe()
     spin.display(web,now:CACurrentMediaTime())
@@ -907,7 +951,10 @@ final class DesktopController: NSObject {
     switch e.type {
     case .scrollWheel: move("scroll", e.scrollingDeltaX, -e.scrollingDeltaY, at:point)
     case .leftMouseUp: move(at:point, leftPressed:false)
-    case .leftMouseDragged: move(at:point, leftPressed:true)
+    case .leftMouseDragged:
+      // A queued global drag may arrive after refresh() sampled a newer
+      // location, or even after release. Never replay the stale point.
+      if global { move() } else { move(at:point, leftPressed:true) }
     case .leftMouseDown:
       move(e.modifierFlags.contains(.control) ? "auxiliary" : "left", at:point,
            leftPressed:true, downWindow:global ? nil : e.window)
@@ -1229,7 +1276,7 @@ final class DesktopController: NSObject {
   private func received(_ info:String) {
     guard !paused, web.isReady else { return }
     if info == "body on" || info == "body off" {
-      setBodyActive(info == "body on" && awaitingFrames)
+      setBodyActive(info == "body on" && awaitingFrames,afterPaint:info == "body off")
     } else if info == "cursor live" {
       if !testing && !probe && model.config.replaceArrow && mark.ready {
         arrow.renew(CACurrentMediaTime())
@@ -1274,6 +1321,7 @@ final class DesktopController: NSObject {
       sleepMarks.update(info,in:overText ? nil : web.superview,hz:displayHz)
     } else if info.hasPrefix("spin ") {
       spin.accept(info,in:web)
+      if spin.ownsSurface && bodyReturn != nil {revealWebBody()}
     } else if info.hasPrefix("motion ") {
       continueMotion(info)
     } else if info.hasPrefix("fps ") {
