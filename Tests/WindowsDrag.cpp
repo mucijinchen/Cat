@@ -35,7 +35,13 @@ static std::atomic<bool> active,ok;
 struct Row{double time,x,y;int count;uint64_t hash;};
 static std::vector<Row> frames;
 static bool ours(int x,int y){
- return IsWindowVisible(board)&&IsWindowVisible(overlay)&&WindowFromPoint({origin.x+x,origin.y+y})==board;
+ const HWND hit=WindowFromPoint({origin.x+x,origin.y+y});
+ if(hit==board&&IsWindowVisible(board)&&IsWindowVisible(overlay))return true;
+ char cls[96]{};
+ if(hit)GetClassNameA(hit,cls,sizeof cls);
+ printf("FAIL board hit at %d,%d class=%s boardVisible=%d petVisible=%d focus=%d\n",
+        x,y,cls,!!IsWindowVisible(board),!!IsWindowVisible(overlay),GetForegroundWindow()==board);
+ return false;
 }
 static DWORD WINAPI observe(void*){
  HDC screen=GetDC(nullptr),mem=CreateCompatibleDC(screen);
@@ -44,13 +50,13 @@ static DWORD WINAPI observe(void*){
  i.biPlanes=1;i.biBitCount=32;i.biCompression=BI_RGB;
  uint32_t* data=nullptr;
  HBITMAP bmp=CreateDIBSection(screen,&info,DIB_RGB_COLORS,(void**)&data,nullptr,0);
- if(!bmp||!data){ok=false;return 1;}
+ if(!bmp||!data){printf("FAIL observation bitmap %lu\n",GetLastError());ok=false;return 1;}
  auto prev=SelectObject(mem,bmp);
  while(active){
   double start=ms();
-  if(!ours(0,0)||!ours(W-1,H-1)||!ours(W/2,H/2)||
-     !BitBlt(mem,0,0,W,H,screen,origin.x,origin.y,SRCCOPY|CAPTUREBLT)){
-   ok=false;break;
+  if(!ours(0,0)||!ours(W-1,H-1)||!ours(W/2,H/2)){ok=false;break;}
+  if(!BitBlt(mem,0,0,W,H,screen,origin.x,origin.y,SRCCOPY|CAPTUREBLT)){
+   printf("FAIL board capture %lu\n",GetLastError());ok=false;break;
   }
   GdiFlush();
   double t=ms();long x=0,y=0;int count=0;uint64_t hash=0;
@@ -74,7 +80,8 @@ static bool pointer(int x,DWORD flags){
  m.mi.dx=LONG((origin.x+x+.5)*65536./GetSystemMetrics(SM_CXSCREEN));
  m.mi.dy=LONG((origin.y+H/2+.5)*65536./GetSystemMetrics(SM_CYSCREEN));
  m.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|flags;
- return SendInput(1,&m,sizeof(m))==1;
+ if(SendInput(1,&m,sizeof(m))==1)return true;
+ printf("FAIL pointer injection %lu\n",GetLastError());return false;
 }
 static bool sweep(double duration,int dir,bool drag){
  int from=dir>0?125:W-125;
@@ -104,7 +111,10 @@ static bool sweep(double duration,int dir,bool drag){
  }
  pump(220);
  active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
- if(!ok||(drag&&(!seenDown||!seenUp||down))){puts("FAIL input not captured by board");return false;}
+ if(!ok||(drag&&(!seenDown||!seenUp||down))){
+  printf("FAIL sweep drag=%d samples=%zu events=%d ok=%d down=%d up=%d held=%d\n",
+         drag,frames.size(),events,int(ok.load()),seenDown,seenUp,down);return false;
+ }
  int blank=0,changes=0,jumps=0,reversals=0,minPixels=INT_MAX,maxPixels=0;
  double maxGap=0,peak=0,first=0,travel=0,maxSample=0,lastSample=0;
  std::vector<double> gaps;
@@ -195,7 +205,7 @@ static bool checkStack(const char* name,bool pinned,bool full){
  while(!inFront(overlay,board)&&ms()-start<1500)pump(5);
  const double delay=ms()-start;
  pump(200);
- frames.clear();active=ok=true;
+ frames.clear();active=true;ok=true;
  HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
  if(!observer){active=false;return false;}
  pump(320);
@@ -238,7 +248,19 @@ int main(int argc,char** argv){
  board=CreateWindowW(c.lpszClassName,L"Cat isolated drag test",WS_POPUP|WS_VISIBLE,origin.x-16,origin.y-16,W+32,H+32,nullptr,nullptr,c.hInstance,nullptr);
  if(!board)return 5;
  SetForegroundWindow(board);UpdateWindow(board);timeBeginPeriod(1);pump(800);
- bool valid=true;
+ // Use a second real window to exercise foreground changes independently
+ // of pointer motion. Verify the board is receiving input before dragging.
+ const HWND normal=board;
+ bool valid=checkStack("ordinary",false,false);
+ HWND floating=CreateWindowW(c.lpszClassName,L"Cat isolated pinned board",WS_POPUP|WS_VISIBLE,
+     origin.x-16,origin.y-16,W+32,H+32,nullptr,nullptr,c.hInstance,nullptr);
+ if(!floating||!valid){DestroyWindow(normal);timeEndPeriod(1);return 6;}
+ board=floating;
+ SetForegroundWindow(board);UpdateWindow(board);pump(180);
+ valid=GetForegroundWindow()==board&&checkStack("switch-pinned",true,false);
+ DestroyWindow(floating);board=normal;
+ SetForegroundWindow(board);UpdateWindow(board);pump(200);
+ if(!valid||!checkStack("switch-back",false,false)){DestroyWindow(board);timeEndPeriod(1);return 6;}
  for(int n=0;n<6;n++){
   bool pass=sweep(n==3||n==4?1250:2600,n%2?-1:1,n!=0&&n!=5);
   valid=valid&&pass;
