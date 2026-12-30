@@ -519,7 +519,13 @@ void DesktopOrder::check(bool notified){
   // and paint handling, including when a screen read is in progress.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING;
-  SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote);
+  if(SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote)){
+   // Restoring the HWND order and exposing the composited client are
+   // distinct operations. Ask the passive host to repaint now, with
+   // no erase, child layout, WebView reload, or wait for the next vblank.
+   RedrawWindow(desk.h,nullptr,nullptr,
+                RDW_INVALIDATE|RDW_NOERASE|RDW_NOCHILDREN|RDW_UPDATENOW);
+  }
  }
 }
 void setActive(bool on){
