@@ -77,6 +77,26 @@ function Await-Test([scriptblock]$Check, [string]$Description) {
   }
   throw "Timeout $Description"
 }
+# Track creation and visibility separately without relaxing the live-overlay
+# deadline. A hidden tray host has no MainWindowTitle even when it is healthy.
+function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $created = $null
+  foreach ($step in 1..80) {
+    if ($Process.HasExited) { throw "$Launch Cat exited before display ($($Process.ExitCode))" }
+    $h = [CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+    if ($h -ne [IntPtr]::Zero) {
+      if ($null -eq $created) { $created = $clock.ElapsedMilliseconds }
+      if ([CatShellTest]::IsWindowVisible($h)) {
+        Write-Output "PASS $Launch Cat overlay visible in $($clock.ElapsedMilliseconds) ms, created in $created ms"
+        return
+      }
+    }
+    Start-Sleep -Milliseconds 150
+  }
+  $stage = if ($null -eq $created) {'host not created'} else {"host created after $created ms, still hidden"}
+  throw "Timeout live overlay ($Launch, $stage, elapsed $($clock.ElapsedMilliseconds) ms)"
+}
 function Get-DesktopItem([string]$Name) {
   $coords=& $helper $Name
   if ($LASTEXITCODE) { throw "Explorer item query failed $LASTEXITCODE" }
@@ -114,8 +134,7 @@ try {
   Write-Output 'PASS Explorer selected temporary file and folder before Cat started'
   $p=Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
   Write-Output "Started isolated Cat PID $($p.Id)"
-  Await-Test { [CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')) } 'live overlay'
-  Write-Output 'PASS Cat overlay visible'
+  Wait-CatOverlay $p 'cold'
   Start-Sleep -Milliseconds 1100
   $panel=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat')
   if ([CatShellTest]::IsWindowVisible($panel)) {
@@ -153,6 +172,15 @@ try {
   Write-Output 'PASS opened a real desktop text file by double-click through Cat'
   Start-Process $exe -ArgumentList '--quit' -Wait
   if (!$p.WaitForExit(8000)) {throw 'App quit failed'}
+  # Verify a fresh process after WebView2 has written the profile. Neither
+  # start may rely on an earlier overlay still being alive.
+  $p=Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
+  Wait-CatOverlay $p 'restart'
+  if ([CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat'))) {
+    throw 'The tray-only restart opened the home window'
+  }
+  Start-Process $exe -ArgumentList '--quit' -Wait
+  if (!$p.WaitForExit(8000)) {throw 'App restart quit failed'}
 } catch {
   if ($p -and !$p.HasExited) {
     $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)"
