@@ -102,6 +102,7 @@ try {
   Write-Output 'PASS Explorer selected temporary file and folder before Cat started'
   $p=Start-Process $exe -ArgumentList '--tray' -PassThru
   Await-Test { [CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')) } 'live overlay'
+  Write-Output 'PASS Cat overlay visible'
   $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
   foreach ($round in 1..3) {
     Test-Item $fileName 1 $overlay; Test-Item $folderName 1 $overlay
@@ -121,11 +122,17 @@ try {
   $pad.CloseMainWindow() | Out-Null
   if ($p.HasExited -or ![CatShellTest]::IsWindowVisible($overlay)) { throw 'Missing overlay' }
   Write-Output 'PASS opened a real desktop text file by double-click through Cat'
+  Start-Process $exe -ArgumentList '--quit' -Wait
+  if (!$p.WaitForExit(8000)) {throw 'App quit failed'}
+} catch {
+  if ($p -and !$p.HasExited) { $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)" }
+  Write-Output $_.ScriptStackTrace
+  throw
 } finally {
   if ($explorer) { $explorer.Quit() }
   if ($p -and !$p.HasExited) {
     Start-Process $exe -ArgumentList '--quit' -Wait
-    if (!$p.WaitForExit(8000)) { $p.Kill();throw 'App quit failed' }
+    if (!$p.WaitForExit(5000)) { $p.Kill() }
   }
   if (Test-Path -LiteralPath $file) {[IO.File]::Delete($file)}
   if (Test-Path -LiteralPath $folder) {[IO.Directory]::Delete($folder,$false)}
