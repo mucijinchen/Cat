@@ -772,8 +772,7 @@ void menu(){
  if(locked||menuOpen||dialogOpen)return;
  menuOpen=true;
  HMENU m=CreatePopupMenu(),pets=CreatePopupMenu();
- AppendMenuW(m,0,1,L"打开试玩场");
- AppendMenuW(m,0,2,L"动作图鉴");
+ AppendMenuW(m,0,1,L"打开主页");
  AppendMenuW(m,0,3,L"动作原理");
  appendPets(pets,coat);AppendMenuW(m,MF_POPUP,(UINT_PTR)pets,L"选择宠物");
  AppendMenuW(m,MF_SEPARATOR,0,nullptr);
@@ -796,7 +795,6 @@ void menu(){
  pendingInfo=0;
  switch(id){
   case 1:show(L"play");break;
-  case 2:show(L"sheet");break;
   case 3:show(L"joints");break;
   case 4:desk.send(L"{\"command\":\"pause\"}");break;
   case 5:desk.send(L"{\"command\":\"toy\"}");break;
