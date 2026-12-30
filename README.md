@@ -28,6 +28,24 @@
 - **抛个毛线球**　在主页拖住毛线球，甩动鼠标再松手。试试能把球抛多远。
 - **看清每一步**　点击下方缩略图播放动作，再点一次重播。打开「动作原理」，看看每一步爪子落在哪里。
 
+<p align="center">
+  <a href="Docs/Screenshots/studio-home.png"><img src="Docs/Screenshots/studio-home.png" width="100%" alt="Mac 主页里的黑猫、毛线球和六个动作缩略图"></a><br>
+  <sub>在主页逗逗黑猫，试试下方的动作</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="Docs/Screenshots/studio-pets.png"><img src="Docs/Screenshots/studio-pets.png" alt="展开设置后可选择宠物、调整毛色和大小，黑猫正在打盹"></a><br>
+      <sub>选择宠物，调整毛色和大小</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="Docs/Screenshots/studio-guides-dark.png"><img src="Docs/Screenshots/studio-guides-dark.png" alt="深色模式下的动作原理，黑猫身上标出了骨骼关节和落爪目标"></a><br>
+      <sub>打开动作原理，观察关节和落爪点</sub>
+    </td>
+  </tr>
+</table>
+
 在「设置」里打开「输入文字时让开」，指针变成文本光标时，宠物就会淡出。
 
 [互动与设置](Docs/Guide.md#和宠物互动) · [常见问题](Docs/Guide.md#常见问题) · [反馈问题](https://github.com/mucijinchen/Cat/issues) · [构建与测试](Docs/Development.md)
