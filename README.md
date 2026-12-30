@@ -43,7 +43,7 @@
 <summary>其他下载与使用提示</summary>
 
 - **Mac**　Apple 芯片和 Intel 机型共用同一个安装包。[下载 ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.zip)，解压后把 Cat 拖进「应用程序」。启动后，点击菜单栏猫脸，选择「打开主页」。
-- **Windows**　[下载便携版 ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip)，完整解压后运行 `Cat.exe`。左击托盘猫脸，或右击选择「打开试玩场」。
+- **Windows**　[下载便携版 ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip)，完整解压后运行 `Cat.exe`。左击托盘猫脸，或右击选择「打开主页」。
 - 在「设置」里打开「输入文字时让开」，指针变成文本光标时，宠物就会淡出。
 
 </details>

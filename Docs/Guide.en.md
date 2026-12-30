@@ -20,7 +20,7 @@ The Mac app is signed ad hoc and hasn’t been notarized by Apple. If macOS bloc
 
 1. Download the [Windows 10 or 11 x64 installer](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64-Setup.exe). Run the installer and open **Cat** from Start. The installer runs for the current user.
 2. For a [portable copy](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip), extract the entire archive into a new folder. Run `Cat.exe` inside **Cat** and keep `WebView2Loader.dll` and the `web` folder alongside it. If prompted, install the [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-3. Click the cat in the system tray to open the playground. You can also right-click it and choose **打开试玩场**. The same menu contains settings, pause and quit.
+3. Click the cat in the system tray to open the playground. You can also right-click it and choose **打开主页**. The same menu contains settings, pause and quit.
 
 The Windows app and installer are unsigned. To uninstall, quit Cat and remove it under **Settings → Apps**. Your pet preferences are kept. When switching folders, turn off **登录时启动** in the original copy before enabling it in the new one.
 
@@ -28,10 +28,10 @@ The Windows app and installer are unsigned. To uninstall, quit Cat and remove it
 
 | In the app | What it does |
 | --- | --- |
-| 打开主页 (Mac) / 打开试玩场 (Windows) · Open the playground | Fling a ball of yarn, try actions or simulate a volume change. On Mac, click **设置** to open the sidebar. Select a pet and pointer, or toggle stripes and outlines for each coat. Review your choices above **恢复默认** (Restore defaults). |
+| 打开主页 · Open the playground | Fling a ball of yarn, try actions or simulate a volume change. Click **设置** to open the sidebar. Select a pet and pointer, or toggle stripes and outlines for each coat. Review your choices above **恢复默认** (Restore defaults). |
 | 选择宠物 · Choose a pet | Pick a species and a look. Cat remembers the last look for each pet. |
 | 放出毛线球 · Bring out the yarn | Drag the ball or its loose end on the desktop. Choose **收起毛线球** to put it away. |
-| 动作图鉴 (Windows) · Animation gallery | On Windows, choose **动作图鉴** from the tray menu. On Mac, browse all 16 actions in the strip at the bottom of the window. Click a thumbnail to play the action, then click again to replay. |
+| 动作缩略图 · Action thumbnails | Browse all 16 actions in the strip at the bottom of the window. Click a thumbnail to play the action, then click again to replay. |
 | 动作原理 · How it moves | Follow the joints, paw positions and movement path. |
 | 设置 · Settings | Adjust size, distance, speed and sound. Enable **输入文字时让开** to hide the pet over a text cursor. |
 | 退出 Cat · Quit | Close the pet and its control panel. |

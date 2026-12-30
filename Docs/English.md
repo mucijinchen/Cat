@@ -43,7 +43,7 @@ Toss the ball of yarn and watch your cat chase it. Click an action thumbnail to 
 <summary>Other downloads and tips</summary>
 
 - **Mac**　The same build runs on Apple silicon and Intel Macs. [Download the ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat.zip), unzip it and drag Cat into Applications. Launch Cat, click the menu bar icon and choose **打开主页**.
-- **Windows**　[Download the portable ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip), extract the entire archive and run `Cat.exe`. Click the tray icon, or right-click it and choose **打开试玩场**.
+- **Windows**　[Download the portable ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip), extract the entire archive and run `Cat.exe`. Click the tray icon, or right-click it and choose **打开主页**.
 - In **设置** (Settings), enable **输入文字时让开** to fade out your pet when the pointer becomes a text cursor.
 
 </details>
