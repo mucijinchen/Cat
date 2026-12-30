@@ -58,12 +58,12 @@ public static class CatShellTest {
  }
 }
 '@
-function Await-Test([scriptblock]$Check, [string]$Name) {
+function Await-Test([scriptblock]$Check, [string]$Description) {
   foreach ($step in 1..80) {
     if (& $Check) { return }
     Start-Sleep -Milliseconds 150
   }
-  throw "Timeout $Name"
+  throw "Timeout $Description"
 }
 function Get-DesktopItem([string]$Name) {
   $coords=& $helper $Name
@@ -79,7 +79,7 @@ function Test-Item([string]$Name, [int]$Clicks, $Window) {
   if ($Window -and !$Baseline -and ![CatShellTest]::Protected($Window,$x,$y)) {throw 'Cat still owns the desktop pointer pixel'}
   [CatShellTest]::Click($list,$x,$y,$Clicks)
   if ($Clicks -eq 1) {
-    Await-Test { (Get-DesktopItem $Name)[2] -eq 1 } 'select temporary item'
+    Await-Test { $row=Get-DesktopItem $Name; $row -and $row[2] -eq 1 } 'select temporary item'
   }
 }
 $token = [Guid]::NewGuid().ToString('N').Substring(0,8)
