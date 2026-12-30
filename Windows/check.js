@@ -11,7 +11,7 @@
  // Separate controllers use the actual WebView2 gesture code without
  // changing the user's pointer, view, sound, or the live animation clock.
  function checkFollow(view,label){
-   for(const hz of [60,120]){
+   for(const hz of [60,120,240,360]){
      const make=()=>view.CatController.create({x:173,y:290,scale:.64});
      const leg=hz/4;
      let peak=0,spins=0;
@@ -28,7 +28,7 @@
        s.update(1/hz,t);
      }
      log('follow '+label+' simulatedHz='+hz+' maxRootGap='+peak.toFixed(1)+' spins='+spins);
-     if(!(peak<60)||spins!==1)throw Error(label+' follow or shake');
+     if(!(peak<(label==='desktop'?43:60))||spins!==1)throw Error(label+' follow or shake');
    }
  }
  // Sample only Cat's final canvas. Keep GPU readback out of timed draws.

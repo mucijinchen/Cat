@@ -387,8 +387,11 @@
         // Towing distance is the additional gap while the pointer is moving.
         // Keep the true mouse hotspot for taps and the rig's original reach.
         const lag = (chase ? 2.3 : 1) * (distance + 16) / 25;
-        T.tow = defaults.tow * lag / speed;
-        T.towMax = defaults.towMax + (distance - 9) + (chase ? 30 : 0);
+        // A close desktop pet has only a small extra leash. Keep the rig's
+        // reach, the chase preset, and the raw gesture samples unchanged.
+        const close = window.muciDesktop && !chase;
+        T.tow = (close ? .008 : defaults.tow) * lag / speed;
+        T.towMax = close ? 8 * lag : defaults.towMax + (distance - 9) + (chase ? 30 : 0);
         T.back = defaults.back * speed;
         T.backLag = defaults.backLag / speed;
         T.hard.speed = defaults.hard.speed / sensitivity;

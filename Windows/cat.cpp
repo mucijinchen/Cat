@@ -440,11 +440,11 @@ bool passive(){
 // without changing the pointer, display or foreground application. Check
 // outside the input/render paths. Only change our own Z order, never the
 // active window, focus, hit testing, monitor bounds or WebView state.
-void checkDesktopOrder(){
+void checkDesktopOrder(bool switched=false){
  if(!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
  static ULONGLONG retry=0;
  const auto now=GetTickCount64();
- if(now<retry)return;
+ if(!switched&&now<retry)return;
  bool covered=!(GetWindowLongPtrW(desk.h,GWL_EXSTYLE)&WS_EX_TOPMOST);
  if(!covered){
   HWND above=GetWindow(desk.h,GW_HWNDPREV);
@@ -454,8 +454,8 @@ void checkDesktopOrder(){
   static HWND lastAbove=nullptr,lastForeground=nullptr;
   static ULONGLONG nextScan=0;
   HWND foreground=GetForegroundWindow();
-  if(above==lastAbove&&foreground==lastForeground&&now<nextScan)return;
-  lastAbove=above;lastForeground=foreground;nextScan=now+400;
+  if(!switched&&above==lastAbove&&foreground==lastForeground&&now<nextScan)return;
+  lastAbove=above;lastForeground=foreground;nextScan=now+100;
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
   // Bound the walk even if other processes are rapidly reordering windows.
@@ -473,7 +473,7 @@ void checkDesktopOrder(){
   }
  }
  if(covered&&passive()){
-  retry=now+250;
+  retry=now+100;
   SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,
                SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
  }
@@ -949,6 +949,14 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     }
    }
    sample();
+   // A foreground change should not wait for the slower maintenance pass
+   // or a previous retry deadline. Keep pointer messages free of Z scans.
+   static HWND previousForeground=nullptr;
+   const auto foreground=GetForegroundWindow();
+   if(foreground&&foreground!=previousForeground){
+    previousForeground=foreground;
+    checkDesktopOrder(true);
+   }
   }
   if(w==2){
    checkDesktopOrder();

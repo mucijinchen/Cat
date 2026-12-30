@@ -73,7 +73,7 @@ test('快速大幅折返保持跟随，保留猛摇和轻抚的判断',()=>{
       }
       // Three wide strokes cannot count as a confirmed four-stroke shake.
       const sweep=trace(2,320,.75)
-      assert(sweep.peak<60,'wide sweep lag at '+hz+' Hz: '+sweep.peak)
+      assert(sweep.peak<(play?60:43),'wide sweep lag at '+hz+' Hz: '+sweep.peak)
       for(const [speed,arc,duration,action] of [[6,120,1,'spinFall'],[3,30,1.5,'purr360']]){
         const {states}=trace(speed,arc,duration)
         assert.equal(states.filter(s=>s===action).length,1,action+' at '+hz+' Hz')
