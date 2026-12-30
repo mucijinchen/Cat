@@ -1,0 +1,161 @@
+// Disposable GitHub Windows runners only. Measure the actual released process
+// on a plain test board. Keep just aggregate motion statistics, no screenshots.
+#define NOMINMAX
+#include <windows.h>
+#include <mmsystem.h>
+#include <cstdio>
+#include <vector>
+#include <cmath>
+#include <algorithm>
+#include <cstdint>
+#include <atomic>
+
+static double ms(){
+ static double factor=[](){LARGE_INTEGER f;QueryPerformanceFrequency(&f);return 1000./f.QuadPart;}();
+ LARGE_INTEGER t;QueryPerformanceCounter(&t);return factor*t.QuadPart;
+}
+static void pump(double duration){
+ double end=ms()+duration;
+ do{
+  MSG m;
+  while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}
+  Sleep(1);
+ }while(ms()<end);
+}
+static bool down=false,seenDown=false,seenUp=false;
+static LRESULT CALLBACK wnd(HWND h,UINT msg,WPARAM w,LPARAM l){
+ if(msg==WM_LBUTTONDOWN){SetCapture(h);down=seenDown=true;return 0;}
+ if(msg==WM_LBUTTONUP){ReleaseCapture();down=false;seenUp=true;return 0;}
+ return DefWindowProcW(h,msg,w,l);
+}
+static constexpr int W=800,H=234;
+static HWND board,overlay;
+static POINT origin;
+static std::atomic<bool> active,ok;
+struct Row{double time,x,y;int count;uint64_t hash;};
+static std::vector<Row> frames;
+static bool ours(int x,int y){
+ return IsWindowVisible(board)&&IsWindowVisible(overlay)&&WindowFromPoint({origin.x+x,origin.y+y})==board;
+}
+static DWORD WINAPI observe(void*){
+ HDC screen=GetDC(nullptr),mem=CreateCompatibleDC(screen);
+ BITMAPINFO info{};
+ auto &i=info.bmiHeader;i.biSize=sizeof(i);i.biWidth=W;i.biHeight=-H;
+ i.biPlanes=1;i.biBitCount=32;i.biCompression=BI_RGB;
+ uint32_t* data=nullptr;
+ HBITMAP bmp=CreateDIBSection(screen,&info,DIB_RGB_COLORS,(void**)&data,nullptr,0);
+ if(!bmp||!data){ok=false;return 1;}
+ auto prev=SelectObject(mem,bmp);
+ while(active){
+  double start=ms();
+  if(!ours(0,0)||!ours(W-1,H-1)||!ours(W/2,H/2)||
+     !BitBlt(mem,0,0,W,H,screen,origin.x,origin.y,SRCCOPY|CAPTUREBLT)){
+   ok=false;break;
+  }
+  GdiFlush();
+  double t=ms();long x=0,y=0;int count=0;uint64_t hash=0;
+  for(int j=0;j<W*H;j++){
+   uint32_t p=data[j];
+   if((p&255)<75&&((p>>8)&255)<75&&((p>>16)&255)<75){
+    x+=j%W;y+=j/W;count++;
+    hash=hash*65599+j;
+   }
+  }
+  frames.push_back({t,x/double(count?count:1),y/double(count?count:1),count,hash});
+  double delay=5-(ms()-start);
+  Sleep(delay>1?DWORD(delay):1);
+ }
+ SelectObject(mem,prev);DeleteObject(bmp);DeleteDC(mem);ReleaseDC(nullptr,screen);
+ return 0;
+}
+static bool pointer(int x,DWORD flags){
+ if(!ours(x,H/2))return false;
+ INPUT m{};m.type=INPUT_MOUSE;
+ m.mi.dx=LONG((origin.x+x+.5)*65536./GetSystemMetrics(SM_CXSCREEN));
+ m.mi.dy=LONG((origin.y+H/2+.5)*65536./GetSystemMetrics(SM_CYSCREEN));
+ m.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|flags;
+ return SendInput(1,&m,sizeof(m))==1;
+}
+static bool sweep(double duration,int dir,bool drag){
+ int from=dir>0?125:W-125;
+ if(!pointer(from,0))return false;
+ pump(900);
+ if(!ours(from,H/2))return false;
+ seenDown=seenUp=false;
+ if(drag&&!pointer(from,MOUSEEVENTF_LEFTDOWN))return false;
+ pump(280);
+ frames.clear();active=true;ok=true;
+ HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
+ if(!observer){if(drag)pointer(from,MOUSEEVENTF_LEFTUP);return false;}
+ pump(120);
+ double t=ms();int end=from,events=0;
+ while(ok&&ms()-t<duration){
+  int x=from+dir*int((W-250)*std::min(1.,(ms()-t)/duration));
+  if(x!=end){
+   if(!pointer(x,0)){ok=false;break;}
+   events++;end=x;
+  }
+  pump(2);
+ }
+ double finish=ms();
+ if(drag){
+  INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=MOUSEEVENTF_LEFTUP;
+  if(SendInput(1,&up,sizeof(up))!=1)ok=false;
+ }
+ pump(220);
+ active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
+ if(!ok||(drag&&(!seenDown||!seenUp||down))){puts("FAIL input not captured by board");return false;}
+ int blank=0,changes=0,jumps=0,reversals=0,minPixels=INT_MAX,maxPixels=0;
+ double maxGap=0,peak=0,first=0,travel=0,maxSample=0,lastSample=0;
+ std::vector<double> gaps;
+ Row prev{};
+ for(auto &f:frames){
+  if(lastSample)maxSample=std::max(maxSample,f.time-lastSample);
+  lastSample=f.time;
+  if(f.count<100)blank++;
+  minPixels=std::min(minPixels,f.count);maxPixels=std::max(maxPixels,f.count);
+  if(f.time<t+200||f.time>finish||f.count<100)continue;
+  if(!prev.count){prev=f;first=f.x;continue;}
+  if(f.hash==prev.hash)continue;
+  double gap=f.time-prev.time,dx=(f.x-prev.x)*dir;
+  if(dx>20+1.8*gap*(W-250)/duration)jumps++;
+  if(dx < -8)reversals++;
+  peak=std::max(peak,std::abs(dx));maxGap=std::max(maxGap,gap);
+  travel=(f.x-first)*dir;changes++;gaps.push_back(gap);prev=f;
+ }
+ std::sort(gaps.begin(),gaps.end());
+ double p95=gaps.empty()?0:gaps[size_t(.95*gaps.size())];
+ printf("Observation %s dir=%d duration=%.0fms packets=%d samples=%zu pixels=%d..%d blank=%d travel=%.1fpx changes=%d rate=%.1f/s p95=%.1fms longest=%.1fms readGap=%.1fms peak=%.1fpx jumps=%d reversals=%d\n",drag?"drag":"move",dir,finish-t,events,frames.size(),minPixels,maxPixels,blank,travel,changes,changes*1000/(finish-t-200),p95,maxGap,maxSample,peak,jumps,reversals);
+ fflush(stdout);
+ return !blank&&travel>250&&changes>10&&!jumps&&!reversals;
+}
+int main(int argc,char** argv){
+ char runner[48]{},ci[16]{};
+ if(argc!=2||!GetEnvironmentVariableA("GITHUB_ACTIONS",ci,sizeof(ci))||lstrcmpA(ci,"true")||
+   !GetEnvironmentVariableA("RUNNER_ENVIRONMENT",runner,sizeof(runner))||lstrcmpA(runner,"github-hosted"))return 1;
+ SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+ DWORD pid=strtoul(argv[1],nullptr,10),owner=0;
+ for(int i=0;i<160;i++){
+  overlay=FindWindowW(L"Cat.Win32.Desktop",L"Cat Overlay");
+  if(overlay&&GetWindowThreadProcessId(overlay,&owner)&&pid==owner&&IsWindowVisible(overlay))break;
+  Sleep(125);
+ }
+ if(!overlay||pid!=owner||!IsWindowVisible(overlay))return 2;
+ RECT area{};
+ if(!SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0)||area.right-area.left<W+40||area.bottom-area.top<H+40)return 3;
+ WNDCLASSW c{};c.lpfnWndProc=wnd;c.hInstance=GetModuleHandleW(nullptr);
+ c.lpszClassName=L"Cat.Isolated.DragBoard";c.hbrBackground=(HBRUSH)GetStockObject(WHITE_BRUSH);
+ if(!RegisterClassW(&c))return 4;
+ origin={(area.left+area.right-W)/2,(area.top+area.bottom-H)/2};
+ board=CreateWindowW(c.lpszClassName,L"Cat isolated drag test",WS_POPUP|WS_VISIBLE,origin.x-16,origin.y-16,W+32,H+32,nullptr,nullptr,c.hInstance,nullptr);
+ if(!board)return 5;
+ SetForegroundWindow(board);UpdateWindow(board);timeBeginPeriod(1);pump(800);
+ bool valid=true;
+ for(int n=0;n<6;n++){
+  bool pass=sweep(n==3||n==4?1250:2600,n%2?-1:1,n!=0&&n!=5);
+  valid=valid&&pass;
+  if(!ok)break;
+ }
+ DestroyWindow(board);timeEndPeriod(1);
+ return valid?0:6;
+}
