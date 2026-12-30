@@ -95,7 +95,7 @@ void sample(PCWSTR action=L"",int dx=0,int dy=0);
 // Opt-in cold-start diagnostics. Publish only elapsed milliseconds on our
 // own HWND, never paths, settings or input. No I/O or per-frame polling.
 struct StartupTrace {
- PCWSTR keys[16]{};
+ PCWSTR keys[20]{};
  unsigned used{};
  LARGE_INTEGER start{},freq{};
  void begin(){
@@ -899,33 +899,71 @@ Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRE
 // A late WebView callback after the new instance succeeded is not a
 // renderer crash. The COM callback owns the unused handle until it returns.
 BootPhase bootEnv,bootView;
+WCHAR freshFallback[MAX_PATH]{};
+ICoreWebView2Environment* spare=nullptr;
+void dropSpare(){
+ auto unused=spare;spare=nullptr;
+ if(unused)unused->Release();
+}
 decltype(&CreateCoreWebView2EnvironmentWithOptions) createEnvironment{};
 void bootFailed(BootPhase& phase){
  phase.complete(false,GetTickCount64());
  if(!phase.outstanding)SetTimer(desk.h,BootDeadline,350,nullptr);
 }
-Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*> firstController(
- [](HRESULT hr,ICoreWebView2CompositionController* cc)->HRESULT{
+using FirstReply=Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*>;
+HRESULT acceptFirst(HRESULT hr,ICoreWebView2CompositionController* cc,bool alternate){
+ if(bootView.done)return S_OK;
+ if(FAILED(hr)||!cc){bootFailed(bootView);if(alternate)dropSpare();return S_OK;}
+ if(alternate){
+  WCHAR marker[MAX_PATH]{};
+  if(!spare||FAILED(StringCchPrintfW(marker,MAX_PATH,L"%s\\Cat.active",freshFallback))){
+   bootFailed(bootView);dropSpare();return S_OK;
+  }
+  HANDLE file=CreateFileW(marker,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE){bootFailed(bootView);dropSpare();return S_OK;}
+  CloseHandle(file);
+  auto old=env;env=spare;spare=old;
+  launch.mark(L"Cat.Start.rescue");
+ }
+ if(!bootView.complete(true,GetTickCount64()))return S_OK;
+ KillTimer(desk.h,BootDeadline);
+ dropSpare();
+ return desktopReady.Invoke(hr,cc);
+}
+FirstReply firstController([](HRESULT hr,ICoreWebView2CompositionController* cc){return acceptFirst(hr,cc,false);});
+FirstReply spareController([](HRESULT hr,ICoreWebView2CompositionController* cc){return acceptFirst(hr,cc,true);});
+HRESULT createFirst(ICoreWebView2Environment* e,FirstReply* reply){
+ ICoreWebView2Environment3* e3=nullptr;
+ HRESULT hr=e->QueryInterface(IID_PPV_ARGS(&e3));
+ if(SUCCEEDED(hr)){
+  hr=e3->CreateCoreWebView2CompositionController(desk.h,reply);
+  e3->Release();
+ }
+ return hr;
+}
+Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*> spareReady(
+ [](HRESULT hr,ICoreWebView2Environment* e)->HRESULT{
   if(bootView.done)return S_OK;
-  if(FAILED(hr)||!cc){bootFailed(bootView);return S_OK;}
-  if(!bootView.complete(true,GetTickCount64()))return S_OK;
-  KillTimer(desk.h,BootDeadline);
-  return desktopReady.Invoke(hr,cc);
+  if(FAILED(hr)||!e){bootFailed(bootView);return S_OK;}
+  spare=e;spare->AddRef();
+  if(FAILED(createFirst(e,&spareController))&&!bootView.done){bootFailed(bootView);dropSpare();}
+  return S_OK;
  });
 void requestFirstController(){
- ICoreWebView2Environment3* e3=nullptr;
- if(!bootView.start(GetTickCount64()))return;
- SetTimer(desk.h,BootDeadline,9000,nullptr);
+ // On an empty local profile a retry queued on the same browser can
+ // sit behind the blocked first request. Give the original a head start,
+ // then allow one independent browser. Only the winner loads our app.
+ const bool independent=*freshFallback!=0;
+ const unsigned wait=independent&&!bootView.requested?6000:9000;
+ if(!bootView.start(GetTickCount64(),wait))return;
+ SetTimer(desk.h,BootDeadline,wait,nullptr);
 #ifdef CAT_TEST_MISSING_CALLBACK
  // Only in the separate CI fixture. Leave the first request outstanding
  // forever so only the real timer and retry path can make it to first paint.
- if(bootView.requested==1)return;
+ if(bootView.requested==1&&!GetEnvironmentVariableW(L"CAT_TEST_RESTART",nullptr,0))return;
 #endif
- HRESULT hr=env->QueryInterface(IID_PPV_ARGS(&e3));
- if(SUCCEEDED(hr)){
-  hr=e3->CreateCoreWebView2CompositionController(desk.h,&firstController);
-  e3->Release();
- }
+ HRESULT hr=independent&&bootView.requested==2?
+  createEnvironment(nullptr,freshFallback,nullptr,&spareReady):createFirst(env,&firstController);
  if(FAILED(hr)&&!bootView.done)bootFailed(bootView);
 }
 Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*> environmentReady(
@@ -1287,6 +1325,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,data);PathAppendW(data,L"Cat");
  }
  CreateDirectoryW(data,nullptr);PathAppendW(data,L"WebView2");
+#ifdef CAT_TEST_MISSING_CALLBACK
+ WCHAR testData[MAX_PATH]{};
+ auto n=GetEnvironmentVariableW(L"CAT_BOOT_TEST_FOLDER",testData,MAX_PATH);
+ if(n&&n<MAX_PATH)StringCchCopyW(data,MAX_PATH,testData);
+#endif
  SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",L"--autoplay-policy=no-user-gesture-required");
  auto module=LoadLibraryExW(loader,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
  createEnvironment=module?(decltype(&CreateCoreWebView2EnvironmentWithOptions))GetProcAddress(module,"CreateCoreWebView2EnvironmentWithOptions"):nullptr;
@@ -1319,10 +1362,18 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
   listener.window=desk.h;
 
-  if(FirstPet::fresh(data)){
+  bool reused=false;
+  if(FirstPet::fresh(data,freshFallback,reused)){
    firstPet.waiting=true;
-   SetTimer(desk.h,FirstPose,450,nullptr);
+   // Show the live, click-through pet before the first runtime call.
+   // The loader itself can block the calling thread on a cold machine.
+   firstPet.follow();
+   if(firstPet.window){
+    launch.mark(L"Cat.Start.pose");
+    SetTimer(desk.h,PoseDeadline,20000,nullptr);
+   }else SetTimer(desk.h,FirstPose,450,nullptr);
   }
+  if(reused)launch.mark(L"Cat.Start.reused");
   desktopOrder.start();
   volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,50,nullptr);
  }else SetTimer(desk.h,3,60000,nullptr);
@@ -1347,6 +1398,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
  bootEnv.done=bootView.done=true;
+ dropSpare();
  finishFirstPose();
  desktopOrder.stop();
  arrow.stop();

@@ -92,7 +92,7 @@ function Await-Test([scriptblock]$Check, [string]$Description) {
 }
 $env:CAT_STARTUP_TIMINGS='1'
 function Write-StartupTrace($Window,[string]$Launch) {
-  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','pose','script','active','paint','handoff','home','retry') {
+  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','pose','script','active','paint','handoff','home','retry','rescue','reused') {
     $value=[CatShellTest]::GetProp($Window,"Cat.Start.$name").ToInt64()
     if ($value) { "$name=$($value-1)" }
   }
@@ -106,7 +106,7 @@ function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) 
   $created = $null
   $probe = -1
   $followed = $false
-  $exercise = $Launch -in 'cold','lost-reply'
+  $exercise = $Launch -in 'cold','lost-reply','fresh-failover'
   foreach ($step in 1..80) {
     if ($Process.HasExited) { throw "$Launch Cat exited before display ($($Process.ExitCode))" }
     $h = [CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
@@ -126,7 +126,7 @@ function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) 
       if ([CatShellTest]::IsWindowVisible($h) -and [CatShellTest]::GetProp($h,'Cat.Start.paint') -ne [IntPtr]::Zero) {
         if ([CatShellTest]::GetProp($h,'Cat.Start.pose') -ne [IntPtr]::Zero) {
           Await-Test { [CatShellTest]::GetProp($h,'Cat.Start.handoff') -ne [IntPtr]::Zero } 'first pose handoff'
-          if ($Launch -eq 'restart') {throw 'Replaced existing pet with first-launch pose'}
+          if ($Launch -in 'restart','reused') {throw 'Replaced existing pet with first-launch pose'}
           if ([CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Static','Cat First Pose'))) {throw 'Duplicate startup pet'}
         }
         Write-StartupTrace $h $Launch
@@ -256,6 +256,30 @@ try {
   Write-Output "PASS missing first controller reply, retry at $retried ms, paint at $recovered ms, file and folder clicks"
   Start-Process $testExe -ArgumentList '--quit' -Wait
   if (!$p.WaitForExit(8000)) {throw 'Stalled boot fixture quit failed'}
+  # Use the separate fault fixture with a new local profile, then prove
+  # a restart uses the winning profile, without relying on a second rescue.
+  $env:WEBVIEW2_USER_DATA_FOLDER=$null
+  $env:CAT_BOOT_TEST_FOLDER=Join-Path $env:RUNNER_TEMP "CatFailover-$token"
+  $p=Start-Process $testExe -ArgumentList '--tray' -PassThru
+  Wait-CatOverlay $p 'fresh-failover'
+  $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+  $rescued=[CatShellTest]::GetProp($overlay,'Cat.Start.rescue').ToInt64()-1
+  $recovered=[CatShellTest]::GetProp($overlay,'Cat.Start.paint').ToInt64()-1
+  if ($rescued -lt 5900 -or $recovered -lt $rescued -or $recovered -ge 12000) {throw 'Cold profile rescue failed'}
+  Test-Item $fileName 1 $overlay
+  Test-Item $folderName 1 $overlay
+  Start-Process $testExe -ArgumentList '--quit' -Wait
+  if (!$p.WaitForExit(8000)) {throw 'Rescue fixture quit failed'}
+  if (!(Test-Path -LiteralPath (Join-Path $env:CAT_BOOT_TEST_FOLDER 'Startup\Cat.active'))) {throw 'Missing selected profile'}
+  $env:CAT_TEST_RESTART='1'
+  $p=Start-Process $testExe -ArgumentList '--tray' -PassThru
+  Wait-CatOverlay $p 'reused'
+  $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+  if ([CatShellTest]::GetProp($overlay,'Cat.Start.reused') -eq [IntPtr]::Zero -or
+      [CatShellTest]::GetProp($overlay,'Cat.Start.retry') -ne [IntPtr]::Zero) {throw 'Selected profile not reused'}
+  Start-Process $testExe -ArgumentList '--quit' -Wait
+  if (!$p.WaitForExit(8000)) {throw 'Restart fixture quit failed'}
+  Write-Output 'PASS independent first-run controller, click-through and reuse after restart'
 } catch {
   if ($p -and !$p.HasExited) {
     $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)"

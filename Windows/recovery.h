@@ -36,9 +36,9 @@ struct BootPhase {
  unsigned requested=0,outstanding=0;
  uint64_t due=0;
  bool done=false;
- bool start(uint64_t now){
+ bool start(uint64_t now,unsigned wait=9000){
   if(done||requested>=2)return false;
-  ++requested;++outstanding;due=now+9000;
+  ++requested;++outstanding;due=now+wait;
   return true;
  }
  bool complete(bool success,uint64_t now){
