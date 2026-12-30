@@ -390,6 +390,7 @@
         // A close desktop pet has only a small extra leash. Keep the rig's
         // reach, the chase preset, and the raw gesture samples unchanged.
         const close = window.muciDesktop && !chase;
+        window.muciCloseFollow = close;
         T.tow = (close ? .008 : defaults.tow) * lag / speed;
         T.towMax = close ? 8 * lag : defaults.towMax + (distance - 9) + (chase ? 30 : 0);
         T.back = defaults.back * speed;

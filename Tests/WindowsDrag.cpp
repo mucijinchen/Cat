@@ -132,7 +132,11 @@ static bool sweep(double duration,int dir,bool drag){
   if(f.hash==prev.hash)continue;
   double gap=f.time-prev.time,dx=(f.x-prev.x)*dir;
   if(dx>20+1.8*gap*(W-250)/duration)jumps++;
-  if(dx < -8)reversals++;
+  if(dx < -8){
+   printf("Reverse during %s at %.1fms: center %.1f -> %.1f, target %.1f, dt %.1fms, silhouette %d -> %d\n",
+          drag?"drag":"move",f.time-t,prev.x,f.x,target,gap,prev.count,f.count);
+   reversals++;
+  }
   peak=std::max(peak,std::abs(dx));maxGap=std::max(maxGap,gap);
   travel=(f.x-first)*dir;changes++;gaps.push_back(gap);prev=f;
  }

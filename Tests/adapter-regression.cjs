@@ -39,9 +39,9 @@ function page(play = false, dpr = 2) {
     w.muciPlay.configure('black', .64, {joints:true,targets:true,path:true}, {audio:false})
     w.muciPlay.place(300,200,true)
   } else w.desktopOptions({audio:false})
-  function step(n=1) {
+  function step(n=1,hz=60) {
     while (n--) {
-      time += 1000/60
+      time += 1000/hz
       const jobs=[...raf.values()]
       raf.clear()
       for(const f of jobs) f(time)
@@ -54,6 +54,28 @@ function page(play = false, dpr = 2) {
   }
   return {run, w, main, appended, messages, point, step, jobs:()=>raf.size, resize:(event)=>{for(const f of listeners.resize||[]) f(event)}}
 }
+test('贴近光标转身时不随前爪向反方向倒退',()=>{
+  for(const hz of [60,64,120,240,360]){
+    const p=page(false,1), scale=.64
+    p.w.muciScale=scale
+    p.run('const paint=paintCat;paintCat=p=>{paint(p);window.center=p.x}')
+    const move=x=>p.w.input(x,290,'black',scale,'',0,0)
+    move(600);p.step(hz,hz)
+    for(const dir of [1,-1]){
+      const start=dir===1?125:675
+      move(start);p.step(Math.round(hz*1.3),hz)
+      let farthest=-Infinity
+      for(let i=1;i<=hz;i++){
+        move(start+dir*Math.floor(550*i/(hz*2.6)))
+        p.step(1,hz)
+        const x=dir*p.w.center
+        farthest=Math.max(farthest,x)
+        assert.ok(farthest-x<=2, hz+'Hz direction '+dir+' retreated '+(farthest-x))
+      }
+      assert.ok(farthest-start*dir>150, 'did not resume forward travel')
+    }
+  }
+})
 test('快速大幅折返保持跟随，保留猛摇和轻抚的判断',()=>{
   for(const play of [false,true]){
     const p=page(play)

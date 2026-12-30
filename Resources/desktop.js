@@ -451,10 +451,47 @@ function clearSleepMarks() {
     if (sleepAnchor) muciPostStatus('sleep off');
     sleepAnchor = null;
 }
+// As a paw swings past the pointer, the rig can step backwards even on
+// a straight stroke. Let it turn in place until the unmodified pose catches
+// up. Shift only the final projection, never the input, gait or grip.
+let pivot;
+function alignTurn(p) {
+    if (!window.muciCloseFollow || held || p.grip?.g>0 ||
+        (p.state !== 'walk' && p.state !== 'run')) {
+        pivot = null;
+        return;
+    }
+    const old = pivot;
+    const {x,y} = p.hotspot;
+    pivot = {x,y,t:last,scale:p.scale,cx:p.x,cy:p.y,ax:0,ay:0};
+    if (!old || old.scale!==p.scale || last-old.t>80) return;
+    const dx=x-old.x, dy=y-old.y;
+    // A fast display can present several frames per input sample. Keep
+    // the stroke direction through those frames, then settle at rest.
+    const stroke = dx || dy ? {dx,dy,time:last} : old.stroke;
+    pivot.stroke = stroke;
+    const length = stroke && Math.hypot(stroke.dx,stroke.dy);
+    let ax=0, ay=0;
+    if (length>0 && last-stroke.time<=24) {
+        const retreat=((old.cx-p.x)*stroke.dx+(old.cy-p.y)*stroke.dy)/length;
+        const offset=Math.min(28*p.scale,Math.max(0,retreat));
+        ax=stroke.dx*offset/length;
+        ay=stroke.dy*offset/length;
+    } else {
+        const ease=Math.exp(-Math.max(0,last-old.t)/48);
+        ax=old.ax*ease; ay=old.ay*ease;
+    }
+    pivot.ax=ax; pivot.ay=ay;
+    pivot.cx+=ax; pivot.cy+=ay;
+    // Keep the native bitmap on its device pixel grid, including at 125%.
+    p.x+=Math.round(ax*ratio)/ratio;
+    p.y+=Math.round(ay*ratio)/ratio;
+}
 function paintCat(p) {
     const ox=p.x-p.hotspot.x, oy=p.y-p.hotspot.y;
     const back = Math.min(.4,12*p.scale/(Math.hypot(ox,oy)||1))*(1-(p.grip?.g||0));
     p.x += ox*back; p.y += oy*back;
+    if (window.muciDesktop) alignTurn(p);
     window.muciPlay?.align?.(p);
     // Project to whole device pixels using the DMG overlay camera.
     const k=Math.max(p.scale,scaleGoal)*ratio;
@@ -636,6 +673,7 @@ function input(x,y,coat,scale,action,dx,dy) {
     }
 }
 function stopCat(keepBusy=false) {
+    pivot=null;
     clearSleepMarks();
     nativeTailUntil = -Infinity;
     spinClock = null;
