@@ -3,6 +3,14 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#include <dwmapi.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+#ifdef _MSC_VER
+#pragma comment(lib,"d3d11.lib")
+#pragma comment(lib,"dwmapi.lib")
+#endif
 #include <cstdio>
 #include <vector>
 #include <cmath>
@@ -288,6 +296,75 @@ static bool checkStack(const char* name,bool pinned,bool full){
  fflush(stdout);
  return ok&&frames.size()>=3&&!blank&&clicks&&front&&stable&&kept&&delay<1000./30;
 }
+// The GDI read can straddle a change in z-order. Where the runner
+// exposes an output, independently check actual desktop updates using
+// their presentation times, without reading back pixels outside the
+// white board. No images or pixel buffers leave this test process.
+struct Presented { double when;unsigned pixels, accumulated; };
+struct OutputTrace {
+ std::atomic<bool> ready{false};
+ std::vector<Presented> samples;
+ HRESULT status=E_FAIL;
+ bool available=false;
+} trace;
+static HRESULT traceOutput(){
+ using Microsoft::WRL::ComPtr;
+ ComPtr<ID3D11Device> device;
+ ComPtr<ID3D11DeviceContext> context;
+ HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,
+     D3D11_SDK_VERSION,&device,nullptr,&context);
+ if(FAILED(hr))return hr;
+ ComPtr<IDXGIDevice> dx;
+ ComPtr<IDXGIAdapter> adapter;
+ ComPtr<IDXGIOutput> output;
+ ComPtr<IDXGIOutput1> source;
+ if(FAILED(hr=device.As(&dx))||FAILED(hr=dx->GetAdapter(&adapter))||
+    FAILED(hr=adapter->EnumOutputs(0,&output))||FAILED(hr=output.As(&source)))return hr;
+ DXGI_OUTPUT_DESC screen{};
+ if(FAILED(hr=output->GetDesc(&screen)))return hr;
+ const auto r=screen.DesktopCoordinates;
+ if(screen.Rotation!=DXGI_MODE_ROTATION_IDENTITY||origin.x<r.left||origin.y<r.top||
+    origin.x+W>r.right||origin.y+H>r.bottom)return DXGI_ERROR_UNSUPPORTED;
+ const UINT x=UINT(origin.x-r.left),y=UINT(origin.y-r.top);
+ const D3D11_BOX box{x,y,0,x+W,y+H,1};
+ ComPtr<IDXGIOutputDuplication> stream;
+ if(FAILED(hr=source->DuplicateOutput(device.Get(),&stream)))return hr;
+ D3D11_TEXTURE2D_DESC desc{};
+ desc.Width=W;desc.Height=H;desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
+ desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+ ComPtr<ID3D11Texture2D> boardPixels;
+ if(FAILED(hr=device->CreateTexture2D(&desc,nullptr,&boardPixels)))return hr;
+ LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);
+ trace.available=true;trace.ready=true;
+ while(active){
+  DXGI_OUTDUPL_FRAME_INFO info{};
+  ComPtr<IDXGIResource> resource;
+  hr=stream->AcquireNextFrame(50,&info,&resource);
+  if(hr==DXGI_ERROR_WAIT_TIMEOUT)continue;
+  if(FAILED(hr))return hr;
+  if(info.LastPresentTime.QuadPart){
+   if(!ours(0,0)||!ours(W-1,H-1)||!ours(W/2,H/2)){stream->ReleaseFrame();return E_ABORT;}
+   ComPtr<ID3D11Texture2D> frame;
+   if(FAILED(hr=resource.As(&frame))){stream->ReleaseFrame();return hr;}
+   context->CopySubresourceRegion(boardPixels.Get(),0,0,0,0,frame.Get(),0,&box);
+   D3D11_MAPPED_SUBRESOURCE map{};
+   if(FAILED(hr=context->Map(boardPixels.Get(),0,D3D11_MAP_READ,0,&map))){stream->ReleaseFrame();return hr;}
+   unsigned count=0;
+   for(int row=0;row<H;++row){
+    const auto data=static_cast<const BYTE*>(map.pData)+row*map.RowPitch;
+    for(int j=0;j<4*W;j+=4)if(data[j]<75&&data[j+1]<75&&data[j+2]<75)++count;
+   }
+   context->Unmap(boardPixels.Get(),0);
+   trace.samples.push_back({1000.*info.LastPresentTime.QuadPart/freq.QuadPart,count,info.AccumulatedFrames});
+  }
+  if(FAILED(hr=stream->ReleaseFrame()))return hr;
+ }
+ return S_OK;
+}
+static DWORD WINAPI watchOutput(void*){
+ trace.status=traceOutput();trace.ready=true;
+ return 0;
+}
 // The original stack checks sample pixels only after recovery. Keep those
 // checks, and also watch the board continuously before, during and after
 // independent promotions while the foreground and pointer stay unchanged.
@@ -302,6 +379,10 @@ static bool observePromotions(){
  frames.clear();active=true;ok=true;
  HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
  if(!observer){active=false;return false;}
+ HANDLE output=CreateThread(nullptr,0,watchOutput,nullptr,0,nullptr);
+ if(!output){active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);return false;}
+ const double warm=ms();
+ while(!trace.ready&&ms()-warm<3000)pump(5);
  pump(200);
  struct Moment {double request,returned,recovered;bool overtook;};
  std::vector<Moment> moments;
@@ -322,11 +403,29 @@ static bool observePromotions(){
   }
   const double recovered=ms();
   moments.push_back({request,returned,recovered,overtook});
+  // Record compositor timing after measuring recovery. This also works on
+  // some virtual displays that do not support duplicating a DXGI output.
+  DWM_TIMING_INFO timing{};timing.cbSize=sizeof(timing);
+  LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);
+  if(SUCCEEDED(DwmGetCompositionTimingInfo(nullptr,&timing))){
+   printf("Clock %d compose=%+.3fms vblank=%+.3fms refresh=%.3fms\n",i+1,
+          timing.qpcCompose*1000./freq.QuadPart-request,timing.qpcVBlank*1000./freq.QuadPart-request,
+          timing.qpcRefreshPeriod*1000./freq.QuadPart);
+  }
   if(!inFront(overlay,board)||!ours(W/2,H/2)||GetForegroundWindow()!=board||
      !(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)){ok=false;break;}
   pump(176);
  }
  active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
+ WaitForSingleObject(output,INFINITE);CloseHandle(output);
+ int displayedGaps=0,skipped=0;
+ for(const auto& p:trace.samples){
+  if(p.pixels<100)++displayedGaps;
+  if(p.accumulated>1)skipped+=p.accumulated-1;
+ }
+ printf("Output DXGI available=%d status=%08lx frames=%zu blank=%d skipped=%d\n",
+        trace.available,(unsigned long)trace.status,trace.samples.size(),displayedGaps,skipped);
+ const bool presentationOK=!trace.available||(SUCCEEDED(trace.status)&&!trace.samples.empty()&&!displayedGaps);
  int blank=0,taken=0,covered=0;
  std::vector<double> delays;
  for(const auto& f:frames)if(f.count<100)++blank;
@@ -342,6 +441,8 @@ static bool observePromotions(){
     ++missing;
     printf("Promotion gap captureStart=%+.2fms captureEnd=%+.2fms pixels=%d lostOrder=%d\n",
            f.started-m.request,f.time-m.request,f.count,f.missedFront);
+    for(const auto& p:trace.samples)if(p.when>=f.started-25&&p.when<=f.time+25)
+     printf("Output at %+.2fms pixels=%u accumulated=%u\n",p.when-m.request,p.pixels,p.accumulated);
    }
   }
   if(pre&&post)++covered;
@@ -355,7 +456,7 @@ static bool observePromotions(){
  printf("Promotion summary count=%zu taken=%d median=%.2fms max=%.2fms samples=%zu bracketed=%d blank=%d bounds=%d\n",
      delays.size(),taken,delays[delays.size()/2],delays.back(),frames.size(),covered,blank,stable);
  fflush(stdout);
- return ok&&delays.size()==16&&covered==16&&stable&&!blank&&delays.back()<1000./30;
+ return presentationOK&&ok&&delays.size()==16&&covered==16&&stable&&!blank&&delays.back()<1000./30;
 }
 int main(int argc,char** argv){
  char runner[48]{},ci[16]{};
