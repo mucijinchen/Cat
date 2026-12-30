@@ -390,7 +390,7 @@ $('mockVolume').oninput=e=>{
 $('reset').onclick=()=>{
  resumePlay();mock(defaultDemoVolume);$('fileInfo').hidden=true;
  if(fileToy.style)fileToy.style.left=fileToy.style.top='';
- message({reset:true});
+ panelMessage({rewind:true});message({reset:true});
 };
 $('defaults').onclick=()=>send('defaults');
 $('purrPreview').onclick=()=>send('purr');

@@ -53,6 +53,10 @@ public static class CatShellTest {
  [DllImport(lib,CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int cap);
  [DllImport(lib)] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
  [DllImport(lib)] public static extern bool ShowWindow(IntPtr h,int mode);
+ [DllImport(lib)] static extern bool GetWindowRect(IntPtr h, out Bounds rect);
+ [DllImport(lib)] static extern int GetWindowLong(IntPtr h,int id);
+ [DllImport(lib)] static extern IntPtr GetWindow(IntPtr h,int cmd);
+ [StructLayout(LayoutKind.Sequential)] struct Bounds {public int left,top,right,bottom;}
  public static void Click(IntPtr list,int x,int y,int count) {
   IntPtr hit=WindowFromPoint(Point(x,y));
   if(list==IntPtr.Zero||hit!=list){
@@ -63,6 +67,10 @@ public static class CatShellTest {
    GetClassName(root,rootName,rootName.Capacity);
    int pid;GetWindowThreadProcessId(root,out pid);
    string kind=root==FindWindow("Cat.Win32.Desktop","Cat Overlay")?"Cat overlay":root==FindWindow("Cat.Win32.Desktop","Cat")?"Cat panel":System.Diagnostics.Process.GetProcessById(pid).ProcessName;
+   Bounds r;GetWindowRect(root,out r);
+   var owner=GetWindow(root,4);var ownerName=new System.Text.StringBuilder(128);
+   GetClassName(owner,ownerName,ownerName.Capacity);
+   Console.WriteLine("Cover: "+kind+", owner="+ownerName+", root="+rootName+" style="+GetWindowLong(root,-16).ToString("X")+" extended="+GetWindowLong(root,-20).ToString("X")+" bounds="+r.left+","+r.top+","+r.right+","+r.bottom);
    throw new Exception("Desktop item covered by "+name+" from "+kind+" ("+rootName+") at "+x+","+y);
   }
   for(int i=0;i<count;i++){

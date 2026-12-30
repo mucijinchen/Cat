@@ -92,6 +92,7 @@
    if(m.layout)muciClassic.layout(m.layout.showSide,300,m.layout.closeUp);
    if(m.animals)models=m.animals;
    if(m.actions)actions=m.actions;
+   if(m.rewind)muciClassic.rewind();
    if(m.state&&models){
      muciClassic.configure({...m.state,actions},models,notify);
      if(first)post({mounted:true});

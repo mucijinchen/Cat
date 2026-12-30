@@ -23,7 +23,7 @@ jobs:
       - name: Recheck released Windows desktop behavior
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        shell: powershell
+        shell: pwsh
         run: |
           $edge = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
           if (!(Test-Path "$edge\*\msedgewebview2.exe")) {
@@ -119,6 +119,14 @@ jobs:
             Start-Process $setup -ArgumentList '/silent','/install' -Wait
           }
           Expand-Archive -LiteralPath dist/Cat-Windows-x64.zip -DestinationPath unpacked
+      - name: Exercise file and folder icons on the Explorer desktop
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./Windows/desktop-click-test.ps1 unpacked/Cat/Cat.exe
+      - name: Check interactive home and desktop in WebView2
+        shell: pwsh
+        run: |
           $version = (Get-Item unpacked/Cat/Cat.exe).VersionInfo.ProductVersion
           if (!(Select-String -LiteralPath unpacked/Cat/web/model.js -SimpleMatch ('window.CatVersion="' + $version + '";'))) { throw 'Native and UI versions do not match' }
           if (Test-Path unpacked/Cat/StallTest.exe) { throw 'Test-only binary in release' }
@@ -159,11 +167,6 @@ jobs:
             }
             Write-Output "PASS embedded studio icon ($case)"
           }
-      - name: Exercise file and folder icons on the Explorer desktop
-        shell: pwsh
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: ./Windows/desktop-click-test.ps1 unpacked/Cat/Cat.exe
       - name: Verify background clicks, independent quit and hung pump recovery
         shell: pwsh
         run: |

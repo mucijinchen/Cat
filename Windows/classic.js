@@ -2,7 +2,7 @@
 // desktop controller. Only the stage responds to pointer tracking.
 (() => {
     'use strict';
-    const api = window.muciClassic = {configure,suspend,layout,playback};
+    const api = window.muciClassic = {configure,suspend,layout,playback,rewind:()=>pageTo(0,false)};
     const initial = {action:-1,elapsed:0,playing:false,rate:1,direction:5,joints:false,endHold:0};
     let clock=initial, origin=0;
     const $ = id=>document.getElementById(id);
