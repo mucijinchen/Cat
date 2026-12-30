@@ -12,7 +12,7 @@ function block(key,value,...kids){
  const record=join(align(join(words(0,b.length/(text?2:1),Number(text||!value)),wide(key))),b,...kids.map(align));
  record.writeUInt16LE(record.length);return record;
 }
-export function resources(png,version){
+export function resources(png,version,pose){
  // The native .res and the update checker must advertise the same release.
  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('Invalid release version');
  const parts=version.split('.').map(Number);
@@ -24,5 +24,5 @@ export function resources(png,version){
  const versionBlock=block('VS_VERSION_INFO',fixed,
   block('StringFileInfo',null,block('040904B0',null,...Object.entries(fields).map(([k,v])=>block(k,v)))),
   block('VarFileInfo',null,block('Translation',words(1033,1200))));
- return join(resource(0,0,Buffer.alloc(0)),resource(3,1,png),resource(14,1,icon),resource(16,1,versionBlock));
+ return join(resource(0,0,Buffer.alloc(0)),resource(3,1,png),resource(14,1,icon),resource(16,1,versionBlock),resource(10,2,pose));
 }

@@ -1,4 +1,5 @@
 #include "startup.h"
+#include "recovery.h"
 #include <assert.h>
 #include <stdio.h>
 using E=LoginEntry;
@@ -23,6 +24,19 @@ struct FakeRegistry {
  }
 };
 int main(){
+ bool errors[]={false,true};
+ for(bool failFirst:errors){
+  BootPhase p;
+  assert(p.start(100)&&p.due==9100);
+  if(failFirst)assert(!p.complete(false,120)&&p.due==470);
+  assert(p.start(p.due)&&!p.start(22000));
+  assert(p.complete(true,12000)&&!p.complete(true,12001));
+  assert(!p.start(40000)&&p.done);
+ }
+ BootPhase slow;
+ assert(slow.start(0)&&slow.start(9000)&&!slow.complete(false,9050));
+ assert(slow.outstanding==1&&slow.due==18000&&slow.complete(true,9100));
+ puts("PASS bounded startup retry, initial failure and late controller result");
  FakeRegistry r{E::Missing,E::Foreign};
  assert(startup(r,1)==S::On&&r.old==E::Foreign&&r.writes==1);
  assert(startup(r,0)==S::Off&&r.old==E::Foreign&&r.writes==2);

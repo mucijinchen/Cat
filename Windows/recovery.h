@@ -4,7 +4,7 @@
 // Timer numbers are per HWND. Keep Explorer recovery and WebView probes
 // independent of page reloads, even when all four are pending.
 enum ViewTimer : unsigned {
- TrayRetry=7, ProbeTimeout=8, RetryView=9, ReadyTimeout=10
+ TrayRetry=7, ProbeTimeout=8, RetryView=9, ReadyTimeout=10, FirstPose=11, BootDeadline=12, PoseDeadline=13
 };
 struct PageRecovery {
  bool pending=false,recreate=false;
@@ -26,5 +26,26 @@ struct PageRecovery {
   if(attempts++)recreate=true;
   pending=false;
   return true;
+ }
+};
+
+// The page watchdog starts at Navigate. Also bound both asynchronous
+// operations *before* Navigate. A slow original may still win the race.
+// Never discard its success, install two controllers or start a retry loop.
+struct BootPhase {
+ unsigned requested=0,outstanding=0;
+ uint64_t due=0;
+ bool done=false;
+ bool start(uint64_t now){
+  if(done||requested>=2)return false;
+  ++requested;++outstanding;due=now+9000;
+  return true;
+ }
+ bool complete(bool success,uint64_t now){
+  if(done||!outstanding)return false;
+  --outstanding;
+  if(success){done=true;return true;}
+  if(!outstanding)due=now+350;
+  return false;
  }
 };

@@ -37,6 +37,7 @@
  },true);
  window.webkit={messageHandlers:{status:{postMessage(msg){
    if(msg.startsWith('error:')){console.error(msg);fail()}
+   if(msg==='drawn'&&window.CatModels)window.catHost?.send('desktopPaint');
    if(msg.startsWith('fps '))window.catHost?.send('fps',msg);
    if(msg.startsWith('play ')){
      const data=JSON.parse(msg.slice(5));

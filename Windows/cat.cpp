@@ -19,6 +19,7 @@
 #include "startup.h"
 #include "guard.h"
 #include "recovery.h"
+#include "first-pet.h"
 #include "pcm.h"
 WaveChannel channels[2];
 bool owner[2];
@@ -94,6 +95,8 @@ void sample(PCWSTR action=L"",int dx=0,int dy=0);
 // Opt-in cold-start diagnostics. Publish only elapsed milliseconds on our
 // own HWND, never paths, settings or input. No I/O or per-frame polling.
 struct StartupTrace {
+ PCWSTR keys[16]{};
+ unsigned used{};
  LARGE_INTEGER start{},freq{};
  void begin(){
   WCHAR value[2]{};
@@ -102,11 +105,21 @@ struct StartupTrace {
   }
  }
  void mark(PCWSTR key){
-  if(!freq.QuadPart||GetPropW(desk.h,key))return;
+  if(!freq.QuadPart||used>=ARRAYSIZE(keys)||GetPropW(desk.h,key))return;
   LARGE_INTEGER now;QueryPerformanceCounter(&now);
-  SetPropW(desk.h,key,reinterpret_cast<HANDLE>(1+(now.QuadPart-start.QuadPart)*1000/freq.QuadPart));
+  if(SetPropW(desk.h,key,reinterpret_cast<HANDLE>(1+(now.QuadPart-start.QuadPart)*1000/freq.QuadPart)))keys[used++]=key;
+ }
+ void clear(){
+  while(used)RemovePropW(desk.h,keys[--used]);
  }
 } launch;
+FirstPet firstPet;
+void finishFirstPose(){
+ KillTimer(desk.h,FirstPose);
+ KillTimer(desk.h,PoseDeadline);
+ if(firstPet.window)launch.mark(L"Cat.Start.handoff");
+ firstPet.finish();
+}
 void report(PCWSTR text){
  if(!testing)return;
  FILE* f=_wfopen(L"selfcheck.txt",L"a");
@@ -578,6 +591,7 @@ void sessionChanged(){
  locked=blocked;
  previous.x=LONG_MIN;monitor=nullptr;gate.reset(GetTickCount64(),false);
  if(locked){
+  finishFirstPose();
   if(menuOpen)EndMenu();
   setActive(false);
   for(auto& channel:channels)channel.stop();
@@ -602,6 +616,7 @@ void scheduleRepair(View& v,bool recreate){
  v.responsive();v.ready=false;
  KillTimer(v.h,ReadyTimeout);
  if(&v==&desk){
+  finishFirstPose();
   setActive(false);panelVisibility();
   for(auto& channel:channels)channel.stop();
  }else{
@@ -622,6 +637,7 @@ void message(bool main,PCWSTR s){
   report(main?L"Desktop ready":L"Studio ready");
   v.ready=true;KillTimer(v.h,ReadyTimeout);
   refreshDisplay(v,true);
+  if(main&&!testing&&launch.freq.QuadPart)v.send(L"{\"startupProbe\":true}");
   if(!main)pendingTab=true;
   if(testing&&!main&&testDeskDone)ui.send(L"{\"desktopPassed\":true}");
   panelVisibility();
@@ -687,7 +703,11 @@ void message(bool main,PCWSTR s){
   return;
  }
  if(main){
-  if(!lstrcmpW(s,L"sampleCursor")){
+  if(!lstrcmpW(s,L"desktopPaint")){
+   finishFirstPose();
+  }else if(launch.freq.QuadPart&&!lstrcmpW(s,L"firstPaint")){
+   launch.mark(L"Cat.Start.paint");
+  }else if(!lstrcmpW(s,L"sampleCursor")){
    if(!mouseOK&&!testing)sample();
   }else if(!wcsncmp(s,L"sync:",5)){
    ui.send(s+5);
@@ -703,7 +723,8 @@ void message(bool main,PCWSTR s){
    for(unsigned i=0;i<ARRAYSIZE(coats);i++)if(!lstrcmpW(coats[i],s+11))coat=i;
    if(!enabled||paused)for(auto& channel:channels)channel.stop();
    setActive(on);
-   if(active)launch.mark(L"Cat.Start.active");
+   if(!on)finishFirstPose();
+   else launch.mark(L"Cat.Start.active");
   }else if(!lstrcmpW(s,L"cursor:true")&&!testing&&active&&!locked&&!paused){
    arrow.deadline=GetTickCount64()+600;
    sampleBusy();
@@ -868,19 +889,70 @@ Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRE
   CHECK(cc->put_RootVisualTarget(root));CHECK(comp->Commit());
   auto result=attach(desk,c);c->Release();return result;
  });
+// A late WebView callback after the new instance succeeded is not a
+// renderer crash. The COM callback owns the unused handle until it returns.
+BootPhase bootEnv,bootView;
+decltype(&CreateCoreWebView2EnvironmentWithOptions) createEnvironment{};
+void bootFailed(BootPhase& phase){
+ phase.complete(false,GetTickCount64());
+ if(!phase.outstanding)SetTimer(desk.h,BootDeadline,350,nullptr);
+}
+Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*> firstController(
+ [](HRESULT hr,ICoreWebView2CompositionController* cc)->HRESULT{
+  if(bootView.done)return S_OK;
+  if(FAILED(hr)||!cc){bootFailed(bootView);return S_OK;}
+  if(!bootView.complete(true,GetTickCount64()))return S_OK;
+  KillTimer(desk.h,BootDeadline);
+  return desktopReady.Invoke(hr,cc);
+ });
+void requestFirstController(){
+ ICoreWebView2Environment3* e3=nullptr;
+ if(!bootView.start(GetTickCount64()))return;
+ SetTimer(desk.h,BootDeadline,9000,nullptr);
+ HRESULT hr=env->QueryInterface(IID_PPV_ARGS(&e3));
+ if(SUCCEEDED(hr)){
+  hr=e3->CreateCoreWebView2CompositionController(desk.h,&firstController);
+  e3->Release();
+ }
+ if(FAILED(hr)&&!bootView.done)bootFailed(bootView);
+}
 Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*> environmentReady(
  [](HRESULT hr,ICoreWebView2Environment* e)->HRESULT{
-  CHECK(hr);
+  if(bootEnv.done)return S_OK;
+  if(FAILED(hr)||!e){bootFailed(bootEnv);return S_OK;}
+  if(!bootEnv.complete(true,GetTickCount64()))return S_OK;
   launch.mark(L"Cat.Start.environment");
   env=e;env->AddRef();
-  ICoreWebView2Environment3* e3=nullptr;
-  CHECK(e->QueryInterface(IID_PPV_ARGS(&e3)));
   CHECK(DCompositionCreateDevice(nullptr,IID_PPV_ARGS(&comp)));
   CHECK(comp->CreateTargetForHwnd(desk.h,TRUE,&target));
   CHECK(comp->CreateVisual(&root));CHECK(target->SetRoot(root));
-  CHECK(e3->CreateCoreWebView2CompositionController(desk.h,&desktopReady));
-  e3->Release();return S_OK;
+  requestFirstController();
+  return S_OK;
  });
+HRESULT requestEnvironment(){
+ if(!bootEnv.start(GetTickCount64()))return E_FAIL;
+ SetTimer(desk.h,BootDeadline,9000,nullptr);
+ return createEnvironment(nullptr,data,nullptr,&environmentReady);
+}
+void checkBoot(){
+ KillTimer(desk.h,BootDeadline);
+ BootPhase& phase=bootEnv.done?bootView:bootEnv;
+ if(phase.done)return;
+ const auto now=GetTickCount64();
+ if(locked||now<phase.due){
+  SetTimer(desk.h,BootDeadline,locked?1000:UINT(phase.due-now),nullptr);
+  return;
+ }
+ if(!testing&&phase.requested==1){
+  launch.mark(L"Cat.Start.retry");
+  if(bootEnv.done)requestFirstController();
+  else if(FAILED(requestEnvironment()))bootFailed(bootEnv);
+  return;
+ }
+ phase.done=true;
+ finishFirstPose();
+ fail(L"WebView2 启动失败，请重新打开 Cat 或修复 WebView2 运行时",HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+}
 void repair(View& v,bool manual=false){
  KillTimer(v.h,RetryView);
  if(!v.recovery.pending)return;
@@ -1000,7 +1072,12 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case VOL_CHANGED:
   if(!pendingVolume)pendingVolume=SetTimer(h,6,26,nullptr)!=0;
   return 0;
- case WM_INPUT:if(main&&!testing&&active)raw(l);break;
+ case WM_INPUT:
+  if(main&&!testing){
+   if(active)raw(l);
+   else if(firstPet.window&&!locked)firstPet.follow();
+  }
+  break;
  case WM_WTSSESSION_CHANGE:
   if(main&&(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK)){
    sessionLocked=w==WTS_SESSION_LOCK;sessionChanged();
@@ -1027,8 +1104,22 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    return 0;
   }
   if(!main)break;
+  if(w==BootDeadline){checkBoot();return 0;}
+  if(w==FirstPose){
+   KillTimer(h,FirstPose);
+   if(firstPet.waiting&&!locked&&!desk.ready&&!desk.recovery.pending){
+    firstPet.follow();
+    if(firstPet.window){
+     launch.mark(L"Cat.Start.pose");
+     SetTimer(h,PoseDeadline,20000,nullptr);
+    }
+   }
+   return 0;
+  }
+  if(w==PoseDeadline){finishFirstPose();return 0;}
   if(w==TrayRetry&&!trayPresent)updateIcon(true);
   if(w==1&&!testing){
+   if(firstPet.window&&!locked)firstPet.follow();
    if(leftButton.down){
     const int button=GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
     if(leftButton.missingUp(GetAsyncKeyState(button)<0,GetTickCount64())){
@@ -1186,8 +1277,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  CreateDirectoryW(data,nullptr);PathAppendW(data,L"WebView2");
  SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",L"--autoplay-policy=no-user-gesture-required");
  auto module=LoadLibraryExW(loader,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
- auto create=module?(decltype(&CreateCoreWebView2EnvironmentWithOptions))GetProcAddress(module,"CreateCoreWebView2EnvironmentWithOptions"):nullptr;
- if(!create){fail(L"请完整解压 Cat，缺少 WebView2Loader.dll",E_FAIL);return 1;}
+ createEnvironment=module?(decltype(&CreateCoreWebView2EnvironmentWithOptions))GetProcAddress(module,"CreateCoreWebView2EnvironmentWithOptions"):nullptr;
+ if(!createEnvironment){fail(L"请完整解压 Cat，缺少 WebView2Loader.dll",E_FAIL);return 1;}
  WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=cls;
  wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
  RegisterClassW(&wc);
@@ -1216,11 +1307,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
   listener.window=desk.h;
 
+  if(FirstPet::fresh(data)){
+   firstPet.waiting=true;
+   SetTimer(desk.h,FirstPose,450,nullptr);
+  }
   desktopOrder.start();
   volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,50,nullptr);
  }else SetTimer(desk.h,3,60000,nullptr);
  launch.mark(L"Cat.Start.request");
- HRESULT hr=create(nullptr,data,nullptr,&environmentReady);
+ HRESULT hr=requestEnvironment();
  launch.mark(L"Cat.Start.queued");
  if(FAILED(hr)){
   if(testing)report(L"FAIL WebView2 Runtime");
@@ -1230,6 +1325,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ bootEnv.done=bootView.done=true;
+ finishFirstPose();
  desktopOrder.stop();
  arrow.stop();
  if(stopSignal)SetEvent(stopSignal);
@@ -1241,6 +1338,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  ui.close();desk.close();
  if(root)root->Release();if(target)target->Release();if(comp)comp->Release();
  if(env)env->Release();unbind();if(devices)devices->Release();
+ launch.clear();
  DestroyWindow(ui.h);DestroyWindow(desk.h);CoUninitialize();CloseHandle(mutex);
  return (int)msg.wParam;
 }

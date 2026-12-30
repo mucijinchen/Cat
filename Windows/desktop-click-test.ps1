@@ -49,6 +49,18 @@ public static class CatShellTest {
  [DllImport(lib)] static extern int GetWindowLong(IntPtr h,int id);
  [DllImport(lib)] static extern IntPtr GetWindow(IntPtr h,int cmd);
  [StructLayout(LayoutKind.Sequential)] struct Bounds {public int left,top,right,bottom;}
+ public static int FirstPoseX(int process) {
+  IntPtr h=FindWindow("Static","Cat First Pose");
+  if(!IsWindowVisible(h))return -1;
+  int pid;Bounds r;
+  GetWindowThreadProcessId(h,out pid);
+  if(pid!=process||!GetWindowRect(h,out r))return -1;
+  const int mask=0x80000|0x20|0x08|0x8000000;
+  bool safe=(GetWindowLong(h,-20)&mask)==mask&&(GetWindowLong(h,-16)&0x8000000)!=0;
+  bool passive=WindowFromPoint(Point((r.left+r.right)/2,(r.top+r.bottom)/2))!=h;
+  if(IsWindowVisible(h)&&(!safe||!passive||r.right<=r.left||r.bottom<=r.top))throw new Exception("Unsafe first pose");
+  return r.left;
+ }
  public static void Click(IntPtr list,int x,int y,int count) {
   IntPtr hit=WindowFromPoint(Point(x,y));
   if(list==IntPtr.Zero||hit!=list){
@@ -80,7 +92,7 @@ function Await-Test([scriptblock]$Check, [string]$Description) {
 }
 $env:CAT_STARTUP_TIMINGS='1'
 function Write-StartupTrace($Window,[string]$Launch) {
-  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','script','active','home') {
+  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','pose','script','active','paint','handoff','home','retry') {
     $value=[CatShellTest]::GetProp($Window,"Cat.Start.$name").ToInt64()
     if ($value) { "$name=$($value-1)" }
   }
@@ -92,20 +104,41 @@ function Write-StartupTrace($Window,[string]$Launch) {
 function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) {
   $clock = [Diagnostics.Stopwatch]::StartNew()
   $created = $null
+  $probe = -1
+  $followed = $false
   foreach ($step in 1..80) {
     if ($Process.HasExited) { throw "$Launch Cat exited before display ($($Process.ExitCode))" }
     $h = [CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
     if ($h -ne [IntPtr]::Zero) {
       if ($null -eq $created) { $created = $clock.ElapsedMilliseconds }
-      if ([CatShellTest]::IsWindowVisible($h)) {
+      if ($Launch -eq 'cold' -and !$followed) {
+        $pos=[CatShellTest]::FirstPoseX($Process.Id)
+        if ($pos -ge 0 -and $probe -lt 0) {
+          $probe=$pos
+          $dest=if ($pos -lt 260) {560} else {120}
+          if (![CatShellTest]::SetCursorPos($dest,300)) {throw 'Startup cursor move failed'}
+        } elseif ($pos -ge 0 -and [Math]::Abs($probe-$pos) -gt 60) {
+          $followed=$true
+          Write-Output "PASS native first pose followed and remained click-through at $($clock.ElapsedMilliseconds) ms"
+        }
+      }
+      if ([CatShellTest]::IsWindowVisible($h) -and [CatShellTest]::GetProp($h,'Cat.Start.paint') -ne [IntPtr]::Zero) {
+        if ([CatShellTest]::GetProp($h,'Cat.Start.pose') -ne [IntPtr]::Zero) {
+          Await-Test { [CatShellTest]::GetProp($h,'Cat.Start.handoff') -ne [IntPtr]::Zero } 'first pose handoff'
+          if ($Launch -eq 'restart') {throw 'Replaced existing pet with first-launch pose'}
+          if ([CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Static','Cat First Pose'))) {throw 'Duplicate startup pet'}
+        }
         Write-StartupTrace $h $Launch
+        if ($Launch -eq 'cold' -and $clock.ElapsedMilliseconds -ge 3000 -and !$followed) {
+          throw 'Cold desktop did not follow during WebView startup'
+        }
         Write-Output "PASS $Launch Cat overlay visible in $($clock.ElapsedMilliseconds) ms, created in $created ms"
         return
       }
     }
     Start-Sleep -Milliseconds 150
   }
-  $stage = if ($null -eq $created) {'host not created'} else {"host created after $created ms, still hidden"}
+  $stage = if ($null -eq $created) {'host not created'} elseif ([CatShellTest]::IsWindowVisible($h)) {"visible but no pet paint"} else {"host created after $created ms, still hidden"}
   if ($h -ne [IntPtr]::Zero) { Write-StartupTrace $h $Launch }
   throw "Timeout live overlay ($Launch, $stage, elapsed $($clock.ElapsedMilliseconds) ms)"
 }

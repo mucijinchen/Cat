@@ -139,6 +139,7 @@ Vendor/Original/lib/pose.js
 Vendor/Original/lib/rabbit.js
 Vendor/Original/lib/rig.js
 Vendor/Original/lib/sounds.js
+Tests/windows-first-frame.cjs
 Windows/README.md
 Windows/audio-test.cjs
 Windows/build-installer.ps1
@@ -150,6 +151,8 @@ Windows/desktop-click-test.ps1
 Windows/desktop-item.cpp
 Windows/desktop-client.js
 Windows/engine-test.cjs
+Windows/first-frame.png
+Windows/first-pet.h
 Windows/guard-test.cpp
 Windows/guard.h
 Windows/host.js

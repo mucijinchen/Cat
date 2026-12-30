@@ -1,4 +1,5 @@
-// Enabled by the isolated --self-check profile only.
+// Self-checks use an isolated profile. CI can also time the first desktop
+// paint of a normal launch without enabling the synthetic input checks.
 (()=>{
  if(!window.chrome?.webview)return;
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -106,6 +107,20 @@
  }
  let started=false,desktopPassed=false;
  chrome.webview.addEventListener('message',async({data:m})=>{
+  if(m.startupProbe&&window.CatModels&&!started){
+    // One read on the disposable desktop, before the first point packet.
+    // Don't report success on merely showing a transparent, empty HWND.
+    const draw=drawYarn;
+    drawYarn=function(p,dt,t){
+      drawYarn=draw;
+      draw(p,dt,t);
+      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      let opaque=0;
+      for(let i=3;i<pixels.length&&opaque<100;i+=4)if(pixels[i]>127)opaque++;
+      if(opaque>=100)chrome.webview.postMessage('firstPaint');
+    };
+    return;
+  }
   if(m.desktopPassed)desktopPassed=true;
   if(started||!(m.hardware?.test||m.state?.test))return;
   started=true;log(window.CatModels?"Desktop state received":"Studio state received");
