@@ -106,12 +106,13 @@ function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) 
   $created = $null
   $probe = -1
   $followed = $false
+  $exercise = $Launch -in 'cold','lost-reply'
   foreach ($step in 1..80) {
     if ($Process.HasExited) { throw "$Launch Cat exited before display ($($Process.ExitCode))" }
     $h = [CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
     if ($h -ne [IntPtr]::Zero) {
       if ($null -eq $created) { $created = $clock.ElapsedMilliseconds }
-      if ($Launch -eq 'cold' -and !$followed) {
+      if ($exercise -and !$followed) {
         $pos=[CatShellTest]::FirstPoseX($Process.Id)
         if ($pos -ge 0 -and $probe -lt 0) {
           $probe=$pos
@@ -129,7 +130,7 @@ function Wait-CatOverlay([System.Diagnostics.Process]$Process, [string]$Launch) 
           if ([CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Static','Cat First Pose'))) {throw 'Duplicate startup pet'}
         }
         Write-StartupTrace $h $Launch
-        if ($Launch -eq 'cold' -and $clock.ElapsedMilliseconds -ge 3000 -and !$followed) {
+        if ($exercise -and $clock.ElapsedMilliseconds -ge 3000 -and !$followed) {
           throw 'Cold desktop did not follow during WebView startup'
         }
         Write-Output "PASS $Launch Cat overlay visible in $($clock.ElapsedMilliseconds) ms, created in $created ms"
@@ -237,6 +238,24 @@ try {
   if (!(Test-Path -LiteralPath $env:WEBVIEW2_USER_DATA_FOLDER)) {throw 'Profile was not isolated'}
   Start-Process $exe -ArgumentList '--quit' -Wait
   if (!$p.WaitForExit(8000)) {throw 'New profile quit failed'}
+  # The diagnostic EXE never enters the portable folder or the installer.
+  # Its first WebView controller request never receives a completion.
+  $fixture=Join-Path $env:RUNNER_TEMP "CatStall-$token"
+  Copy-Item -LiteralPath (Split-Path -Parent $exe) -Destination $fixture -Recurse
+  $testExe=Join-Path $fixture 'Cat.exe'
+  Copy-Item -LiteralPath .build/windows/BootTest.exe -Destination $testExe -Force
+  $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP "CatRetry-$token"
+  $p=Start-Process -FilePath $testExe -ArgumentList '--tray' -PassThru
+  Wait-CatOverlay $p 'lost-reply'
+  $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+  $retried=[CatShellTest]::GetProp($overlay,'Cat.Start.retry').ToInt64()-1
+  $recovered=[CatShellTest]::GetProp($overlay,'Cat.Start.paint').ToInt64()-1
+  if ($retried -lt 8900 -or $recovered -lt $retried -or $recovered -ge 12000) {throw 'Missing or late automatic recovery'}
+  Test-Item $fileName 1 $overlay
+  Test-Item $folderName 1 $overlay
+  Write-Output "PASS missing first controller reply, retry at $retried ms, paint at $recovered ms, file and folder clicks"
+  Start-Process $testExe -ArgumentList '--quit' -Wait
+  if (!$p.WaitForExit(8000)) {throw 'Stalled boot fixture quit failed'}
 } catch {
   if ($p -and !$p.HasExited) {
     $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)"

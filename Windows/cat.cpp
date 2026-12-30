@@ -909,6 +909,11 @@ void requestFirstController(){
  ICoreWebView2Environment3* e3=nullptr;
  if(!bootView.start(GetTickCount64()))return;
  SetTimer(desk.h,BootDeadline,9000,nullptr);
+#ifdef CAT_TEST_MISSING_CALLBACK
+ // Only in the separate CI fixture. Leave the first request outstanding
+ // forever so only the real timer and retry path can make it to first paint.
+ if(bootView.requested==1)return;
+#endif
  HRESULT hr=env->QueryInterface(IID_PPV_ARGS(&e3));
  if(SUCCEEDED(hr)){
   hr=e3->CreateCoreWebView2CompositionController(desk.h,&firstController);
