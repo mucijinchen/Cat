@@ -445,6 +445,21 @@ constexpr UINT orderChanged=WM_APP+19;
 struct DesktopOrder {
  HWINEVENTHOOK focus{},show{},reorder{};
  StackOrder<HWND> budget;
+ // A foreground application may pin itself later without any focus change.
+ // Classify its window class on activation. Only this immutable attribute
+ // is reused, never z-order, visibility, monitor bounds or pinned state.
+ HWND knownPeer{};
+ ULONG_PTR knownClass{};
+ bool eligibleClass(HWND h){
+  const ULONG_PTR atom=GetClassLongPtrW(h,GCW_ATOM);
+  if(h==knownPeer && atom && atom==knownClass)return true;
+  WCHAR cls[64]{};
+  if(!GetClassNameW(h,cls,ARRAYSIZE(cls))||!wcscmp(cls,L"#32768")||
+     !_wcsicmp(cls,L"tooltips_class32")||!wcscmp(cls,L"Shell_TrayWnd")||
+     !wcscmp(cls,L"Shell_SecondaryTrayWnd"))return false;
+  knownPeer=h;knownClass=atom;
+  return true;
+ }
  bool queued=false,checking=false,running=false;
  void start();
  void stop(){
@@ -469,7 +484,11 @@ void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LON
  }
  // Act before returning to the WebView message pump. Re-read the live
  // order rather than trusting a possibly stale event's HWND.
- if(!order.checking)order.check(true);
+ if(!order.checking){
+  order.check(true);
+  if(event==EVENT_SYSTEM_FOREGROUND&&window&&GetForegroundWindow()==window)
+   order.eligibleClass(window);
+ }
  else if(!order.queued)order.queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
 }
 void DesktopOrder::start(){
@@ -500,10 +519,7 @@ void DesktopOrder::check(bool notified){
    if(!IsWindowVisible(above)||IsIconic(above))continue;
    RECT rect{},overlap{};
    if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
-   WCHAR cls[64]{};
-   if(!GetClassNameW(above,cls,ARRAYSIZE(cls))||!lstrcmpW(cls,L"#32768")||
-      !lstrcmpiW(cls,L"tooltips_class32")||!lstrcmpW(cls,L"Shell_TrayWnd")||
-      !lstrcmpW(cls,L"Shell_SecondaryTrayWnd"))continue;
+   if(!eligibleClass(above))continue;
    // A visible, non-minimized foreground window just promoted above
    // the pet need not wait for a DWM round trip. Background windows
    // (in particular those on other virtual desktops) still need it.
@@ -519,13 +535,7 @@ void DesktopOrder::check(bool notified){
   // and paint handling, including when a screen read is in progress.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING;
-  if(SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote)){
-   // Restoring the HWND order and exposing the composited client are
-   // distinct operations. Ask the passive host to repaint now, with
-   // no erase, child layout, WebView reload, or wait for the next vblank.
-   RedrawWindow(desk.h,nullptr,nullptr,
-                RDW_INVALIDATE|RDW_NOERASE|RDW_NOCHILDREN|RDW_UPDATENOW);
-  }
+  SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote);
  }
 }
 void setActive(bool on){
