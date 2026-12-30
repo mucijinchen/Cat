@@ -436,6 +436,48 @@ bool passive(){
  const auto styles=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  return (styles&required)==required&&!IsWindowEnabled(desk.h);
 }
+// TOPMOST is a band: another pinned window can enter it above the pet
+// without changing the pointer, display or foreground application. Check
+// outside the input/render paths. Only change our own Z order, never the
+// active window, focus, hit testing, monitor bounds or WebView state.
+void checkDesktopOrder(){
+ if(!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
+ static ULONGLONG retry=0;
+ const auto now=GetTickCount64();
+ if(now<retry)return;
+ bool covered=!(GetWindowLongPtrW(desk.h,GWL_EXSTYLE)&WS_EX_TOPMOST);
+ if(!covered){
+  HWND above=GetWindow(desk.h,GW_HWNDPREV);
+  if(!above)return;
+  // Avoid a full scan on each tick when only hidden shell windows sit
+  // ahead of us. Periodically catch a previously hidden peer becoming visible.
+  static HWND lastAbove=nullptr,lastForeground=nullptr;
+  static ULONGLONG nextScan=0;
+  HWND foreground=GetForegroundWindow();
+  if(above==lastAbove&&foreground==lastForeground&&now<nextScan)return;
+  lastAbove=above;lastForeground=foreground;nextScan=now+400;
+  RECT screen{};
+  if(!GetWindowRect(desk.h,&screen))return;
+  // Bound the walk even if other processes are rapidly reordering windows.
+  for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
+   if(!IsWindowVisible(above)||IsIconic(above))continue;
+   RECT rect{},overlap{};
+   if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
+   WCHAR cls[64]{};
+   if(!GetClassNameW(above,cls,ARRAYSIZE(cls))||!lstrcmpW(cls,L"#32768")||
+      !lstrcmpiW(cls,L"tooltips_class32")||!lstrcmpW(cls,L"Shell_TrayWnd")||
+      !lstrcmpW(cls,L"Shell_SecondaryTrayWnd"))continue;
+   DWORD cloaked=0;
+   if(SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
+   covered=true;break;
+  }
+ }
+ if(covered&&passive()){
+  retry=now+250;
+  SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,
+               SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+ }
+}
 void setActive(bool on){
  if(active==on)return;
  active=on;cursorBusy=false;cursorText=false;
@@ -909,6 +951,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    sample();
   }
   if(w==2){
+   checkDesktopOrder();
    sampleBusy();
    for(auto& channel:channels)channel.maintain();
    if(!pendingVolume)volume();

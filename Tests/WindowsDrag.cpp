@@ -168,6 +168,55 @@ static bool wideTurns(int dir){
         dir,events,frames.size(),maxX-minX,blank,gap,when);
  return ok&&!blank&&maxX-minX>450&&std::abs(when-100)<50&&gap<105;
 }
+// A WS_EX_TOPMOST flag alone cannot prove visibility. Place the same white
+// board above Cat, keep the pointer still, then verify pixels AND click delivery.
+static bool inFront(HWND a,HWND b){
+ HWND w=b;
+ for(int n=0;n<128&&w;n++){
+  w=GetWindow(w,GW_HWNDPREV);
+  if(w==a)return true;
+ }
+ return false;
+}
+static bool checkStack(const char* name,bool pinned,bool full){
+ const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+ if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
+ pump(100);
+ if(!pointer(W/2,0))return false;
+ pump(500);
+ RECT before{},after{};
+ if(!GetWindowRect(overlay,&before))return false;
+ MONITORINFO m{sizeof(m)};
+ if(!GetMonitorInfoW(MonitorFromWindow(board,MONITOR_DEFAULTTONEAREST),&m))return false;
+ const RECT r=full?m.rcMonitor:RECT{origin.x-16,origin.y-16,origin.x+W+16,origin.y+H+16};
+ if(!SetWindowPos(board,pinned?HWND_TOPMOST:HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,flags))return false;
+ const bool overtook=inFront(board,overlay);
+ const double start=ms();
+ while(!inFront(overlay,board)&&ms()-start<1500)pump(5);
+ const double delay=ms()-start;
+ pump(200);
+ frames.clear();active=ok=true;
+ HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
+ if(!observer){active=false;return false;}
+ pump(320);
+ active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
+ int blank=0;
+ for(auto &f:frames)if(f.count<100)blank++;
+ seenDown=seenUp=false;
+ if(!pointer(W/2,MOUSEEVENTF_LEFTDOWN))return false;
+ pump(55);
+ INPUT up{};up.type=INPUT_MOUSE;up.mi.dwFlags=MOUSEEVENTF_LEFTUP;
+ if(SendInput(1,&up,sizeof up)!=1)return false;
+ pump(150);
+ const bool clicks=seenDown&&seenUp&&!down&&GetForegroundWindow()==board&&ours(W/2,H/2);
+ const bool front=inFront(overlay,board);
+ const bool stable=GetWindowRect(overlay,&after)&&EqualRect(&before,&after);
+ const bool kept=!!(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)==pinned;
+ printf("Observation stack %s overtook=%d recovery=%.1fms samples=%zu blank=%d front=%d click=%d bounds=%d boardStyle=%d\n",
+        name,overtook,delay,frames.size(),blank,front,clicks,stable,kept);
+ fflush(stdout);
+ return ok&&frames.size()>=3&&!blank&&clicks&&front&&stable&&kept;
+}
 int main(int argc,char** argv){
  char runner[48]{},ci[16]{};
  if(argc!=2||!GetEnvironmentVariableA("GITHUB_ACTIONS",ci,sizeof(ci))||lstrcmpA(ci,"true")||
@@ -198,6 +247,10 @@ int main(int argc,char** argv){
  for(int dir=-1;dir<=1&&ok;dir+=2){
   const bool pass=wideTurns(dir);
   valid=valid&&pass;
+ }
+ for(int pass=0;pass<2&&ok;pass++){
+  if(!checkStack("ordinary",false,false)||!checkStack("pinned",true,false)||
+     !checkStack("borderless-fullscreen",true,true)){valid=false;break;}
  }
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;

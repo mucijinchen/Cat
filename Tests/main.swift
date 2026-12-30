@@ -35,6 +35,18 @@ func check(_ passed: Bool, _ label: String) {
     if !passed { failed += 1 }
     print(passed ? "✓" : "✕",label)
 }
+// Use the production panel without showing a window or moving the pointer.
+do {
+    _ = NSApplication.shared
+    let pet = overlay(NSRect(x:0, y:0, width:128, height:128), level:-1)
+    check(pet.level.rawValue > NSWindow.Level.floating.rawValue &&
+          pet.level.rawValue < Int(CGWindowLevelForKey(.cursorWindow)) &&
+          !pet.hidesOnDeactivate && !pet.canHide, "桌面猫高于普通和浮动窗口，应用切换不隐藏")
+    check(pet.collectionBehavior.contains([.canJoinAllSpaces,.fullScreenAuxiliary,.canJoinAllApplications]) &&
+          pet.styleMask.contains(.nonactivatingPanel) && pet.ignoresMouseEvents,
+          "桌面猫跨空间及全屏辅助显示，不激活也不拦截点击")
+    pet.close()
+}
 // The rates above the physical test panel are deterministic clock inputs.
 do {
     var budget = MotionBudget()
