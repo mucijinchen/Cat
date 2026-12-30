@@ -15,6 +15,7 @@
 #include "runtime-files.h"
 #include "input.h"
 #include "refresh.h"
+#include "stack-order.h"
 #include "startup.h"
 #include "guard.h"
 #include "recovery.h"
@@ -436,29 +437,58 @@ bool passive(){
  const auto styles=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  return (styles&required)==required&&!IsWindowEnabled(desk.h);
 }
-// TOPMOST is a band: another pinned window can enter it above the pet
-// without changing the pointer, display or foreground application. Check
-// outside the input/render paths. Only change our own Z order, never the
-// active window, focus, hit testing, monitor bounds or WebView state.
-void checkDesktopOrder(){
- if(!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
- static HWND foreground=nullptr;
- static ULONGLONG retry=0;
+// Observe the desktop window order on the thread that owns the overlay.
+// Receive only event notifications. No input hooks, title reads or changes
+// to peer windows. Post one wakeup instead of re-entering USER32 in a hook.
+constexpr UINT orderChanged=WM_APP+19;
+struct DesktopOrder {
+ HWINEVENTHOOK focus{},show{},reorder{};
+ StackOrder<HWND> budget;
+ bool queued=false,checking=false,running=false;
+ void start();
+ void stop(){
+  running=false;
+  if(focus)UnhookWinEvent(focus);
+  if(show)UnhookWinEvent(show);
+  if(reorder)UnhookWinEvent(reorder);
+  focus=show=reorder=nullptr;
+ }
+ void check(bool notified=false);
+} desktopOrder;
+
+void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
+ auto& order=desktopOrder;
+ if(!order.running||order.queued||!active||locked||paused||window==desk.h||window==ui.h)return;
+ // REORDER identifies the parent (the desktop for a top-level reorder).
+ // Ignore events from list views, menus and other controls.
+ if(event==EVENT_OBJECT_REORDER){
+  if(window && window!=GetDesktopWindow() && (object!=OBJID_WINDOW||GetAncestor(window,GA_ROOT)!=window))return;
+ }else if(event==EVENT_OBJECT_SHOW){
+  if(object!=OBJID_WINDOW||child!=CHILDID_SELF||!window||GetAncestor(window,GA_ROOT)!=window)return;
+ }
+ order.queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
+}
+void DesktopOrder::start(){
+ running=true;
+ auto listen=[](DWORD type){
+  return SetWinEventHook(type,type,nullptr,desktopEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+ };
+ focus=listen(EVENT_SYSTEM_FOREGROUND);
+ show=listen(EVENT_OBJECT_SHOW);
+ reorder=listen(EVENT_OBJECT_REORDER);
+ // A denied registration must not disable the independent timer fallback.
+}
+void DesktopOrder::check(bool notified){
+ if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
+ checking=true;
+ struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
  const auto now=GetTickCount64();
- const auto current=GetForegroundWindow();
- const bool switched=current!=foreground;
- foreground=current;
- if(!switched&&now<retry)return;
+ HWND current=GetForegroundWindow();
+ HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  bool covered=!(GetWindowLongPtrW(desk.h,GWL_EXSTYLE)&WS_EX_TOPMOST);
  if(!covered){
-  HWND above=GetWindow(desk.h,GW_HWNDPREV);
-  if(!above)return;
-  // Avoid a full scan on each tick when only hidden shell windows sit
-  // ahead of us. Periodically catch a previously hidden peer becoming visible.
-  static HWND lastAbove=nullptr,lastForeground=nullptr;
-  static ULONGLONG nextScan=0;
-  if(above==lastAbove&&foreground==lastForeground&&now<nextScan)return;
-  lastAbove=above;lastForeground=foreground;nextScan=now+50;
+  const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
+  if(!budget.scan(above,current,pinned,now,notified)||!above)return;
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
   // Bound the walk even if other processes are rapidly reordering windows.
@@ -472,12 +502,10 @@ void checkDesktopOrder(){
       !lstrcmpW(cls,L"Shell_SecondaryTrayWnd"))continue;
    DWORD cloaked=0;
    if(SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
-   covered=true;break;
+   peer=above;covered=true;break;
   }
  }
- if(covered&&passive()){
-  // Limit contention with another app repeatedly pinning its own window.
-  retry=now+50;
+ if(covered&&passive()&&budget.repair(peer,now)){
   SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,
                SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
  }
@@ -908,6 +936,12 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_MOVE:
   if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();
   refreshDisplay(main?desk:ui);break;
+ case orderChanged:
+  if(main && desktopOrder.queued){
+   desktopOrder.queued=false;
+   desktopOrder.check(true);
+  }
+  return 0;
  case pulseMessage:
   InterlockedIncrement(&pumpSequence);
   if(main&&active)desktopSurface.check();
@@ -955,7 +989,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    sample();
    // Peers can promote themselves *after* activation. Check the adjacent
    // window here, with a cached slow scan for hidden shell windows.
-   checkDesktopOrder();
+   desktopOrder.check();
   }
   if(w==2){
    sampleBusy();
@@ -1129,6 +1163,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
   CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
   listener.window=desk.h;
 
+  desktopOrder.start();
   volume();SetTimer(desk.h,1,10,nullptr);SetTimer(desk.h,2,50,nullptr);
  }else SetTimer(desk.h,3,60000,nullptr);
  HRESULT hr=create(nullptr,data,nullptr,&environmentReady);
@@ -1140,6 +1175,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  }
  MSG msg{};
  while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+ desktopOrder.stop();
  arrow.stop();
  if(stopSignal)SetEvent(stopSignal);
  ShowWindow(desk.h,SW_HIDE);

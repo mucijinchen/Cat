@@ -169,6 +169,7 @@ Windows/reliability-test.cjs
 Windows/resources.mjs
 Windows/runtime.js
 Windows/scene.js
+Windows/stack-order.h
 Windows/stalled-host.cpp
 Windows/startup-test.cpp
 Windows/startup.h

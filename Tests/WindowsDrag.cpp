@@ -285,7 +285,66 @@ static bool checkStack(const char* name,bool pinned,bool full){
  printf("Observation stack %s overtook=%d recovery=%.1fms samples=%zu blank=%d front=%d click=%d bounds=%d boardStyle=%d\n",
         name,overtook,delay,frames.size(),blank,front,clicks,stable,kept);
  fflush(stdout);
- return ok&&frames.size()>=3&&!blank&&clicks&&front&&stable&&kept;
+ return ok&&frames.size()>=3&&!blank&&clicks&&front&&stable&&kept&&delay<1000./30;
+}
+// The original stack checks sample pixels only after recovery. Keep those
+// checks, and also watch the board continuously before, during and after
+// independent promotions while the foreground and pointer stay unchanged.
+static bool observePromotions(){
+ const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+ if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
+ pump(160);
+ if(!focusBoard()||!pointer(W/2,0))return false;
+ pump(350);
+ RECT before{},after{};
+ if(!GetWindowRect(overlay,&before))return false;
+ frames.clear();active=true;ok=true;
+ HANDLE observer=CreateThread(nullptr,0,observe,nullptr,0,nullptr);
+ if(!observer){active=false;return false;}
+ pump(200);
+ struct Moment {double request,returned,recovered;bool overtook;};
+ std::vector<Moment> moments;
+ const UINT keep=flags|SWP_NOMOVE|SWP_NOSIZE;
+ for(int i=0;i<16&&ok;++i){
+  if(!SetWindowPos(board,HWND_NOTOPMOST,0,0,0,0,keep)){ok=false;break;}
+  pump(91+(i*17)%63); // do not phase-lock the test to a single timer tick
+  if(!inFront(overlay,board)||GetForegroundWindow()!=board){ok=false;break;}
+  const double request=ms();
+  if(!SetWindowPos(board,HWND_TOPMOST,0,0,0,0,keep)){ok=false;break;}
+  const double returned=ms();
+  const bool overtook=inFront(board,overlay);
+  while(!inFront(overlay,board)&&ms()-returned<1500)pump(.5);
+  const double recovered=ms();
+  moments.push_back({request,returned,recovered,overtook});
+  if(!inFront(overlay,board)||!ours(W/2,H/2)||GetForegroundWindow()!=board||
+     !(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)){ok=false;break;}
+  pump(176);
+ }
+ active=false;WaitForSingleObject(observer,INFINITE);CloseHandle(observer);
+ int blank=0,taken=0,covered=0;
+ std::vector<double> delays;
+ for(const auto& f:frames)if(f.count<100)++blank;
+ for(const auto& m:moments){
+  double delay=m.recovered-m.returned;
+  if(m.overtook)++taken;
+  delays.push_back(delay);
+  int pre=0,post=0,missing=0;
+  for(const auto& f:frames){
+   if(f.time<m.request-80||f.time>m.recovered+100)continue;
+   if(f.time<m.request)++pre;else if(f.time>=m.recovered)++post;
+   if(f.count<100)++missing;
+  }
+  if(pre&&post)++covered;
+  printf("Promotion %zu overtook=%d return=%.2fms recovery=%.2fms total=%.2fms before=%d after=%d blank=%d\n",
+    delays.size(),m.overtook,m.returned-m.request,delay,m.recovered-m.request,pre,post,missing);
+ }
+ if(delays.empty())return false;
+ std::sort(delays.begin(),delays.end());
+ const bool stable=GetWindowRect(overlay,&after)&&EqualRect(&before,&after);
+ printf("Promotion summary count=%zu taken=%d median=%.2fms max=%.2fms samples=%zu bracketed=%d blank=%d bounds=%d\n",
+     delays.size(),taken,delays[delays.size()/2],delays.back(),frames.size(),covered,blank,stable);
+ fflush(stdout);
+ return ok&&delays.size()==16&&covered==16&&stable&&!blank&&delays.back()<1000./30;
 }
 int main(int argc,char** argv){
  char runner[48]{},ci[16]{};
@@ -334,6 +393,7 @@ int main(int argc,char** argv){
   if(!checkStack("ordinary",false,false)||!checkStack("pinned",true,false)||
      !checkStack("borderless-fullscreen",true,true)){valid=false;break;}
  }
+ if(ok&&!observePromotions())valid=false;
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;
 }
