@@ -479,8 +479,8 @@ struct DesktopOrder {
  // is reused, never z-order, visibility, monitor bounds or pinned state.
  HWND knownPeer{};
  ULONG_PTR knownClass{};
- bool eligibleClass(HWND h,ULONG_PTR atom=0){
-  if(!atom)atom=GetClassLongPtrW(h,GCW_ATOM);
+ bool eligibleClass(HWND h){
+  const ULONG_PTR atom=GetClassLongPtrW(h,GCW_ATOM);
   if(h==knownPeer && atom && atom==knownClass)return true;
   WCHAR cls[64]{};
   if(!GetClassNameW(h,cls,ARRAYSIZE(cls))||!wcscmp(cls,L"#32768")||
@@ -539,23 +539,16 @@ void DesktopOrder::check(bool notified){
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  bool covered=!(GetWindowLongPtrW(desk.h,GWL_EXSTYLE)&WS_EX_TOPMOST);
  if(!covered){
-  // A newly pinned foreground window is usually immediately above us.
-  // Fetch its current style, rectangle and class atom in one call on the
-  // event path. Do not reuse a previous event's visibility or geometry.
-  WINDOWINFO front{sizeof(WINDOWINFO)};
-  const HWND snapshot=notified&&above&&above==current&&GetWindowInfo(above,&front)?above:nullptr;
-  const bool pinned=current&&((snapshot?front.dwExStyle:GetWindowLongPtrW(current,GWL_EXSTYLE))&WS_EX_TOPMOST);
+  const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
   if(!budget.scan(above,current,pinned,now,notified)||!above)return;
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
   // Bound the walk even if other processes are rapidly reordering windows.
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
+   if(!IsWindowVisible(above)||IsIconic(above))continue;
    RECT rect{},overlap{};
-   if(above==snapshot){
-    if(!(front.dwStyle&WS_VISIBLE)||(front.dwStyle&WS_MINIMIZE))continue;
-    rect=front.rcWindow;
-   }else if(!IsWindowVisible(above)||IsIconic(above)||!GetWindowRect(above,&rect))continue;
-   if(!IntersectRect(&overlap,&rect,&screen)||!eligibleClass(above,above==snapshot?front.atomWindowType:0))continue;
+   if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
+   if(!eligibleClass(above))continue;
    // A visible, non-minimized foreground window just promoted above
    // the pet need not wait for a DWM round trip. Background windows
    // (in particular those on other virtual desktops) still need it.
@@ -954,8 +947,12 @@ void requestFirstController(){
  // sit behind the blocked first request. Give the original a head start,
  // then allow one independent browser. Only the winner loads our app.
  const bool independent=*freshFallback!=0;
- const unsigned wait=independent&&!bootView.requested?6000:9000;
- if(!bootView.start(GetTickCount64(),wait))return;
+ // Count time already spent in the loader against the first six
+ // seconds. A slow environment must not consume the recovery budget.
+ const auto now=GetTickCount64();
+ const unsigned wait=independent&&!bootView.requested?
+  bootEnv.remaining(now,6000):9000;
+ if(!bootView.start(now,wait))return;
  SetTimer(desk.h,BootDeadline,wait,nullptr);
 #ifdef CAT_TEST_MISSING_CALLBACK
  // Only in the separate CI fixture. Leave the first request outstanding

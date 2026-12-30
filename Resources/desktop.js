@@ -472,9 +472,14 @@ function alignTurn(p) {
     pivot.stroke = stroke;
     const length = stroke && Math.hypot(stroke.dx,stroke.dy);
     let ax=0, ay=0;
-    if (length>0 && last-stroke.time<=24) {
+    // Coalesced input can leave two or three refreshes without a new
+    // point. Keep the turn anchored through that gap. A real reversal
+    // replaces stroke above on the very first opposite sample.
+    if (length>0 && last-stroke.time<=52) {
         const retreat=((old.cx-p.x)*stroke.dx+(old.cy-p.y)*stroke.dy)/length;
-        const offset=Math.min(28*p.scale,Math.max(0,retreat));
+        // Allow the projected body to finish a full side change even
+        // when the input gap spans several high-refresh poses.
+        const offset=Math.min(48*p.scale,Math.max(0,retreat));
         ax=stroke.dx*offset/length;
         ay=stroke.dy*offset/length;
     } else {

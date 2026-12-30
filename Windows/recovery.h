@@ -34,10 +34,15 @@ struct PageRecovery {
 // Never discard its success, install two controllers or start a retry loop.
 struct BootPhase {
  unsigned requested=0,outstanding=0;
- uint64_t due=0;
+ uint64_t due=0,first=0;
  bool done=false;
+ unsigned remaining(uint64_t now,unsigned budget)const{
+  const auto spent=now-first;
+  return spent<budget?budget-unsigned(spent):1;
+ }
  bool start(uint64_t now,unsigned wait=9000){
   if(done||requested>=2)return false;
+  if(!requested)first=now;
   ++requested;++outstanding;due=now+wait;
   return true;
  }

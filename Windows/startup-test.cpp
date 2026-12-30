@@ -35,6 +35,7 @@ int main(){
  }
  BootPhase slow;
  assert(slow.start(0)&&slow.start(9000)&&!slow.complete(false,9050));
+ assert(slow.remaining(1200,6000)==4800&&slow.remaining(6000,6000)==1&&slow.remaining(9500,6000)==1);
  assert(slow.outstanding==1&&slow.due==18000&&slow.complete(true,9100));
  puts("PASS bounded startup retry, initial failure and late controller result");
  FakeRegistry r{E::Missing,E::Foreign};
