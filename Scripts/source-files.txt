@@ -8,6 +8,7 @@ Docs/Assets/download-mac.svg
 Docs/Assets/download-windows.svg
 Docs/Development.md
 Docs/English.md
+Docs/Guide.en.md
 Docs/Guide.md
 Docs/Screenshots/actions.png
 Docs/Screenshots/demo.gif

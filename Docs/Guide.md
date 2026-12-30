@@ -1,6 +1,6 @@
 # Cat 使用指南
 
-[项目首页](../README.md) · [Mac 安装](#macos) · [Windows 安装](#windows) · [互动](#和宠物互动) · [常见问题](#常见问题) · [English](English.md)
+[项目首页](../README.md) · [Mac 安装](#macos) · [Windows 安装](#windows) · [互动](#和宠物互动) · [常见问题](#常见问题) · [English](Guide.en.md)
 
 第一次打开 Cat，先移动鼠标，再停几秒。它会追上来，坐下，最后蜷起来睡觉。想试试别的动作，可以去「试玩场」拖动毛线球，或用「模拟音量」让它张嘴叫一声。
 
@@ -24,7 +24,7 @@ Mac 版使用本地临时签名，未经 Apple 公证。如果系统阻止打开
 
 - **安装版**　下载 [Cat-Windows-x64-Setup.exe](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64-Setup.exe)，运行向导，从开始菜单打开 Cat。默认仅为当前用户安装，可选桌面快捷方式。
 - **便携版**　下载 [Windows ZIP](https://github.com/mucijinchen/Cat/releases/latest/download/Cat-Windows-x64.zip)，完整解压到新目录，打开其中的 `Cat` 文件夹，运行 `Cat.exe`。请保留旁边的 `WebView2Loader.dll` 和 `web` 文件夹。
-- **托盘操作**　左击任务栏通知区域的猫脸打开试玩场，右击可以换宠物、暂停、打开设置或退出。
+- **托盘操作**　左击任务栏通知区域的猫脸，或右击选择「打开试玩场」。右键菜单还可以换宠物、暂停、打开设置或退出。
 
 安装包和应用均未签名，Windows 可能提示未知发布者。如提示缺少 WebView2，请安装 [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。运行 Cat 无需 Node.js。
 
@@ -120,4 +120,4 @@ Mac 在菜单栏、Windows 在设置中可以关闭「每天自动检查更新�
 
 ## English
 
-[Read the English guide](English.md) for downloads, setup and a translation of the main controls.
+[Read the English guide](Guide.en.md) for downloads, setup and a translation of the main controls.
