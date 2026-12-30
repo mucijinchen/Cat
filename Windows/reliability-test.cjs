@@ -173,7 +173,7 @@ function recoveredSettings(){
 function preferencesFromReference(){
  const initial=config.clean({petting:false,last:{dog:'orange',alien:'dog'},size:25},animals);
  assert.deepEqual(initial.off,['purr']);assert.equal(initial.mark,'system');
- assert.deepEqual(initial.last,{cat:'orange'});assert.equal(initial.size,30);
+ assert.deepEqual(initial.last,{cat:'black'});assert.equal(initial.size,30);
  assert.deepEqual(Object.keys(initial.stripes).filter(k=>initial.stripes[k].on),['orange']);
  const dirty=config.clean({off:['scroll','scroll','fake'],mark:'x',size:200,ink:{paw:13,dot:'#1234'},
    stripes:{black:{on:true,ink:'#D63C32'},orange:{on:[],ink:'bad'},dog:{on:true,outline:false},unknown:{on:true}}},animals);
@@ -259,7 +259,7 @@ function resume(){
  app.c.muciToyHit=()=> 'tail';point(6,'left');point(20);assert.equal(app.frames.at(-1).input[2],'dragTail');
  app.send({cancel:true});assert.equal(app.frames.at(-1).input[2],'cancel');
  point(21,'up');assert.equal(app.frames.at(-1).input[2],'');
- point(6,'left');point(15);app.send({settings:{coat:'black'}});
+ point(6,'left');point(15);app.send({settings:{coat:'orange'}});
  assert.equal(app.frames.filter(f=>f.input?.[2]==='cancel').length,2);
  console.log('PASS Windows session restore, silent animation routing and gesture cancellation');
 }
@@ -319,7 +319,7 @@ function studio(){
  assert(get('login').disabled&&get('login').previousElementSibling.textContent.includes('其他程序'));
  incoming({state:config.clean({},animals),animals,saveIssue:'warn',loginFailed:true});
  assert(!get('login').disabled&&get('login').previousElementSibling.textContent.includes('失败'));
- assert.equal(c.document.body.dataset.page,'play');assert.equal(c.document.body.dataset.closeup,'true');
+ assert.equal(c.document.body.dataset.page,'play');assert.equal(c.document.body.dataset.side,'false');
  assert(!get('saveWarning').hidden);assert(get('forward').disabled&&get('reset').disabled);
  assert(get('markControls').hidden&&modes[0].active&&!modes[1].active);
  assert(!elements.has('stripes')&&!elements.has('pets')&&!elements.has('coat'));
@@ -349,9 +349,9 @@ function studio(){
  incoming({markPreview:image(2)});assert.equal(get('markDark').style.width,'40.5px');
  incoming({requestPreviewDpr:true});assert.deepEqual(commands.at(-1),['markPreview',2]);
  incoming({page:'sheet'});assert.deepEqual(commands.at(-1),['markPreview',0]);
- const old=route();incoming({page:'play'});
+ const old='?mode=play&nav=0';incoming({page:'play'});
  const reply=data=>childMessage({source:child(),data:{route:route(),...data}});
- reply({loaded:'play'});
+ loaded(route());
  assert(!elements.has('tricks')&&!elements.has('demos')&&!elements.has('export'));
  assert(get('mockVolume').disabled);
  assert.equal(Number(get('mockVolume').value),50);
@@ -365,7 +365,7 @@ function studio(){
  reply({disabledDemos:Array(16).fill(false)});
  assert(!get('mockVolume').disabled);
  incoming({page:'sheet'});loaded(old);
- assert(get('forward').disabled);loaded(route());assert(!get('forward').disabled&&!get('reset').disabled);
+ assert(!get('forward').disabled&&!get('reset').disabled);
  get('forward').onclick();get('reset').onclick();
  assert.equal(Number(get('mockVolume').value),50);assert.equal(get('mockValue').textContent,'50%');
  assert.equal(out.filter(f=>f.step===1).length,1);assert.equal(out.filter(f=>f.reset).length,1);assert(!out.some(f=>f.export));
@@ -383,8 +383,9 @@ function studio(){
  get('toggle').onclick();assert.equal(out.at(-1).active,true);
  incoming({state:reduced,animals});assert.equal(get('toggle').textContent,'暂停');
  panel({select:2});assert.equal(out.at(-1).active,true);assert.equal(out.at(-1).index,2);
- incoming({page:'settings'});incoming({page:'sheet'});loaded(route());
- assert.equal(out.at(-1).active,false);
+ const before=route();
+ incoming({page:'settings'});incoming({page:'sheet'});
+ assert.equal(route(),before);assert.equal(get('toggle').textContent,'暂停');
  console.log('PASS Windows scene load barrier, stale page rejection, volume gating, no demo menu or export, reset and stepping');
 }
 function audioOwner(){

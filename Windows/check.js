@@ -182,8 +182,9 @@
     const originalWindow=scene.contentWindow;
     log('Play ready');
     await until(()=>inspectorReady);
-    if(!closeUp)throw Error('Expected close-up on first launch');
-    $('freePlay').click();await until(()=>!closeUp);
+    if(showSide||guiding||$('player').clientWidth||document.querySelector('#modes,[data-tab]'))throw Error('Legacy layout');
+    if(!$('documentToy').clientWidth||$('mockVolume').clientWidth)throw Error('Home accessories');
+    $('speaker').click();await until(()=>$('mockVolume').clientWidth);
     const surface=scene.contentWindow;
     await until(()=>surface.catDisplay?.hz===window.catDisplay.hz&&surface.muciPlay);
     const begin=performance.now();
@@ -195,31 +196,35 @@
     if(!slider.clientWidth)throw Error('Missing free play volume slider');
     slider.value=74;slider.dispatchEvent(new Event('input'));
     await until(()=>$('status').textContent==='喵叫');
-    log('Simulated volume slider OK');
+    $('speaker').click();log('Simulated volume slider OK');
     for(const a of animals){
      const id=a.variants[0].id;save({coat:id});
      await until(()=>state.coat===id&&scene.contentWindow.CatRig.coat===id&&pixels());
     }
     save({coat:'black'});
     for(const name of ['sheet','joints','play']){
-     log(name);changePage(name);await until(()=>ready&&(name==='sheet'?inspectorReady&&closeUp:pixels()));
+     log(name);changePage(name);await until(()=>ready&&inspectorReady&&pixels());
+     if(scene.contentWindow!==originalWindow||guiding!==(name==='joints'))throw Error('Guide continuity');
      if(name==='sheet'){
       if(scene.contentWindow!==originalWindow)throw Error('Lost the live playground');
       const moves=inspector.contentDocument.querySelectorAll('#moves button');
       if(moves.length!==16||document.getElementById('pause'))throw Error('Gallery controls');
+      if([...moves].slice(0,6).map(b=>b.textContent.trim()).join(',')!=='走路,双爪,翻滚,转晕摔倒,睡觉,喵叫')throw Error('Unexpected rail order');
       moves[15].click();
       await until(()=>moves[15].getAttribute('aria-pressed')==='true'&&active);
       $('forward').click();await until(()=>!active);
       if(inspector.contentDocument.querySelectorAll('#moves button').length!==16)throw Error('Unexpected detail page');
      }
     }
-    await until(()=>inspectorReady&&inspector.contentDocument?.querySelectorAll('#pets button').length===3);
+    $('showInspector').click();
+    await until(()=>inspectorReady&&inspector.contentDocument?.querySelectorAll('#pets button').length===3&&$('settings').offsetWidth>0);
+    $('reset').click();
+    await wait(260);
     const live=scene.contentWindow,classic=inspector.contentDocument,dashboard=inspector.contentWindow.muciClassic;
     const hero=live.document.querySelector('canvas');
     if(!hero.clientWidth||!classic.getElementById('side').clientWidth||document.querySelector('#tricks,#demos,#export')||$('hint').clientWidth)
       throw Error('Missing unified playground controls');
-    $('closeup').click();
-    await until(()=>closeUp&&scene.clientWidth>320&&hero.width>0&&hero.getContext('2d').getImageData(0,0,hero.width,hero.height).data.some(x=>x));
+    await until(()=>showSide&&scene.clientWidth>320&&hero.width>0&&hero.getContext('2d').getImageData(0,0,hero.width,hero.height).data.some(x=>x));
     if(classic.querySelector('#prefs,#load,#read,#replaceArrow,#target,#wheel,#code,#drop')||dashboard.migrate||dashboard.imported||
        document.querySelector('#settings #pets,#settings #coat,#settings #stripes'))throw Error('Retired controls still available');
     const control=id=>classic.getElementById(id);
@@ -258,7 +263,7 @@
     swipe(-50);await until(()=>inView()[0]===track.children[0]&&inView().length===n);
     log('Carousel: '+n+' visible, both directions');
     const still=state.reduced||inspector.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    log('Close-up reduced motion='+still);
+    log('Live home reduced motion='+still);
     live.muciDrawCoverage=function(g,p,o,d){
      if(g.canvas===hero){
       const rect=hero.getBoundingClientRect();
@@ -277,10 +282,10 @@
       await until(()=>state.avoidText===on&&origins.length>before);
      }
      const slider=classic.getElementById('size'),sliderRect=slider.getBoundingClientRect();
-     const base=Math.min(live.innerWidth/248,live.innerHeight/235,4);
+
      for(const size of [30,105,48]){
       const frames=origins.length;
-      const expected=base*(.64+.36*(size-30)/75);
+      const expected=size<=48?2*size/75:1.28+.42*(size/75-.64);
       slider.value=size;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
       await until(()=>state.size===size&&origins.length>=frames+(still?1:3)&&Math.abs(origins.at(-1)[2]-expected)<.01);
       const r=slider.getBoundingClientRect();
@@ -295,16 +300,16 @@
       button.click();
       await until(()=>origins.length>before&&button.getAttribute('aria-pressed')==='true');
      }
-     if(!origins.every(([x,y])=>Math.abs(x-live.innerWidth*.5)<1&&Math.abs(y-live.innerHeight*.58)<1))
-       throw Error('Close-up drifted off the center of the yellow mat');
+     if(!origins.every(([x,y])=>Math.abs(x-live.innerWidth*.5)<1&&Math.abs(y-live.innerHeight*.605)<1))
+       throw Error('Home drifted off the center of the yellow mat');
      const mats=[...classic.querySelectorAll('#moves canvas')].filter(c=>{
        const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
        let count=0;
        for(let k=0;k<data.length;k+=4)if(data[k]===239&&data[k+1]===182&&data[k+2]===70&&data[k+3]===255)count++;
        return count>20;
      });
-     if(mats.length!==16)throw Error('Missing yellow mat in '+(16-mats.length)+' cards');
-     log('Close-up anchored at mat center, 16 yellow mats');
+     if(mats.length!==1)throw Error('Expected just one selected action highlight, saw '+mats.length);
+     log('Home anchored at mat center, selected thumbnail highlighted');
      if(layout()!==initialLayout)throw Error('Card layout shifted');
      if(!origins.every(v=>v.every(Number.isFinite)))throw Error('Invalid pose');
      if(Math.abs(origins.at(-1)[0]-x)>1)throw Error('Unexpected horizontal shift');
@@ -318,12 +323,13 @@
     const small=scene.clientWidth;
     $('showInspector').click();
     await until(()=>scene.clientWidth>small&&!classic.getElementById('side').clientWidth);
-    $('freePlay').click();
-    await until(()=>!closeUp&&live.CatRig.coat==='jumping'&&pixels());
+    $('showGuides').click();
+    await until(()=>guiding&&live.CatRig.coat==='jumping'&&pixels());
+    $('showGuides').click();
     $('showInspector').click();
     await until(()=>classic.getElementById('side').clientWidth>0&&pixels());
-    if(live!==scene.contentWindow||classic!==inspector.contentDocument)throw Error('Replaced playground during close-up');
-    log('Playground and inspector stayed mounted through close-up and resizing');
+    if(live!==scene.contentWindow||classic!==inspector.contentDocument)throw Error('Replaced playground during guide change');
+    log('Playground and inspector stayed mounted through guides and resizing');
     save({coat:'black'});await until(()=>state.coat==='black');
     log('Classic preview, species, coat details and summary OK');
     changePage('settings');await until(()=>$('settings').offsetWidth>0);

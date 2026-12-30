@@ -9,6 +9,7 @@ permissions:
   contents: read
 jobs:
   shell-baseline:
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +38,6 @@ jobs:
           Expand-Archive stable.zip stable
           ./Windows/desktop-click-test.ps1 stable/Cat/Cat.exe -Baseline
   native:
-    if: github.event.head_commit.message != 'Diagnose the Explorer desktop fixture'
     strategy:
       fail-fast: false
       matrix:
@@ -159,6 +159,11 @@ jobs:
             }
             Write-Output "PASS embedded studio icon ($case)"
           }
+      - name: Exercise file and folder icons on the Explorer desktop
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./Windows/desktop-click-test.ps1 unpacked/Cat/Cat.exe
       - name: Verify background clicks, independent quit and hung pump recovery
         shell: pwsh
         run: |

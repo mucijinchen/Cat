@@ -16,102 +16,61 @@ vm.runInContext(fs.readFileSync('Windows/runtime.js','utf8'),context);
 vm.runInContext(fs.readFileSync('Windows/studio.js','utf8'),context);
 deliver({displayHz:120});
 deliver({state,animals:[{name:'cat',variants:[{title:'black',id:'black'}]}]});
-for(let i=0;i<100;i++){
- deliver({page:'play'});
- const current=elements.scene.contentWindow;
- route(current,{loaded:'play'});
- assert.equal(sent.at(-1).blocked,false);
- route(current,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
- deliver({blocked:true});
- const count=host.length;
- route(current,{inside:true});route(current,{pcm:'pcm:1:late'});
- assert.equal(host.length,count);
- route(current,{pcm:'pcm:1:'});assert.equal(host.at(-1),'pcm:1:');
- deliver({page:'settings'});
- const afterSwitch=host.length;
- for(const m of [{inside:true},{pcm:'pcm:1:late'},{loaded:'play'}])route(current,m);
- assert.equal(host.length,afterSwitch);
- deliver({page:'joints'});
- const next=elements.scene.contentWindow;
- assert.notEqual(current,next);
- route(next,{loaded:'joints'});
- assert.equal(sent.at(-1).blocked,true);
- deliver({blocked:false});
- const restored=host.length;
- route(current,{inside:true});route(current,{pcm:'pcm:0:late'});route(current,{inside:false});
- assert.equal(host.length,restored);
- route(next,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
-}
-console.log('PASS 100 studio page cycles with delayed focus and audio messages');
-// Both layouts share one interactive surface, retain both documents,
-// rejects stale frames and separates preference edits from scene messages.
 deliver({page:'play'});
 const live=elements.scene.contentWindow,inspector=elements.inspector.contentWindow,panels=[];
 inspector.postMessage=m=>panels.push(m);
 route(inspector,{loaded:'classic'});
 route(live,{loaded:'play'});
-assert.equal(panels.at(-1).layout.closeUp,true);
-assert.equal(panels.at(-1).layout.showSide,true);
+assert.equal(panels.at(-1).layout.showSide,false);
 assert.equal(panels.find(p=>p.state).displayHz,120);
+assert(!elements.closeup&&!elements.freePlay&&!elements.demos&&!elements.export);
 for(const hz of [60,144,240,360,0,120]){
  deliver({displayHz:hz});
  assert.equal(sent.at(-1).displayHz,hz);
  assert.equal(panels.at(-1).displayHz,hz);
  assert.equal(elements.scene.contentWindow,live);
 }
-console.log('PASS display changes forwarded to the active home and action strip without reload');
-assert(!elements.demos&&!elements.tricks&&!elements.export);
-elements.freePlay.onclick();
-assert.equal(panels.at(-1).layout.closeUp,false);
-route(live,{inside:true});
-route(inspector,{inside:true});route(live,{inside:false});
-assert.deepEqual(host.at(-1),['inside',true]);
-route(inspector,{inside:false});
-assert.deepEqual(host.at(-1),['inside',false]);
-for(let index=0;index<60;index++){
- elements.closeup.onclick();
- assert.equal(sent.at(-1).blocked,false);
- assert.equal(sent.at(-1).closeUp,true);
- assert.equal(panels.at(-1).layout.closeUp,true);
+for(let i=0;i<100;i++){
+ route(live,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
+ deliver({blocked:true});
+ const count=host.length;
+ route(live,{inside:true});route(live,{pcm:'pcm:1:late'});
+ assert.equal(host.length,count);
+ route(live,{pcm:'pcm:1:'});assert.equal(host.at(-1),'pcm:1:');
+ deliver({page:'settings'});
+ assert.equal(panels.at(-1).layout.showSide,true);
+ assert.equal(sent.at(-1).blocked,true);
+ deliver({page:'joints'});
+ assert(sent.at(-1).guides);
+ deliver({blocked:false});deliver({page:'play'});
+ assert.equal(sent.at(-1).guides,null);
+ assert.equal(elements.scene.contentWindow,live);
+ assert.equal(elements.inspector.contentWindow,inspector);
+}
+console.log('PASS 100 single-scene Windows home cycles with delayed focus and audio messages');
+for(let i=0;i<60;i++){
+ elements.showInspector.onclick();
+ elements.showGuides.onclick();
+ assert.equal(sent.at(-1).blocked,false);assert(sent.at(-1).guides);
+ assert.equal(panels.at(-1).layout.showSide,true);
  const mark=host.length;
  route(live,{edit:{audio:true}});
  route(inspector,{pcm:'pcm:1:late'});route(inspector,{edit:{coat:'dog'},route:'?old'});
  assert.equal(host.length,mark);
  route(inspector,{edit:{coat:'dog'}});assert.deepEqual(host.at(-1),['settings',{coat:'dog'}]);
  elements.showInspector.onclick();assert.equal(panels.at(-1).layout.showSide,false);
- route(live,{inside:true});assert.deepEqual(host.at(-1),['inside',true]);
- route(live,{inside:false});assert.deepEqual(host.at(-1),['inside',false]);
- route(inspector,{select:5});assert.equal(panels.at(-1).index,5);
+ route(live,{inside:true});route(inspector,{inside:true});route(live,{inside:false});
+ assert.deepEqual(host.at(-1),['inside',true]);
+ route(inspector,{inside:false});assert.deepEqual(host.at(-1),['inside',false]);
+ route(inspector,{select:i%16});assert.equal(panels.at(-1).index,i%16);assert(panels.at(-1).active);
+ elements.showGuides.onclick();
+ assert.equal(sent.at(-1).guides,null);assert.equal(elements.toggle.textContent,'暂停');
  route(live,{manual:true});assert.equal(panels.at(-1).index,-1);
- deliver({blocked:true});elements.freePlay.onclick();
- assert.equal(sent.at(-1).blocked,true);assert.equal(panels.at(-1).layout.closeUp,false);
- deliver({blocked:false});assert.equal(sent.at(-1).blocked,false);
- const hidden=host.length;
- route(inspector,{edit:{coat:'orange'}});assert.equal(host.length,hidden);
- elements.showInspector.onclick();
+ const hidden=host.length;route(inspector,{edit:{coat:'orange'}});assert.equal(host.length,hidden);
  assert.equal(elements.scene.contentWindow,live);
  assert.equal(elements.inspector.contentWindow,inspector);
 }
-deliver({page:'sheet'});
-assert.equal(elements.inspector.contentWindow,inspector);
-assert.equal(panels.at(-1).layout.closeUp,true);
-for(let i=0;i<16;i++){
- route(inspector,{select:i});
- assert.equal(panels.at(-1).index,i);
- assert.equal(panels.at(-1).active,true);
- assert.equal(elements.scene.contentWindow,live);
-}
-deliver({page:'play'});
-assert.equal(context.document.body.dataset.closeup,'true');
-assert.equal(panels.at(-1).index,15);
-elements.freePlay.onclick();
-assert.equal(panels.at(-1).layout.closeUp,false);
-deliver({page:'settings'});deliver({page:'play'});
-assert.equal(context.document.body.dataset.closeup,'false');
-const previous=host.length;
-route(inspector,{edit:{coat:'dog'}});route(inspector,{inside:true});
-assert.equal(host.length,previous);
-console.log('PASS 60 close-up cycles, exclusive edit/audio routing and hidden or stale inspector rejection');
+console.log('PASS 60 guide and settings cycles, edit ownership, replays and stale inspector rejection');
 // Action buttons and the volume slider are outside the play iframe.
 {
  const events={},calls=[],timers=new Set();

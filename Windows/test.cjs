@@ -31,7 +31,7 @@ for(const [target,action] of [[null,'hold'],['body','drag'],['tail','dragTail']]
 }
 console.log('Ordinary dragging, toy body/tail, crossed toy, tap, cancellation and threshold passed.');
 const s=clean({size:400,coat:'bad',audio:0,volume:-5},[]);
-assert.equal(s.size,105);assert.equal(s.volume,0);assert.equal(s.coat,'orange');assert.equal(s.audio,true);
+assert.equal(s.size,105);assert.equal(s.volume,0);assert.equal(s.coat,'black');assert.equal(s.audio,true);
 const fs=require('node:fs'),vm=require('node:vm');
 const outgoing=[],frames=[],timers=[];
 let message;

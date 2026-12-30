@@ -262,6 +262,22 @@ void volume(bool notification=false){
  if(voice==VolumeGate::animationOnly||(!enabled&&voice>=0))desk.send(L"{\"voice\":-1}");
  else if(voice>=0)desk.send(voice?L"{\"voice\":1}":L"{\"voice\":0}");
 }
+// Exclude the real hot spot from the native window, even over an opaque
+// frame of the pet. Explorer can hit its icon directly without waiting for
+// WebView2, a transparent hit-test reply or a synthesized mouse event.
+// Window regions use physical, window-relative pixels on *every* display.
+bool leavePointerOpen(POINT p,const RECT& r){
+ const LONG x=p.x-r.left,y=p.y-r.top;
+ HRGN surface=CreateRectRgn(0,0,r.right-r.left,r.bottom-r.top);
+ HRGN hotspot=CreateRectRgn(x,y,x+1,y+1);
+ bool ok=surface&&hotspot&&CombineRgn(surface,surface,hotspot,RGN_DIFF)!=ERROR;
+ if(hotspot)DeleteObject(hotspot);
+ // SetWindowRgn takes ownership only on success. DirectComposition does
+ // its own presents, don't invalidate a monitor-sized window per move.
+ if(ok&&SetWindowRgn(desk.h,surface,FALSE))return true;
+ if(surface)DeleteObject(surface);
+ return false;
+}
 void sample(PCWSTR action,int dx,int dy){
  if(!active||locked||!desk.ready||!desk.controller)return;
  POINT p;if(!GetCursorPos(&p))return;
@@ -288,6 +304,10 @@ void sample(PCWSTR action,int dx,int dy){
  static UINT lastDpi=0;
  change=change||lastDpi!=dpi;
  applied=r;displayDirty=false;
+ if((change||p.x!=previous.x||p.y!=previous.y)&&!leavePointerOpen(p,r)){
+  // A failed allocation must never leave a visible input shield.
+  active=false;ShowWindow(desk.h,SW_HIDE);PostQuitMessage(1);return;
+ }
  if(stationary&&!change)return;
  if(change)leftButton={};
  monitor=next;previous=p;lastDpi=dpi;
@@ -401,7 +421,7 @@ void setActive(bool on){
  if(on&&!passive()){PostQuitMessage(1);return;}
  if(!on)ShowWindow(desk.h,SW_HIDE);
  desk.visible(on);
- if(on){previous.x=LONG_MIN;sample();sampleBusy();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
+ if(on){previous.x=LONG_MIN;sample();if(!active)return;sampleBusy();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
 }
 void panelVisibility(){
  if(!ui.ready)return;
@@ -933,6 +953,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  return DefWindowProcW(h,msg,w,l);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
+ // Some ShellExecute launchers append spaces after the last argument.
+ // Keep --tray and --quit headless in those sessions too.
+ int length=lstrlenW(cmd);
+ while(length&&(cmd[length-1]==L' '||cmd[length-1]==L'\t'))cmd[--length]=0;
  if(!lstrcmpW(cmd,L"--quit"))return stopCat();
  DisableProcessWindowsGhosting();
  testing=!lstrcmpW(cmd,L"--self-check");openPending=lstrcmpW(cmd,L"--tray")!=0;

@@ -12,8 +12,9 @@
     let ballInFront;
     // Both compositions share this controller, including its live toy and
     // capture state. The selected clip changes only the presented pose.
-    let closeUp=false, preview, started=0;
+    let closeUp=false, preview, started=0,arranged=true,walkFrame;
     function showPreview(clock) {
+        if(clock?.action>=0)stopWalk();
         preview=clock;
         started=performance.now();
         syncOverlay();
@@ -55,12 +56,16 @@
     // Leave room for a raised tail, the foot readout and the path legend.
     function sceneScale() {
         if (innerWidth <= 0 || innerHeight <= 0) return configuredSize;
-        if (closeUp) {
-            const factor=Math.min(1,Math.max(0,(configuredSize-.4)/1));
-            return Math.min(innerWidth/248,innerHeight/235,4)*(.64+.36*factor);
-        }
-        if (!guides) return configuredSize;
-        return Math.min(configuredSize * 2.5, innerWidth / 360, innerHeight / 250, 2.1);
+        // Same camera as the Mac playground. The desktop pet keeps its
+        // own unscaled dimensions and physical pointer coordinates.
+        return configuredSize<=.64?configuredSize*2:1.28+.42*(configuredSize-.64);
+    }
+    function centerToy(){
+        if(!yarn||held)return;
+        const center=yarn.center();
+        const dx=innerWidth*.5+Math.min(innerWidth*.26,innerHeight*.38)-center.x;
+        const dz=(innerHeight*.70-center.y)/sin;
+        for(const part of [yarn.b,...yarn.b.tail]){part.x+=dx;part.z+=dz}
     }
 
     // A smaller window can clip the loose thread even when the ball still
@@ -88,7 +93,7 @@
             scale = nextScale;
             if (cat) applyImmediateScale(scaleGoal = scale);
         }
-        if (event) fitToy();
+        if (event) {if(arranged)centerToy();fitToy()}
         yarn?.bounds(0, innerWidth, 0, innerHeight, scale, false);
         previousBall = null;
         syncOverlay();
@@ -120,30 +125,39 @@
     // together without moving the real pointer, strike target or controller.
     const topRoom = 116, footRoom = 44, sideRoom = 105;
     function align(p) {
-        if (!closeUp) alignBody(p);
-        if (!guides) {
-            if (preview?.action>=0 && !held && !press) {
-                const elapsed=preview.elapsed+(preview.playing?(performance.now()-started)*preview.rate/1000:0);
-                p.pose=window.muciGalleryPose(preview.action,preview,elapsed);
-            }
-            if (closeUp) {
-                // The rig origin is the floor contact. Leave the pointer and
-                // yarn in stage coordinates so the toy can still be thrown.
-                p.x=innerWidth*.5;
-                p.y=innerHeight*.58;
-            } else if (preview?.action>=0) {
-                const margin=Math.min(innerWidth/2,108*p.scale);
-                const headroom=(preview?.action===14 || p.state==='meow' ? 153:119)*p.scale;
-                p.x=Math.max(margin,Math.min(innerWidth-margin,p.x));
-                p.y=Math.max(headroom,Math.min(innerHeight-48*p.scale,p.y));
-            }
-            return;
+        alignBody(p);
+        const playing=preview?.action>=0 && !held && !press;
+        if (playing) {
+            const elapsed=preview.elapsed+(preview.playing?(performance.now()-started)*preview.rate/1000:0);
+            p.pose=window.muciGalleryPose(preview.action,preview,elapsed);
         }
-        const dx = sideRoom * p.scale;
-        p.x = Math.max(dx, Math.min(innerWidth - dx, p.x));
-        p.y = Math.max(topRoom * p.scale, Math.min(innerHeight - 36 - footRoom * p.scale, p.y));
+        if ((arranged||playing||closeUp) && !held && !press) {
+            p.x=innerWidth*.5;p.y=innerHeight*.605;
+        }
+        const x=p.x,y=p.y,margin=Math.min(innerWidth/2,(playing?108:68)*p.scale);
+        p.x=Math.max(margin,Math.min(innerWidth-margin,p.x));
+        const top=(preview?.action===14||p.state==='meow'?153:topRoom)*p.scale;
+        p.y=Math.max(top,Math.min(innerHeight-footRoom*p.scale,p.y));
+        if(p.hotspot&&!held&&!press)p.hotspot={x:p.hotspot.x+p.x-x,y:p.hotspot.y+p.y-y};
+    }
+    function stopWalk(){
+        if(walkFrame!=null)cancelAnimationFrame(walkFrame);
+        walkFrame=null;
+    }
+    function slowWalk(){
+        if(sceneSuspended||held||press)return;
+        resumeFollow();
+        const begin=performance.now();
+        function tickWalk(now){
+            if(sceneSuspended)return;
+            const t=Math.min(1,(now-begin)/4500);
+            input(innerWidth*(.2+.6*t),innerHeight*.60,coat,scale);
+            walkFrame=t<1?requestAnimationFrame(tickWalk):null;
+        }
+        walkFrame=requestAnimationFrame(tickWalk);
     }
     function resumeFollow() {
+        arranged=false;stopWalk();
         anchor = null;
         if (offset && resumeAt == null) resumeAt = performance.now();
     }
@@ -170,7 +184,7 @@
         const pin = !closeUp && latest && !held && !press && !dragging && chase == null &&
             !latest.grip && (changePet || scale !== scaleNow || wasCloseUp)
             ? (wasCloseUp ? freePosition : {x:latest.x,y:latest.y}) : null;
-        if (changePet) place(lastMove.x,lastMove.y,true);
+        if (changePet) place(lastMove.x,lastMove.y,false);
         if (pin) anchor = pin;
         // No pointer event is guaranteed after a slider update. Refresh the
         // body scale, canvas allocation and marker together on this frame.
@@ -185,6 +199,8 @@
         // A new demonstration can replace the active pointer before pointerup.
         // Release a carried toy without throwing it into the next scene.
         if (held && yarn) releaseYarn(performance.now(),true);
+        stopWalk();
+        if(resetToy)arranged=true;
         const toy = !resetToy && yarn;
         if (cat) stopCat();
         anchor = offset = resumeAt = null;
@@ -195,19 +211,9 @@
         trail = [];
         input(x, y, coat, scale);
         cat.on('hit', point => { strike = point; });
-        if (!guides) {
-            yarn = toy || createYarn();
-            yarn.bounds(0, innerWidth, 0, innerHeight, scale, !toy);
-            if (!toy) {
-                const center = yarn.center();
-                const dx = innerWidth * (closeUp ? .74 : .676) - center.x;
-                const dz = (innerHeight * (closeUp ? .79 : .70) - center.y) / sin;
-                for (const p of [yarn.b, ...yarn.b.tail]) {
-                    p.x += dx;
-                    p.z += dz;
-                }
-            }
-        }
+        yarn=toy||createYarn();
+        yarn.bounds(0,innerWidth,0,innerHeight,scale,!toy);
+        if(!toy){centerToy();fitToy()}
     }
 
     function down(x, y, side) {
@@ -380,10 +386,10 @@
     };
 
     window.muciPlay = {
-        configure, place, down, move, audioFocus, align, showPreview,
+        configure, place, down, move, audioFocus, align, showPreview, slowWalk,
         visible(value) {
             if (!value) {
-                window.muciPlay.cancel();
+                stopWalk();window.muciPlay.cancel();
                 audioFocus(false);
                 cat?.setLoading(false);
             }

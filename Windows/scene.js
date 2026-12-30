@@ -1,6 +1,6 @@
 (()=>{
  const page=location.hash.slice(1),panel=page==='classic',sheet=panel||page==='sheet',post=data=>parent.postMessage({...data,route:location.search},'*');
- let models,actions,closeUp=false,previewing=false;
+ let models,actions,liveGuides=null,closeUp=false,previewing=false,loadingTimer;
  const notify=edit=>post({edit});
  if(panel){
    muciClassic.interact=inside=>post({inside});
@@ -52,7 +52,10 @@
    post({previewFrame:{action:index,playing:active,rate,direction,joints:bone,elapsed,endHold:endHold()}});
   }else muciSheet(frame);
  }
- function reset(){muciPlay.place(innerWidth*.43,innerHeight*(page==='joints' ? .66 : .5),true)}
+ function reset(){
+  clearTimeout(loadingTimer);
+  muciPlay.place(innerWidth*.5,innerHeight*.605,true);
+ }
  function cancelDrag(){
    const id=capture;
    capture=null;buttonMask=0;
@@ -89,7 +92,10 @@
    if(m.layout)muciClassic.layout(m.layout.showSide,300,m.layout.closeUp);
    if(m.animals)models=m.animals;
    if(m.actions)actions=m.actions;
-   if(m.state&&models)muciClassic.configure({...m.state,actions},models,notify);
+   if(m.state&&models){
+     muciClassic.configure({...m.state,actions},models,notify);
+     if(first)post({mounted:true});
+   }
   }
   const resizeStage=page==='play'&&'closeUp' in m&&m.closeUp!==closeUp;
   if(resizeStage)closeUp=m.closeUp;
@@ -134,13 +140,20 @@
     previewing=m.previewFrame.action>=0||m.previewFrame.playing;
     muciPlay.showPreview(m.previewFrame);
   }
-  if(m.state||resizeStage){
-    muciPlay.configure(state.coat,state.scale,page==='joints'?{joints:true,path:true,targets:true}:null,state,closeUp);
+  if('guides'in m)liveGuides=m.guides;
+  if('hidePointer'in m)document.body.style.cursor=m.hidePointer?'none':'';
+  if(m.state||resizeStage||'guides'in m){
+    muciPlay.configure(state.coat,state.scale,page==='joints'?{joints:true,path:true,targets:true}:liveGuides,state,closeUp);
     if(first)reset();
     post({disabledDemos:CatClips.names.map(name=>!window.muciDemoEnabled(name))});
   }
   if(blocked)return;
   if(m.reset)reset();
+  if(m.documentDemo){
+    clearTimeout(loadingTimer);muciPlay.loading(true);
+    loadingTimer=setTimeout(()=>muciPlay.loading(false),1100);
+  }
+  if(m.slowWalk)muciPlay.slowWalk();
   if(!state.test&&!foreground())return;
   if('voice'in m)muciPlay.meow(m.voice,m.preview===true);
   if(m.trigger!=null||'simulate'in m){

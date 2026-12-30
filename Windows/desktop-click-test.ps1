@@ -51,12 +51,19 @@ public static class CatShellTest {
   finally{DeleteObject(r);}
  }
  [DllImport(lib,CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int cap);
+ [DllImport(lib)] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
+ [DllImport(lib)] public static extern bool ShowWindow(IntPtr h,int mode);
  public static void Click(IntPtr list,int x,int y,int count) {
   IntPtr hit=WindowFromPoint(Point(x,y));
   if(list==IntPtr.Zero||hit!=list){
    var name=new System.Text.StringBuilder(120);
    GetClassName(hit,name,name.Capacity);
-   throw new Exception("Desktop item covered by "+name+" at "+x+","+y);
+   var root=GetAncestor(hit,2);
+   var rootName=new System.Text.StringBuilder(120);
+   GetClassName(root,rootName,rootName.Capacity);
+   int pid;GetWindowThreadProcessId(root,out pid);
+   string kind=root==FindWindow("Cat.Win32.Desktop","Cat Overlay")?"Cat overlay":root==FindWindow("Cat.Win32.Desktop","Cat")?"Cat panel":System.Diagnostics.Process.GetProcessById(pid).ProcessName;
+   throw new Exception("Desktop item covered by "+name+" from "+kind+" ("+rootName+") at "+x+","+y);
   }
   for(int i=0;i<count;i++){
    mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
@@ -106,11 +113,20 @@ try {
   Await-Test { (Get-DesktopItem $folderName) -and (Get-DesktopItem $fileName) } 'new desktop icons'
   Test-Item $fileName 1 $null; Test-Item $folderName 1 $null
   Write-Output 'PASS Explorer selected temporary file and folder before Cat started'
-  $p=Start-Process $exe -ArgumentList '--tray' -PassThru
+  $p=Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
+  $line=(Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine
+  Write-Output "Cat command line: [$line]"
   Await-Test { [CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')) } 'live overlay'
   Write-Output 'PASS Cat overlay visible'
   Start-Sleep -Milliseconds 1100
+  $panel=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat')
+  if ([CatShellTest]::IsWindowVisible($panel)) {
+    Write-Output 'Minimizing visible home to uncover the desktop'
+    [CatShellTest]::ShowWindow($panel,6) | Out-Null
+    Start-Sleep -Milliseconds 600
+  }
   $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
+  if (!$Baseline) { Write-Output 'Checking native region at each icon' }
   foreach ($round in 1..3) {
     Test-Item $fileName 1 $overlay; Test-Item $folderName 1 $overlay
   }

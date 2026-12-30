@@ -1,10 +1,31 @@
 'use strict';
-const $=id=>document.getElementById(id),send=window.catHost.send;
-let scene=$('scene'),blocked=false,pendingPage,playgroundMode='sheet';
+// Keep the host as sole owner of editing and persistence. The trusted
+// same-origin inspector displays these controls in a single scroll view.
+const settingsNode=document.getElementById('settings'),soundNode=document.getElementById('soundOptions');
+const $=id=>document.getElementById(id)||(id==='settings'?settingsNode:settingsNode.querySelector('#'+id)||soundNode.querySelector('#'+id));
+const send=window.catHost.send,followButtons=document.querySelectorAll('#followMode button'),markButtons=document.querySelectorAll('#mark button');
+function mountControls(){
+ const d=inspector.contentDocument;
+ if(!d?.getElementById('side'))return;
+ for(const [slot,options] of [['advanced',settingsNode],['soundSlot',soundNode]]){
+  const host=d.getElementById(slot);
+  if(!host||host.shadowRoot)continue;
+  const root=host.attachShadow({mode:'open'}),style=d.createElement('style');
+  style.textContent=[...document.styleSheets[0].cssRules].map(r=>r.cssText).join('\n');
+  root.append(style,options);
+ }
+ d.getElementById('directory').onchange=e=>{
+  const id=e.target.value,node=d.getElementById(id)||settingsNode.querySelector('#'+id);
+  const side=d.getElementById('side');
+  if(node)side.scrollTop+=node.getBoundingClientRect().top-side.getBoundingClientRect().top-42;
+ };
+ placeMarks();
+}
+let scene=$('scene'),blocked=false,pendingPage,guiding=false;
 const names=['站立','走路','奔跑','坐下','加载','趴下','睡觉','醒来','左爪','右爪','双爪','转晕摔倒','呼噜转身','拉伸','喵叫','翻滚'];
 let state,animals,page='',ready=false,index=-1,active=false,sceneGeneration=0,route='',loadTimer;
 const save=patch=>send('settings',patch);
-let inspector=$('inspector'),inspectorReady=false,panelFailed=false,closeUp=false,showSide=true;
+let inspector=$('inspector'),inspectorReady=false,panelFailed=false,showSide=false;
 let inScene=false,inInspector=false,ownsPointer,playStatus='站立';
 let overControls=false;
 function controlHover(value){
@@ -30,27 +51,69 @@ function ownership(){
  if(active!==ownsPointer){ownsPointer=active;send('inside',active)}
 }
 function galleryState(){
- return {index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:$('bone').checked};
+ return {index,active,direction:$('direction').selectedIndex,rate:+$('rate').value,bone:guiding&&$('bone').checked};
+}
+function guides(){
+ return guiding?{joints:$('bone').checked,path:$('path').checked,targets:$('targets').checked}:null;
 }
 function layoutPlayground(){
- const tab=page;
- document.querySelectorAll('[data-tab]').forEach(b=>{
-  b.classList.toggle('on',b.dataset.tab===tab);
-  b.setAttribute('aria-pressed',b.dataset.tab===tab);
- });
- document.body.dataset.closeup=String(closeUp);
  document.body.dataset.side=String(showSide);
- $('showInspector').textContent=showSide?'收起选项':'展开选项';
- $('closeup').setAttribute?.('aria-pressed',closeUp);
- $('freePlay').setAttribute?.('aria-pressed',!closeUp);
- if(page==='play'&&!panelFailed)$('status').textContent=index<0?playStatus:names[index];
+ document.body.dataset.guides=String(guiding);
+ $('showInspector').setAttribute?.('aria-pressed',showSide);
+ $('showGuides').setAttribute?.('aria-pressed',guiding);
+ if(!panelFailed)$('status').textContent=index<0?playStatus:names[index];
+ if(!guiding){$('legend').hidden=true;$('details').setAttribute?.('aria-expanded',false)}
  ownership();
- message({blocked,closeUp});
- panelMessage({layout:{closeUp,showSide}});
+ panelScale();
+ message({blocked,guides:guides(),hidePointer:$('hidePointer').checked});
+ panelMessage({layout:{showSide},bone:guiding&&$('bone').checked});
 }
-$('closeup').onclick=()=>{if(page==='play'&&inspectorReady)changePage('sheet')};
-$('freePlay').onclick=()=>{if(page==='play'&&inspectorReady)changePage('play')};
-$('showInspector').onclick=()=>{if(page==='play'){showSide=!showSide;layoutPlayground()}};
+$('showGuides').onclick=()=>{guiding=!guiding;layoutPlayground()};
+$('showInspector').onclick=()=>{showSide=!showSide;layoutPlayground()};
+$('details').onclick=()=>{
+ $('legend').hidden=!$('legend').hidden;
+ $('details').setAttribute('aria-expanded',!$('legend').hidden);
+};
+$('playback').onchange=e=>document.body.dataset.controls=String(e.target.checked);
+$('hidePointer').onchange=e=>message({hidePointer:e.target.checked});
+$('walk').onclick=()=>{resumePlay();message({slowWalk:true})};
+$('recenter').onclick=()=>$('reset').click();
+$('speaker').onclick=()=>{
+ $('demoVolume').hidden=!$('demoVolume').hidden;
+ $('speaker').setAttribute?.('aria-expanded',!$('demoVolume').hidden);
+};
+function reportFailure(){
+ panelFailed=true;document.body.dataset.error='true';
+ $('retry').hidden=false;$('status').textContent='加载失败';
+}
+$('retry').onclick=()=>changePage(guiding?'joints':showSide?'settings':'play');
+// The file exists only inside the playground. Pointer capture ends on
+// release or cancellation, including a release outside the scene.
+const fileToy=$('documentToy');
+let fileDrag;
+function placeFile(x,y){
+ const box=$('stage');
+ fileToy.style.left=Math.max(0,Math.min(x,box.clientWidth-fileToy.offsetWidth))+'px';
+ fileToy.style.top=Math.max(guiding?38:0,Math.min(y,box.clientHeight-fileToy.offsetHeight-51))+'px';
+}
+fileToy.onpointerdown=e=>{
+ if(e.button!==0||!e.isPrimary)return;
+ fileToy.setPointerCapture(e.pointerId);
+ fileDrag={id:e.pointerId,x:e.clientX-fileToy.offsetLeft,y:e.clientY-fileToy.offsetTop};
+};
+fileToy.onpointermove=e=>{
+ if(fileDrag?.id===e.pointerId)placeFile(e.clientX-fileDrag.x,e.clientY-fileDrag.y);
+};
+fileToy.onlostpointercapture=()=>{fileDrag=null};
+function openDocument(){
+ $('fileInfo').hidden=false;resumePlay();message({documentDemo:true});
+}
+fileToy.ondblclick=openDocument;
+fileToy.onclick=e=>{if(!e.detail)openDocument()};
+$('closeFile').onclick=()=>{$('fileInfo').hidden=true};
+if(window.ResizeObserver)new ResizeObserver(()=>{
+ if(fileToy.style.left)placeFile(fileToy.offsetLeft,fileToy.offsetTop);
+}).observe($('stage'));
 let disabledDemos;
 function sceneReady(value){
  ready=value;
@@ -82,7 +145,7 @@ function showMark(data){
  $('markPreview').hidden=false;placeMarks();
 }
 function panelScale(){
- const d=page==='settings'?(window.devicePixelRatio||1):0;
+ const d=showSide?(window.devicePixelRatio||1):0;
  if(panelDpr!==d){
    panelDpr=d;imageKey='';$('markPreview').hidden=true;
    send('markPreview',d);
@@ -101,22 +164,16 @@ watchScale();
 window.addEventListener('resize',panelScale);
 function changePage(next){
  if(!state)return;
- if(next==='play'||next==='sheet')playgroundMode=next;
- const gallery=next==='sheet';
- if(gallery)next='play';
- // Both tabs use the same live pet and desk. Keep the toy and file
- // positions, as well as the inspector, when switching between them.
- if(page===next&&(ready||next==='settings')&&(next!=='play'||inspectorReady)){
-  if(gallery!==closeUp){
-   closeUp=gallery;
-   layoutPlayground();
-  }
-  return;
- }
+ showSide=next==='settings';
+ guiding=next==='joints';
+ // Both buttons expose layers of the live home. Only replace browsing
+ // contexts on first load or recovery from a failed document.
+ if(route&&ready&&inspectorReady&&!panelFailed){layoutPlayground();return}
+ page='play';
+ document.body.dataset.error='false';$('retry').hidden=true;
  if(window.chrome?.webview){chrome.webview.postMessage('pcm:0:');chrome.webview.postMessage('pcm:1:')}
- inScene=inInspector=panelFailed=inspectorReady=false;closeUp=gallery;
- $('closeup').disabled=true;
- sceneReady(false);page=next;document.body.dataset.page=page;
+ inScene=inInspector=panelFailed=inspectorReady=false;
+ sceneReady(false);document.body.dataset.page=page;
  index=-1;setPlay(false,false);
  $('status').textContent=playStatus='站立';
  layoutPlayground();
@@ -126,16 +183,16 @@ function changePage(next){
  // queued hover/audio messages from the previous page lose their identity.
  const nextFrame=document.createElement('iframe');
  nextFrame.id='scene';nextFrame.title=scene.title;
- if(page!=='settings')nextFrame.src='scene.html'+route+'#'+page;
+ nextFrame.src='scene.html'+route+'#'+page;
  scene.replaceWith(nextFrame);scene=nextFrame;
  const panel=document.createElement('iframe');
  panel.id='inspector';panel.title=inspector.title;
  if(page==='play')panel.src='scene.html'+route+'#classic';
  inspector.replaceWith(panel);inspector=panel;
  window.clearTimeout?.(loadTimer);
- if(page!=='settings')loadTimer=window.setTimeout?.(()=>{
+ loadTimer=window.setTimeout?.(()=>{
    if(!ready||(page==='play'&&!inspectorReady)){
-     panelFailed=true;$('status').textContent='加载失败，请重新点击当前页签';
+     reportFailure();
    }
  },10000);
 }
@@ -170,16 +227,17 @@ function option(group,key,title,range){
  controls.push(()=>{
   if(range){if(!dragging){input.value=state[key];show(state[key])}}
   else input.checked=state[key];
+  if(key==='fullRoll')input.disabled=state.off.includes('scroll');
   if(key==='rest'||key==='dragBall')input.disabled=state.off.includes(key==='rest'?'rest':'drag');
  });
  $(group).append(label);
 }
-option('follow','size','宠物大小',[30,105,.5,'%']);option('follow','distance','跟随距离',[0,60,1,' px']);option('follow','speed','跟随速度',[.5,2,.05,'×']);
+option('follow','distance','跟随距离',[0,60,1,' px']);option('follow','speed','跟随速度',[.5,2,.05,'×']);
 option('follow','sensitivity','摇晃灵敏度',[.65,1.7,.05,'×']);
-option('rest','rest','休息时间',[.5,4,.1,'×']);option('rest','fullRoll','始终完整翻滚');option('rest','debug','显示点击点与落爪十字');
+option('rest','rest','休息时间',[.5,4,.1,'×']);option('rest','debug','显示点击点与落爪十字');
 option('drag','dragBall','普通拖动时带出临时毛线球');
-document.querySelectorAll('#followMode button').forEach(b=>b.onclick=()=>save({chase:b.value==='chase'}));
-option('audio','audio','启用音效');option('audio','volume','音效音量',[0,1,.01,'']);option('desk','updates','每天自动检查更新');
+followButtons.forEach(b=>b.onclick=()=>save({chase:b.value==='chase'}));
+option('audio','volume','音效音量',[0,1,.01,'']);option('desk','updates','每天自动检查更新');
 for(const [id,title] of Object.entries({
  click:'点击时挥爪',drag:'长按或拖动时抓握、拉伸',scroll:'滚动时翻滚',shake:'快速摇晃时转晕摔倒',purr:'轻轻抚摸时呼噜转身',rest:'静止时坐下、趴下和睡觉',meow:'音量变化时叫一声'
 })){
@@ -188,19 +246,20 @@ for(const [id,title] of Object.entries({
  input.onchange=()=>save({action:{id,on:input.checked}});
  controls.push(()=>{input.checked=!state.off.includes(id)});
  $('reactions').append(label);
+ if(id==='scroll')option('reactions','fullRoll','始终完整翻滚');
 }
-option('pointerOptions','avoidText','输入文字时让开');
+
 option('pointerOptions','busyCursor','跟随系统忙碌光标');
 $('enableAll').onclick=()=>save({off:[]});
-document.querySelectorAll('#mark button').forEach(button=>button.onclick=()=>save({mark:button.value}));
+markButtons.forEach(button=>button.onclick=()=>save({mark:button.value}));
 function markInk(ink){if(state.mark!=='system')save({ink:{[state.mark]:ink}})}
 $('markInk').onchange=e=>markInk(e.target.value);
 $('markReset').onclick=()=>markInk(null);
 function styleControls(m){
  const {mark,ink,off}=state;
- document.querySelectorAll('#followMode button').forEach(b=>b.setAttribute('aria-pressed',state.chase===(b.value==='chase')));
+ followButtons.forEach(b=>b.setAttribute('aria-pressed',state.chase===(b.value==='chase')));
  $('enableAll').disabled=!off.length;
- document.querySelectorAll('#mark button').forEach(b=>b.setAttribute('aria-pressed',b.value===mark));
+ markButtons.forEach(b=>b.setAttribute('aria-pressed',b.value===mark));
  $('markControls').hidden=mark==='system';
  $('markInk').disabled=mark==='system';
  if(!imageKey||imageKey!==expectedMark()){$('markPreview').hidden=true;imageKey=''}
@@ -249,24 +308,23 @@ catHost.receive(m=>{
  }
  if(m.state)update(m);
  if(m.page)pendingPage=m.page;
- if(state&&pendingPage){const next=pendingPage;pendingPage=undefined;changePage(next==='play'?playgroundMode:next)}
+ if(state&&pendingPage){const next=pendingPage;pendingPage=undefined;changePage(next)}
  if(m.deactivate||m.cancel||('voice'in m&&!blocked))message(m);
 });
 window.addEventListener('message',e=>{
- if(page==='settings')return;
  const m=e.data;
  if(!route||!m||m.route!==route)return;
  // Both live frames share a navigation number. Only the inspector
  // may edit preferences. Only the playground can send sound or status.
  if(page==='play'&&e.source===inspector.contentWindow){
   if(m.loaded==='classic'){
-   inspectorReady=true;$('closeup').disabled=false;
+   inspectorReady=true;
    if(ready){panelFailed=false;window.clearTimeout?.(loadTimer)}
-   panelMessage({displayHz:window.catDisplay?.hz,state,animals,actions:names,blocked,layout:{closeUp,showSide},...galleryState()});
+   panelMessage({displayHz:window.catDisplay?.hz,state,animals,actions:names,blocked,layout:{showSide},...galleryState()});
+  }else if(m.mounted&&inspectorReady){
+   mountControls();
   }else if(m.sceneFailed){
-   panelFailed=true;inspectorReady=false;$('closeup').disabled=true;
-   inInspector=closeUp=false;layoutPlayground();
-   $('status').textContent='宠物选项加载失败，请重新点击试玩场';
+   inspectorReady=inInspector=false;reportFailure();layoutPlayground();
   }else if(inspectorReady&&!blocked){
    if(m.edit&&showSide)save(m.edit);
    if(m.previewFrame && ready)message({previewFrame:m.previewFrame});
@@ -280,21 +338,20 @@ window.addEventListener('message',e=>{
  if(e.source!==scene.contentWindow)return;
  if(m.loaded && m.loaded===page && m.route===route){
   if(page!=='play'||inspectorReady){panelFailed=false;window.clearTimeout?.(loadTimer)}
-  sceneReady(true);message({displayHz:window.catDisplay?.hz,state,animals,blocked,closeUp});
-  if(inspectorReady)panelMessage({layout:{closeUp,showSide}});
+  sceneReady(true);message({displayHz:window.catDisplay?.hz,state,animals,blocked,guides:guides(),hidePointer:$('hidePointer').checked});
+  if(inspectorReady)panelMessage({layout:{showSide}});
   return;
  }
  if(m.sceneFailed){
    window.clearTimeout?.(loadTimer);
    // Destroy the failed browsing context too. Dropping its messages alone
    // would leave an already running Web Audio loop in the old document.
-   route='';inScene=inInspector=closeUp=inspectorReady=false;sceneReady(false);layoutPlayground();
-   $('closeup').disabled=true;
-   const blank=document.createElement('iframe');
+   route='';inScene=inInspector=inspectorReady=false;sceneReady(false);layoutPlayground();
+     const blank=document.createElement('iframe');
    blank.id='scene';blank.title=scene.title;
    scene.replaceWith(blank);scene=blank;
    if(window.chrome?.webview){chrome.webview.postMessage('pcm:0:');chrome.webview.postMessage('pcm:1:')}
-   $('status').textContent='动画页面出错，请重新点击当前页签';
+   reportFailure();
    return;
  }
  if(!ready)return;
@@ -305,11 +362,14 @@ window.addEventListener('message',e=>{
  if(blocked)return;
  if(m.manual)resumePlay();
  if(m.status?.action&&!panelFailed){playStatus=names[m.status.id]||m.status.action;if(index<0)$('status').textContent=playStatus}
- if(page==='joints'&&typeof m.status?.below==='boolean')$('legend').classList.toggle('below',m.status.below);
+ if(guiding&&m.status){
+   if(Number.isFinite(m.status.speed))$('metrics').textContent='移动速度　'+m.status.speed+' 像素/秒';
+   if(m.status.lift)$('feet').textContent=m.status.lift.map((n,i)=>['左前','右前','左后','右后'][i]+(n<0?'接地':'抬起 '+n/10)).join('　');
+ }
+ if(guiding&&typeof m.status?.below==='boolean')$('legend').classList.toggle('below',m.status.below);
  if('inside'in m){inScene=m.inside;ownership()}
 
 });
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>changePage(b.dataset.tab==='play'?playgroundMode:b.dataset.tab));
 $('login').onchange=e=>send('login',e.target.checked);
 $('retrySave').onclick=()=>send('retrySave');
 $('check').onclick=()=>send('updates');$('exit').onclick=()=>send('quit');
@@ -327,12 +387,16 @@ $('mockVolume').oninput=e=>{
  if(!$('mockVolume').disabled&&v!==level){resumePlay();message({simulate:v===0?-1:Number(v>level)})}
  mock(v);
 };
-$('reset').onclick=()=>{resumePlay();mock(defaultDemoVolume);message({reset:true})};
+$('reset').onclick=()=>{
+ resumePlay();mock(defaultDemoVolume);$('fileInfo').hidden=true;
+ if(fileToy.style)fileToy.style.left=fileToy.style.top='';
+ message({reset:true});
+};
 $('defaults').onclick=()=>send('defaults');
 $('purrPreview').onclick=()=>send('purr');
 $('voicePreview').onclick=()=>send('voice');
 $('direction').onchange=e=>panelMessage({direction:e.target.selectedIndex});
-$('bone').onchange=e=>panelMessage({bone:e.target.checked});
+for(const key of ['bone','targets','path'])$(key).onchange=layoutPlayground;
 $('rate').onchange=e=>panelMessage({rate:+e.target.value});
 function setPlay(value,notify=true){
  active=value;

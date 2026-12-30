@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "guard.h"
-static int clicks,releases;
+static int clicks,releases,dragMoves;
 static DWORD catPid;
 static HANDLE catProcess;
 static HWND overlay,panel;
@@ -12,6 +12,7 @@ constexpr UINT trayMessage=WM_APP+1;
 static LRESULT CALLBACK target(HWND h,UINT msg,WPARAM w,LPARAM l){
  if(msg==WM_LBUTTONDOWN)++clicks;
  if(msg==WM_LBUTTONUP)++releases;
+ if(msg==WM_MOUSEMOVE&&(w&MK_LBUTTON))++dragMoves;
  return DefWindowProcW(h,msg,w,l);
 }
 static void pump(int ms){
@@ -124,6 +125,23 @@ static bool transition(UINT msg,WPARAM event,bool visible){
 static bool safeTarget(HWND h,POINT p){
  return GetForegroundWindow()==h&&WindowFromPoint(p)==h&&GetCapture()==nullptr&&menuState(false);
 }
+static bool dragTarget(HWND h){
+ POINT from{88,112},to{238,148};
+ ClientToScreen(h,&from);ClientToScreen(h,&to);
+ if(!safeTarget(h,from)||!safeTarget(h,to)||!SetCursorPos(from.x,from.y))return false;
+ pump(60);
+ if(!safeTarget(h,from))return false;
+ const int expected=clicks+1,prior=dragMoves;
+ INPUT event{};event.type=INPUT_MOUSE;event.mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
+ if(SendInput(1,&event,sizeof(INPUT))!=1)return false;
+ pump(60);
+ const bool moved=safeTarget(h,to)&&SetCursorPos(to.x,to.y);
+ pump(60);
+ event.mi.dwFlags=MOUSEEVENTF_LEFTUP;
+ if(SendInput(1,&event,sizeof(INPUT))!=1)return false;
+ pump(60);
+ return moved&&clicks==expected&&releases==expected&&dragMoves>prior&&safeTarget(h,to);
+}
 static int clickBatch(HWND h,const char* stage){
  printf("Checking click-through %s\n",stage);fflush(stdout);
  if(!waitFor(passive))return 8;
@@ -182,6 +200,8 @@ int main(int argc,char** argv){
  SetForegroundWindow(h);pump(300);
  const auto start=GetTickCount64();
  if(int error=clickBatch(h,"at startup"))return error;
+ if(!dragTarget(h))return 36;
+ printf("PASS mouse down, drag and release through Cat\n");
  pump(15000);
  if(int error=clickBatch(h,"after 15 s idle"))return error;
  for(int round=0;round<2;round++){

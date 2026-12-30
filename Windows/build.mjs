@@ -72,7 +72,7 @@ save(path.join(cache,'runtime-files.h'),
   '{L'+JSON.stringify(f.replaceAll('/','\\'))+','+fs.statSync(path.join(root,f)).size+'},').join('\n')+'\n};\n');
 const env={...process.env,ZIG_GLOBAL_CACHE_DIR:path.join(cache,'cache'),ZIG_LOCAL_CACHE_DIR:path.join(cache,'local')};
 const cmd=(...args)=>run(zig,args,{cwd:cache,env,stdio:'inherit'});
-const compile=(source,binary)=>cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/'+source,'cat.res','-o',binary,'-luser32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
+const compile=(source,binary)=>cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/'+source,'cat.res','-o',binary,'-luser32','-lgdi32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
 compile('cat.cpp',path.join(root,'Cat.exe'));
 if(process.argv.includes('--test-stall'))compile('stalled-host.cpp',path.join(cache,'StallTest.exe'));
 fs.mkdirSync('dist',{recursive:true});

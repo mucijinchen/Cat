@@ -34,11 +34,25 @@
     }
     // Scroll one page at a time, with a shared end stop for wheel, keyboard
     // and arrow input. A trackpad's inertial tail stays on the chosen page.
+    // Visual order matches CatAction.railOrder without changing clip IDs.
+    const order=[1,10,15,11,6,14,0,2,3,4,5,7,8,9,12,13];
     let first=0,count=4,step=0;
     function pageTo(start,smooth=true) {
         const track=$('moves');
         first=Math.max(0,Math.min(buttons.length-count,start));
         track.scrollTo({left:first*step,behavior:smooth&&!calm()?'smooth':'instant'});
+        const dots=$('pages'),pages=Math.ceil(buttons.length/count);
+        if(dots.childElementCount!==pages){
+            dots.replaceChildren();
+            for(let page=0;page<pages;page++){
+                const b=document.createElement('button');
+                b.setAttribute('aria-label','第 '+(page+1)+' 组动作');
+                b.onclick=()=>pageTo(page*count);
+                dots.append(b);
+            }
+        }
+        const at=first===buttons.length-count?pages-1:Math.floor(first/count);
+        [...dots.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===at));
         $('prevMoves').disabled=first===0;
         $('nextMoves').disabled=first+count>=buttons.length;
     }
@@ -47,8 +61,8 @@
         count=rail.clientWidth>=560?6:4;
         step=(track.clientWidth+8)/count;
         track.style.setProperty('--tile',(step-8)+'px');
-        if(clock.action>=0 && (clock.action<first || clock.action>=first+count))
-            first=Math.floor(clock.action/count)*count;
+        const pos=order.indexOf(clock.action);
+        if(pos>=0 && (pos<first || pos>=first+count))first=Math.floor(pos/count)*count;
         pageTo(first,false);
         paintMoves();
     }
@@ -75,15 +89,15 @@
             turn(travel>0);
         },{passive:false});
         track.onkeydown=e=>{
-            const current=buttons.indexOf(e.target);
+            const current=order.indexOf(buttons.indexOf(e.target));
             if(current<0)return;
             const dest={ArrowLeft:current-1,ArrowRight:current+1,Home:0,End:buttons.length-1}[e.key];
             if(!Number.isInteger(dest))return;
             e.preventDefault();
-            buttons[dest]?.focus({preventScroll:true});
+            buttons[order[dest]]?.focus({preventScroll:true});
         };
         track.onfocusin=e=>{
-            const i=buttons.indexOf(e.target);
+            const i=order.indexOf(buttons.indexOf(e.target));
             if(i>=0 && (i<first || i>=first+count))pageTo(Math.floor(i/count)*count,false);
         };
         fitRail();
@@ -170,6 +184,20 @@
           @media(min-height:596px){#side{gap:12px}#side article{gap:10px;padding:14px}#pets canvas{height:61px}}
           @media(max-height:554px){#side{gap:8px}#side article{padding:10px 12px;gap:7px}#pets canvas{height:47px}#summary{padding-top:5px}}
           @media(max-height:504px){#side article{padding:8px 12px;gap:6px}#pets canvas{height:40px}#summary{line-height:16px}}
+          #stage{grid-template-rows:minmax(0,1fr) 96px 14px;gap:6px}
+          #moves button,#moves button:is(:hover,[aria-pressed=true]){background:transparent;border-color:transparent;box-shadow:none;font-weight:550}
+          #moves button:is(:hover,[aria-pressed=true]){color:var(--ink)}
+          #rail{padding:0 9px;grid-template-columns:34px minmax(0,1fr) 34px}
+          #rail>.nav,#rail>.nav:disabled{width:32px;height:32px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--fg);box-shadow:0 1px 5px #00000009}
+          #rail>.nav:enabled:hover{color:var(--ink)}
+          #pages{display:flex;justify-content:center}
+          #pages button{background:none;border:0;width:22px;height:14px;display:grid;place-content:center}
+          #pages button:before{content:"";width:5px;height:5px;background:var(--muted);opacity:.45;border-radius:4px}
+          #pages button[aria-pressed=true]:before{background:var(--accent);width:14px;opacity:1}
+          #side{padding-right:3px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+          #side>*{flex:none}
+          #side article,#side article:first-child,#side article:nth-child(2),#side article:last-child{flex:none;max-height:none}
+          #side #directory{width:100%;background:var(--on);color:var(--ink);height:33px;font-weight:600;padding:3px 10px;position:sticky;top:0;z-index:3;box-shadow:0 0 0 5px var(--bg)}
         `;
         document.head.append(style);
         const root=document.createElement('main');
@@ -179,8 +207,8 @@
           '<div id="rail" title="双指左右滑动或滚动鼠标滚轮翻看动作">',
           '<button class="nav" id="prevMoves" aria-label="上一组动作"><svg viewBox="0 0 20 20"><path d="M12 4l-6 6 6 6"/></svg></button>',
           '<div id="moves" role="group" aria-label="全部动作"></div>',
-          '<button class="nav" id="nextMoves" aria-label="下一组动作"><svg viewBox="0 0 20 20"><path d="M8 4l6 6-6 6"/></svg></button></div></section>',
-          '<section id="side" aria-label="宠物设置"><article>',
+          '<button class="nav" id="nextMoves" aria-label="下一组动作"><svg viewBox="0 0 20 20"><path d="M8 4l6 6-6 6"/></svg></button></div><div id="pages" aria-label="动作分页"></div></section>',
+          '<section id="side" aria-label="宠物设置"><select id="directory" aria-label="设置目录"><option value="petOptions">设置目录　 ·　 选择宠物</option><option value="cursorOptions">光标与音效</option><option value="sceneOptions">画面与播放</option><option value="section-follow">跟随方式</option><option value="section-mark">标记与避让</option><option value="section-rest">休息与动作</option><option value="section-reactions">互动开关</option><option value="section-desk">桌面与启动</option><option value="section-check">关于 Cat</option><option value="summary">当前设置</option></select><article id="petOptions">',
           '<h2><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="5" cy="10" rx="2.1" ry="3"/><ellipse cx="10" cy="5.4" rx="2" ry="3"/><ellipse cx="16" cy="5.8" rx="2" ry="3"/><ellipse cx="20" cy="11.3" rx="2" ry="3"/><path d="M5 18q0-2 3-4l2-3c1-1.7 4-1.7 5 0l2 3c5 4 1 9-3 7q-2-1-4 0c-2 1-5 0-5-3Z"/></svg>选择宠物</h2>',
           '<div id="groups" role="group" aria-label="宠物类别"></div><div id="pets"></div>',
           '<label class="setting">毛色<span class="menu"><select id="variant"></select></span></label>',
@@ -198,6 +226,15 @@
           '<span id="summaryStripe"></span><span id="summaryOutline"></span><span id="summaryActions"></span></small>',
           '<button id="preset" title="恢复黑色短毛猫、100% 大小和爪印，开启文字避让，关闭音效。保留配色和互动设置。">恢复默认</button></article></section>'
         ].join('');
+        const blocks=root.querySelectorAll('#side article');
+        blocks[0].append(blocks[2].querySelector('.checks'));
+        blocks[1].id='cursorOptions';
+        blocks[1].querySelector('h2').lastChild.textContent='光标与音效';
+        const sound=document.createElement('div'),extra=document.createElement('div');
+        sound.id='soundSlot';extra.id='advanced';
+        blocks[1].append(sound);
+        blocks[2].before(extra);
+        blocks[2].querySelector('h2').lastChild.textContent='当前设置';
         applyLayout(root);
         if(api.interact)root.classList.add('windows');
         document.body.append(root);
@@ -208,6 +245,7 @@
             button.onclick=()=>select(i);
             return button;
         });
+        $('moves').replaceChildren(...order.map(id=>buttons[id]));
         ['猫','狗','蜘蛛','小宠'].forEach((name,i)=>{
             const button=document.createElement('button');
             button.textContent=name;
@@ -375,8 +413,8 @@
     function playback(next) {
         clock=next;
         origin=performance.now();
-        if(buttons && clock.action>=0 && (clock.action<first || clock.action>=first+count))
-            pageTo(Math.floor(clock.action/count)*count);
+        const pos=order.indexOf(clock.action);
+        if(buttons && pos>=0 && (pos<first || pos>=first+count))pageTo(Math.floor(pos/count)*count);
         if (!state) return;
         paintMoves();
         kick();
@@ -387,9 +425,8 @@
         if(!w||!h)return;
         const frame=muciGalleryFrame(CatClips.names[index],selected,w-2,h-2);
         let y=1+frame.center, scale=frame.scale;
-        if (closeUp) {
-            // Match the full stage. Keep all sixteen floors on the same
-            // baseline and fit the whole clip, including effects, above it.
+        if (index===clock.action) {
+            // Highlight only the playing action with a flat floor.
             y=h*.71;
             scale*=Math.min(1,(y-1)/frame.center,(h-y-1)/(h-2-frame.center));
             const radius=Math.min(w*.36,h*.48);
@@ -420,7 +457,8 @@
         raf=null;
         if(clock.playing) {
             const t=position(now);
-            for(let i=first;i<first+count;i++){
+            for(let j=first;j<first+count;j++){
+                const i=order[j];
                 if(clock.action<0 || i===clock.action)paintMove(i,muciGalleryPose(i,clock,t));
             }
         }
