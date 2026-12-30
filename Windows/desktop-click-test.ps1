@@ -1,5 +1,5 @@
 # Real shell test, confined to two temporary items on a disposable hosted runner.
-param([Parameter(Mandatory)][string]$Exe, [switch]$Baseline)
+param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) { throw 'Hosted Windows CI only' }
 $exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
@@ -26,11 +26,6 @@ public static class CatShellTest {
  [DllImport(lib)] public static extern bool SetCursorPos(int x,int y);
  [DllImport(lib)] static extern IntPtr WindowFromPoint(long p);
  [DllImport(lib)] static extern void mouse_event(uint buttons,uint x,uint y,uint data,UIntPtr info);
- [DllImport(lib)] static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
- [DllImport(lib)] static extern bool ScreenToClient(IntPtr hwnd, ref long p);
- [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
- [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr r,int x,int y);
- [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr r);
  [DllImport("shell32.dll",CharSet=CharSet.Unicode)] public static extern void SHChangeNotify(int id,int flags,string first,IntPtr second);
  public static IntPtr Icons() {
   IntPtr top=IntPtr.Zero;
@@ -44,15 +39,11 @@ public static class CatShellTest {
   return IntPtr.Zero;
  }
  static long Point(int x,int y){return ((long)y<<32)|(uint)x;}
- public static bool Protected(IntPtr host,int x,int y) {
-  long p=Point(x,y);if (!ScreenToClient(host,ref p))return false;
-  var r=CreateRectRgn(0,0,0,0);
-  try{return GetWindowRgn(host,r)>0 && !PtInRegion(r,(int)p,(int)(p>>32));}
-  finally{DeleteObject(r);}
- }
  [DllImport(lib,CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int cap);
  [DllImport(lib)] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
  [DllImport(lib)] public static extern bool ShowWindow(IntPtr h,int mode);
+ [DllImport(lib)] public static extern bool IsIconic(IntPtr h);
+ [DllImport(lib)] public static extern bool PostMessage(IntPtr h,int id,IntPtr w,IntPtr l);
  [DllImport(lib)] static extern bool GetWindowRect(IntPtr h, out Bounds rect);
  [DllImport(lib)] static extern int GetWindowLong(IntPtr h,int id);
  [DllImport(lib)] static extern IntPtr GetWindow(IntPtr h,int cmd);
@@ -97,7 +88,7 @@ function Test-Item([string]$Name, [int]$Clicks, $Window) {
   $x=$item[0]; $y=$item[1]
   if (![CatShellTest]::SetCursorPos($x,$y)) {throw 'Cursor positioning failed'}
   Start-Sleep -Milliseconds 350
-  if ($Window -and !$Baseline -and ![CatShellTest]::Protected($Window,$x,$y)) {throw 'Cat still owns the desktop pointer pixel'}
+  if ($Window -and ![CatShellTest]::IsWindowVisible($Window)) {throw 'Overlay disappeared during Explorer test'}
   [CatShellTest]::Click($list,$x,$y,$Clicks)
   if ($Clicks -eq 1) {
     Await-Test { $row=Get-DesktopItem $Name; $row -and $row[2] -eq 1 } 'select temporary item'
@@ -122,23 +113,30 @@ try {
   Test-Item $fileName 1 $null; Test-Item $folderName 1 $null
   Write-Output 'PASS Explorer selected temporary file and folder before Cat started'
   $p=Start-Process -FilePath $exe -ArgumentList '--tray' -PassThru
-  $line=(Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine
-  Write-Output "Cat command line: [$line]"
+  Write-Output "Started isolated Cat PID $($p.Id)"
   Await-Test { [CatShellTest]::IsWindowVisible([CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')) } 'live overlay'
   Write-Output 'PASS Cat overlay visible'
   Start-Sleep -Milliseconds 1100
   $panel=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat')
   if ([CatShellTest]::IsWindowVisible($panel)) {
-    Write-Output 'Minimizing visible home to uncover the desktop'
-    [CatShellTest]::ShowWindow($panel,6) | Out-Null
-    Start-Sleep -Milliseconds 600
+    throw 'The tray-only start opened the home window'
   }
   $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
-  if (!$Baseline) { Write-Output 'Checking native region at each icon' }
+  Write-Output 'Checking Explorer hit tests with desktop overlay visible'
   foreach ($round in 1..3) {
     Test-Item $fileName 1 $overlay; Test-Item $folderName 1 $overlay
   }
   Write-Output 'PASS Explorer selected the file and folder three times with Cat'
+  Start-Process -FilePath $exe -Wait
+  Await-Test { [CatShellTest]::IsWindowVisible($panel) } 'open real home'
+  Start-Sleep -Milliseconds 1600
+  [CatShellTest]::ShowWindow($panel,6) | Out-Null
+  Await-Test { [CatShellTest]::IsIconic($panel) } 'minimize home'
+  Start-Sleep -Milliseconds 700
+  Test-Item $fileName 1 $overlay; Test-Item $folderName 1 $overlay
+  [CatShellTest]::PostMessage($panel,0x10,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
+  Await-Test { ![CatShellTest]::IsWindowVisible($panel) } 'close home'
+  Write-Output 'PASS Explorer selection after opening and minimizing the home window'
   Test-Item $fileName 1 $overlay; Test-Item $folderName 2 $overlay
   function Get-TestExplorer { $shell.Windows() | Where-Object { $_.LocationURL -and ([uri]$_.LocationURL).LocalPath.TrimEnd('\') -eq $folder } | Select-Object -First 1 }
   Await-Test { Get-TestExplorer } 'open desktop folder'
@@ -156,7 +154,10 @@ try {
   Start-Process $exe -ArgumentList '--quit' -Wait
   if (!$p.WaitForExit(8000)) {throw 'App quit failed'}
 } catch {
-  if ($p -and !$p.HasExited) { $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)" }
+  if ($p -and !$p.HasExited) {
+    $p.Refresh(); Write-Output "Cat window: $($p.MainWindowTitle)"
+    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Select-Object Name,ProcessId
+  }
   Write-Output $_.ScriptStackTrace
   throw
 } finally {

@@ -218,6 +218,49 @@ struct EndpointListener final:IAudioEndpointVolumeCallback {
   PostMessageW(window,VOL_CHANGED,0,0);return S_OK;
  }
 } listener;
+// Visual hosting can leave a second, monitor-sized HWND behind ordinary
+// apps and in front of Explorer. It is a sibling, not a child of desk.h,
+// so it does not inherit the overlay's hit-test policy. Restrict the fix
+// to this WebView's browser process, unowned composition surface and bounds.
+// Do not touch the interactive controller, popup menus or other browsers.
+struct DesktopSurface {
+ UINT32 browser=0;
+ HWND known=nullptr;
+ bool safe=true;
+ RECT bounds{};
+ bool matches(HWND h) const {
+  DWORD pid=0;
+  if(!h||!GetWindowThreadProcessId(h,&pid)||pid!=browser||GetWindow(h,GW_OWNER))return false;
+  constexpr LONG_PTR flags=WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_NOREDIRECTIONBITMAP;
+  if((GetWindowLongPtrW(h,GWL_EXSTYLE)&flags)!=flags||!(GetWindowLongPtrW(h,GWL_STYLE)&WS_POPUP))return false;
+  WCHAR name[64];RECT r{};
+  return GetClassNameW(h,name,ARRAYSIZE(name))&&!lstrcmpW(name,L"Chrome_WidgetWin_1")&&
+         GetWindowRect(h,&r)&&EqualRect(&r,&bounds);
+ }
+ static BOOL CALLBACK visit(HWND h,LPARAM arg){
+  auto& surface=*reinterpret_cast<DesktopSurface*>(arg);
+  if(!surface.matches(h))return TRUE;
+  surface.known=h;
+  const auto style=GetWindowLongPtrW(h,GWL_EXSTYLE);
+  if(!(style&WS_EX_TRANSPARENT)){
+   SetWindowLongPtrW(h,GWL_EXSTYLE,style|WS_EX_TRANSPARENT);
+   if(!(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TRANSPARENT)&&surface.matches(h))surface.safe=false;
+  }
+  return TRUE;
+ }
+ void check(bool fullScan=false){
+  if(!desk.web||!browser||!GetWindowRect(desk.h,&bounds))return;
+  safe=true;
+  if(fullScan||!matches(known)){
+   known=nullptr;
+   EnumWindows(visit,reinterpret_cast<LPARAM>(this));
+  }else visit(known,reinterpret_cast<LPARAM>(this));
+  if(!safe){
+   // Never leave a failed input shield over the desktop.
+   active=false;ShowWindow(desk.h,SW_HIDE);desk.visible(false);PostQuitMessage(1);
+  }
+ }
+} desktopSurface;
 VolumeGate gate;
 LPWSTR endpointID;
 bool subscribed,pendingVolume,boundOnce;
@@ -262,22 +305,6 @@ void volume(bool notification=false){
  if(voice==VolumeGate::animationOnly||(!enabled&&voice>=0))desk.send(L"{\"voice\":-1}");
  else if(voice>=0)desk.send(voice?L"{\"voice\":1}":L"{\"voice\":0}");
 }
-// Exclude the real hot spot from the native window, even over an opaque
-// frame of the pet. Explorer can hit its icon directly without waiting for
-// WebView2, a transparent hit-test reply or a synthesized mouse event.
-// Window regions use physical, window-relative pixels on *every* display.
-bool leavePointerOpen(POINT p,const RECT& r){
- const LONG x=p.x-r.left,y=p.y-r.top;
- HRGN surface=CreateRectRgn(0,0,r.right-r.left,r.bottom-r.top);
- HRGN hotspot=CreateRectRgn(x,y,x+1,y+1);
- bool ok=surface&&hotspot&&CombineRgn(surface,surface,hotspot,RGN_DIFF)!=ERROR;
- if(hotspot)DeleteObject(hotspot);
- // SetWindowRgn takes ownership only on success. DirectComposition does
- // its own presents, don't invalidate a monitor-sized window per move.
- if(ok&&SetWindowRgn(desk.h,surface,FALSE))return true;
- if(surface)DeleteObject(surface);
- return false;
-}
 void sample(PCWSTR action,int dx,int dy){
  if(!active||locked||!desk.ready||!desk.controller)return;
  POINT p;if(!GetCursorPos(&p))return;
@@ -304,12 +331,8 @@ void sample(PCWSTR action,int dx,int dy){
  static UINT lastDpi=0;
  change=change||lastDpi!=dpi;
  applied=r;displayDirty=false;
- if((change||p.x!=previous.x||p.y!=previous.y)&&!leavePointerOpen(p,r)){
-  // A failed allocation must never leave a visible input shield.
-  active=false;ShowWindow(desk.h,SW_HIDE);PostQuitMessage(1);return;
- }
  if(stationary&&!change)return;
- if(change)leftButton={};
+ if(change){leftButton={};desktopSurface.check(true);if(!active)return;}
  monitor=next;previous=p;lastDpi=dpi;
  if(!lstrcmpW(action,L"left"))leftButton.set(true,GetTickCount64());
  else if(!lstrcmpW(action,L"up"))leftButton={};
@@ -421,7 +444,7 @@ void setActive(bool on){
  if(on&&!passive()){PostQuitMessage(1);return;}
  if(!on)ShowWindow(desk.h,SW_HIDE);
  desk.visible(on);
- if(on){previous.x=LONG_MIN;sample();if(!active)return;sampleBusy();ShowWindow(desk.h,SW_SHOWNOACTIVATE);}
+ if(on){previous.x=LONG_MIN;sample();sampleBusy();ShowWindow(desk.h,SW_SHOWNOACTIVATE);desktopSurface.check(true);}
 }
 void panelVisibility(){
  if(!ui.ready)return;
@@ -649,6 +672,10 @@ void loadView(View& v){
 HRESULT attach(View& v,ICoreWebView2Controller* c){
  v.controller=c;c->AddRef();v.loading=false;v.recovery.recreate=false;
  CHECK(c->get_CoreWebView2(&v.web));
+ if(&v==&desk){
+  desktopSurface={};
+  CHECK(v.web->get_BrowserProcessId(&desktopSurface.browser));
+ }
  ICoreWebView2_3* folders=nullptr;
  CHECK(v.web->QueryInterface(IID_PPV_ARGS(&folders)));
  CHECK(folders->SetVirtualHostNameToFolderMapping(L"cat.internal",path,COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY));
@@ -830,6 +857,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   refreshDisplay(main?desk:ui);break;
  case pulseMessage:
   InterlockedIncrement(&pumpSequence);
+  if(main&&active)desktopSurface.check();
   if(main&&active&&!passive()){ShowWindow(h,SW_HIDE);PostQuitMessage(1);}
   return 0;
  case VOL_CHANGED:

@@ -76,10 +76,7 @@ constexpr int SW_HIDE=0,SW_SHOWNOACTIVATE=1;
 void ShowWindow(int,int){}
 void PostQuitMessage(int){}
 bool passive(){return true;}
-POINT lastHotspot;int regionChanges;
-bool leavePointerOpen(POINT p,const RECT& r){
- lastHotspot={p.x-r.left,p.y-r.top};regionChanges++;return true;
-}
+struct {int checks=0;void check(bool){checks++;}} desktopSurface;
 void sample(PCWSTR=L"",int=0,int=0);
 bool IsIconic(int){return minimized;}
 int GetForegroundWindow(){return foreground;}
@@ -117,8 +114,6 @@ void packet(bool main,PCWSTR s){
 int displays(){
  auto poll=[](){sample(L"",0,0);};
  poll();EXPECT(desk.sends==1&&x==40&&y==60&&changed);
- EXPECT(lastHotspot.x==cursor.x-screen.left&&lastHotspot.y==cursor.y-screen.top);
- poll();EXPECT(regionChanges==1);
  cursor={-1140,30};screen={-1440,-120,-1440,780};dpi=144;
  poll();EXPECT(moves==1&&desk.sends==1);
  screen.right=0;screen.bottom=screen.top;
@@ -133,9 +128,8 @@ int displays(){
  EXPECT(desk.sends==2&&x==200&&y==100&&changed);
  EXPECT(viewWidth==960&&viewHeight==600&&viewDPI==1.5);
  poll();EXPECT(desk.sends==2);
- EXPECT(lastHotspot.x==cursor.x-screen.left&&lastHotspot.y==cursor.y-screen.top);
- const int stationaryRegions=regionChanges;
- sample(L"left",0,0);EXPECT(leftButton.down&&!changed&&stationaryRegions==regionChanges);
+ EXPECT(desktopSurface.checks==2);
+ sample(L"left",0,0);EXPECT(leftButton.down&&!changed);
  int before=moves,count=desk.sends;
  for(int i=0;i<200;i++){displayDirty=true;poll();}
  EXPECT(!displayDirty&&moves==before&&desk.sends==count&&leftButton.down);

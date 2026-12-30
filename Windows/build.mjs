@@ -57,7 +57,8 @@ for(const n of ['desktop','mixer','paws','bridge','desktopUI','sheet'])copy('Res
 const html=read('Resources/index.html').replace(' worker-src blob:;', '').replace('<canvas></canvas>','<canvas></canvas>\n<script src="runtime.js"></script><script src="pcm.js"></script>');
 // Match the outer studio's color scheme before the first paint. Otherwise
 // Chromium inserts a white backing between a dark host and its clear canvas.
-const scene=html.replace('<style>', '<meta name="color-scheme" content="light dark">\n<style>');
+// The inspector can display only its locally rendered marker bitmaps.
+const scene=html.replace("default-src 'none';","default-src 'none'; img-src data:;").replace('<style>', '<meta name="color-scheme" content="light dark">\n<style>');
 for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','classic','scene']}))
  save(path.join(target,name+'.html'),(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):scene)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n'));
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
@@ -72,7 +73,7 @@ save(path.join(cache,'runtime-files.h'),
   '{L'+JSON.stringify(f.replaceAll('/','\\'))+','+fs.statSync(path.join(root,f)).size+'},').join('\n')+'\n};\n');
 const env={...process.env,ZIG_GLOBAL_CACHE_DIR:path.join(cache,'cache'),ZIG_LOCAL_CACHE_DIR:path.join(cache,'local')};
 const cmd=(...args)=>run(zig,args,{cwd:cache,env,stdio:'inherit'});
-const compile=(source,binary)=>cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/'+source,'cat.res','-o',binary,'-luser32','-lgdi32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
+const compile=(source,binary)=>cmd('cc','-target','x86_64-windows-gnu','-fno-exceptions','-fno-rtti','-fms-extensions','-std=c++17','-Ibuild/native/include','-I.','-Os','-s','-municode','-Wl,--subsystem,windows','../../Windows/'+source,'cat.res','-o',binary,'-luser32','-lshell32','-lole32','-ladvapi32','-lwinmm','-lcrypt32','-lpsapi','-ldwmapi','-ldcomp','-lwtsapi32','-luuid','-lshlwapi');
 compile('cat.cpp',path.join(root,'Cat.exe'));
 if(process.argv.includes('--test-stall'))compile('stalled-host.cpp',path.join(cache,'StallTest.exe'));
 fs.mkdirSync('dist',{recursive:true});

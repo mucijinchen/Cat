@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 SOURCE = (ROOT / 'cat.cpp').read_text(encoding='utf-8')
 # Preserve unbind(), volume(), and their real state, including the retry timer.
 start = SOURCE.index('VolumeGate gate;')
-end = SOURCE.index('\nbool leavePointerOpen(', start)
+end = SOURCE.index('\nvoid sample(', start)
 STUBS = r'''
 #include "input.h"
 #include <assert.h>
