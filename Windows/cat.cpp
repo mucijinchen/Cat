@@ -1287,10 +1287,22 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=cls;
  wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));
  RegisterClassW(&wc);
- desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
-  cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
- MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
- if(!SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA))return 1;
+ // Only the DirectComposition tree supplies pixels for the desktop.
+ // Avoid a second, monitor-sized bitmap on host z-order changes. Keep
+ // the same click-through styles in both paths, including the fallback.
+ auto makeOverlay=[&](bool direct)->HWND{
+  constexpr DWORD flags=WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED;
+  HWND h=CreateWindowExW(flags|(direct?WS_EX_NOREDIRECTIONBITMAP:0),
+   cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
+  if(!h)return nullptr;
+  if(!direct){MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(h,&glass);}
+  if(SetLayeredWindowAttributes(h,0,255,LWA_ALPHA))return h;
+  DestroyWindow(h);
+  return nullptr;
+ };
+ desk.h=makeOverlay(true);
+ if(!desk.h)desk.h=makeOverlay(false);
+ if(!desk.h)return 1;
  int dpi=GetDpiForSystem();
  RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
  auto min=[](int a,int b){return a<b?a:b;};
