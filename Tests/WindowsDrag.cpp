@@ -420,6 +420,9 @@ static bool observePromotions(bool concurrentRead){
           timing.qpcCompose*1000./freq.QuadPart-request,timing.qpcVBlank*1000./freq.QuadPart-request,
           timing.qpcRefreshPeriod*1000./freq.QuadPart);
   }
+  BYTE alpha=0; DWORD attrs=0;
+  if(!GetLayeredWindowAttributes(overlay,nullptr,&alpha,&attrs)||
+     !(attrs&LWA_ALPHA)||alpha!=255)ok=false;
   if(!inFront(overlay,board)||!ours(W/2,H/2)||GetForegroundWindow()!=board||
      !(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)||
      !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST)){ok=false;break;}
