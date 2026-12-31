@@ -473,7 +473,7 @@ bool passive(){return passiveWith(GetWindowLongPtrW(desk.h,GWL_EXSTYLE));}
 // Receive only event notifications. No input hooks, title reads or changes
 // to peer windows. Out-of-context notifications run on this same thread.
 // A nested notification must not re-enter an unfinished SetWindowPos.
-constexpr UINT orderChanged=WM_APP+19;
+constexpr UINT orderChanged=WM_APP+19, republishPet=WM_APP+20;
 struct DesktopOrder {
  HWINEVENTHOOK focus{},show{},reorder{};
  StackOrder<HWND> budget;
@@ -493,10 +493,20 @@ struct DesktopOrder {
   knownPeer=h;knownClass=atom;
   return true;
  }
- bool queued=false,checking=false,running=false;
+ bool queued=false,checking=false,running=false,republishPending=false;
+ // Keep a z-only change in the hook. Once the window manager has
+ // returned to the normal pump, publish the existing pixels once.
+ // An equivalent SetRoot on the already bound visual isn't new content.
+ void publishAfterOrder(){
+  if(!republishPending)return;
+  republishPending=false;
+  if(!running||!active||locked||paused||insideStudio||
+     !IsWindowVisible(desk.h)||!passive())return;
+  publishOverlay();
+ }
  void start();
  void stop(){
-  running=false;
+  running=false;republishPending=false;
   if(focus)UnhookWinEvent(focus);
   if(show)UnhookWinEvent(show);
   if(reorder)UnhookWinEvent(reorder);
@@ -582,15 +592,13 @@ void DesktopOrder::check(bool notified){
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING;
   if(SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)){
-   // Submit on the same device as the live WebView. Touching layered
-   // alpha on every raise starts a second window-manager update and can
-   // contend with a concurrent desktop read. Do not detach the visual,
-   // invalidate a peer, or wait on a blocking DwmFlush on the input thread.
-   BYTE alpha=0;DWORD attributes=0;
-   if(!GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)||
-      !(attributes&LWA_ALPHA)||alpha!=255)publishOverlay();
-   if(desk.ready&&comp&&target&&root&&SUCCEEDED(target->SetRoot(root)))
-    comp->Commit();
+   // A screen read can be in flight before the peer's reorder even
+   // completes. Keep the live tree attached and never clear, hide or
+   // resize it. Coalesce nested repairs and avoid waiting for DWM.
+   if(!republishPending){
+    republishPending=true;
+    if(!PostMessageW(desk.h,republishPet,0,0))publishAfterOrder();
+   }
   }
  }
 }
@@ -1132,6 +1140,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_MOVE:
   if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();
   refreshDisplay(main?desk:ui);break;
+ case republishPet:
+  if(main)desktopOrder.publishAfterOrder();
+  return 0;
  case orderChanged:
   if(main && desktopOrder.queued){
    desktopOrder.queued=false;
