@@ -182,3 +182,21 @@ struct MotionBudget {
         return true
     }
 }
+
+// Keep a fast reply from replacing a late drag pose in the very same
+// compositor interval. Arm only on an actual overrun, then give time
+// back on each frame. Never wait for an extra refresh on a healthy drag.
+struct DragPacing {
+    private var earliest = 0.0
+    private var rate = 0
+    mutating func delay(at now: Double, hz: Int, late: Bool) -> Double {
+        if rate != hz { earliest = 0; rate = hz }
+        guard hz > 60 else {return 0}
+        let period = 1/Double(hz)
+        // Bound additional delay to less than one refresh (7 ms absolute)
+        // and reclaim 4% of a period on each subsequent early reply.
+        let wait = min(0.007, period * 0.82, max(0,earliest-now))
+        earliest = late || wait>0 ? now + wait + period * 0.96 : 0
+        return wait
+    }
+}

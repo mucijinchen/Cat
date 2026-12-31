@@ -90,6 +90,37 @@ do {
               "快速移动、反向和停止时猫和球原像素、锚点与前后关系不变 " + String(describing:scale))
     }
 }
+// Inject completion times only. The display clock and real frame counts
+// must remain unchanged, including after a switch to a slower display.
+do {
+    for hz in [120,144,240,360] {
+        let period=1.0/Double(hz)
+        var pacing=DragPacing()
+        let ordinary=(0..<60).allSatisfy { i in
+            pacing.delay(at:Double(i)*period,hz:hz,late:false)==0
+        }
+        check(ordinary,"正常拖球即时显示 " + String(hz))
+        var previous = -Double.infinity
+        var spaced = true
+        for i in 0..<90 {
+            // One late response, followed by two faster ones.
+            let seconds=Double(i/3)*3 + [1.32,1.94,2.59][i%3]
+            let t=seconds*period
+            let delay=pacing.delay(at:t,hz:hz,late:i%3==0)
+            let displayed=t+delay
+            spaced = spaced && delay>=0 && delay<=0.007 && delay<period &&
+                displayed-previous > period*0.93
+            previous=displayed
+        }
+        check(spaced,"拖球晚帧与随后的帧错开提交，延迟有界 " + String(hz))
+        let recovered=(0..<30).map { i in
+            pacing.delay(at:(92.0+Double(i))*period,hz:hz,late:false)
+        }
+        check(recovered.last==0,"拖球追上进度后恢复即时提交 " + String(hz))
+        _=pacing.delay(at:5,hz:hz,late:true)
+        check(pacing.delay(at:5.001,hz:60,late:true)==0,"刷新率改变会清理前一屏的节奏 " + String(hz))
+    }
+}
 // The rates above the physical test panel are deterministic clock inputs.
 do {
     var budget = MotionBudget()

@@ -296,6 +296,9 @@ final class DesktopController: NSObject {
   private var bodyActive = false, bodyBusy = false
   private var bodyEpoch = 0
   private var bodyRequested = false
+  private var dragPacing = DragPacing()
+  private var dragDelivery: DispatchWorkItem?
+  private var pendingDrag: Any?
   private var bodyStarted = -Double.infinity
   private var bodyIdleSince = -Double.infinity, bodyObserveFrom = 0.0
   var bodyCeiling:Int { bodyBudget.limit }
@@ -365,6 +368,7 @@ final class DesktopController: NSObject {
       bodyIdleSince=CACurrentMediaTime()
       bodyEpoch &+= 1
       bodyBusy=false
+      cancelDragDelivery()
       bodyRequested=false
       if afterPaint && !overText && !spin.ownsSurface && awaitingFrames {returnBodyAfterPaint()}
       else {revealWebBody()}
@@ -376,12 +380,15 @@ final class DesktopController: NSObject {
     guard awaitingFrames, !overText, !spin.ownsSurface else { setBodyActive(false);return }
     let now=CACurrentMediaTime()
     if now>=bodyObserveFrom && bodyBudget.desktopTick(now:now,drawing:bodyBusy,
-        pending:bodyRequested,started:bodyStarted) { updateClockRate() }
+        pending:bodyRequested,started:bodyStarted) {
+      cancelDragDelivery()
+      updateClockRate()
+    }
     guard !bodyBusy else {bodyRequested=true;return}
     requestBody()
   }
   private func requestBody() {
-    let epoch=bodyEpoch, now=CACurrentMediaTime()
+    let epoch=bodyEpoch, toy=toyEpoch, now=CACurrentMediaTime()
     bodyBusy=true
     bodyRequested=false
     bodyStarted=now
@@ -395,14 +402,41 @@ final class DesktopController: NSObject {
         self.setBodyActive(false,afterPaint:true)
         return
       }
-      if !(value is NSNull) {
-        guard value != nil else {self.setBodyActive(false);return}
-        self.presentBody(value)
+      if toy == self.toyEpoch && !(value is NSNull) {
+        guard let value else {self.setBodyActive(false);return}
+        if self.gesture.dragging {self.deliverDrag(value,late:self.bodyRequested)}
+        else {self.presentBody(value)}
       }
       // One outstanding draw plus at most one coalesced request. Resolve
       // the latest input without a second display interval in the queue.
       if self.bodyRequested && self.bodyActive { self.requestBody() }
     }
+  }
+  private func cancelDragDelivery() {
+    dragDelivery?.cancel()
+    dragDelivery=nil
+    pendingDrag=nil
+    dragPacing=DragPacing()
+  }
+  private func deliverDrag(_ value:Any, late:Bool) {
+    // One retained packet at most. It contains both the body and yarn.
+    // Replace a superseded packet without adding another period of delay.
+    if dragDelivery != nil {pendingDrag=value;return}
+    let delay=dragPacing.delay(at:CACurrentMediaTime(),hz:bodyBudget.rate,late:late)
+    guard delay>0 else {presentBody(value);return}
+    pendingDrag=value
+    let epoch=bodyEpoch, toy=toyEpoch
+    let item=DispatchWorkItem { [weak self] in
+      guard let self, self.bodyEpoch==epoch, self.toyEpoch==toy else {return}
+      self.dragDelivery=nil
+      let packet=self.pendingDrag
+      self.pendingDrag=nil
+      guard let packet, self.bodyActive, self.gesture.dragging, self.awaitingFrames,
+            !self.overText, !self.spin.ownsSurface else {return}
+      self.presentBody(packet)
+    }
+    dragDelivery=item
+    DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:item)
   }
   private func presentBody(_ frame: Any?) {
     CATransaction.begin();CATransaction.setDisableActions(true)
@@ -660,6 +694,7 @@ final class DesktopController: NSObject {
   }
 
   private func syncOptions() {
+    cancelDragDelivery()
     // As with followStep, Reduce Motion must never predict a new
     // position. Interpolate only the displacement already on screen.
     smoothDescent = !model.config.debug
@@ -970,6 +1005,7 @@ final class DesktopController: NSObject {
     return i == 0 ? .ball : .tail
   }
   private func cancelGesture() {
+    cancelDragDelivery()
     flushWheel()
     let action = gesture.cancel()
     if !action.isEmpty {
@@ -977,6 +1013,7 @@ final class DesktopController: NSObject {
     }
   }
   private func invalidateHandles() {
+    cancelDragDelivery()
     toyEpoch &+= 1
     for handle in handles {
       handle.ignoresMouseEvents = true
