@@ -461,11 +461,11 @@ void raw(LPARAM l){
 void tab(){
  wchar_t m[64];StringCchPrintfW(m,64,L"{\"page\":\"%s\"}",page);ui.send(m);
 }
-bool passive(){
+bool passiveWith(LONG_PTR styles){
  constexpr DWORD required=WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_NOACTIVATE;
- const auto styles=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  return (styles&required)==required&&!IsWindowEnabled(desk.h);
 }
+bool passive(){return passiveWith(GetWindowLongPtrW(desk.h,GWL_EXSTYLE));}
 // Observe the desktop window order on the thread that owns the overlay.
 // Receive only event notifications. No input hooks, title reads or changes
 // to peer windows. Out-of-context notifications run on this same thread.
@@ -537,7 +537,9 @@ void DesktopOrder::check(bool notified){
  const auto now=GetTickCount64();
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
- bool covered=!(GetWindowLongPtrW(desk.h,GWL_EXSTYLE)&WS_EX_TOPMOST);
+ const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
+ const bool pinnedHost=(own&WS_EX_TOPMOST)!=0;
+ bool covered=!pinnedHost;
  if(!covered){
   const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
   if(!budget.scan(above,current,pinned,now,notified)||!above)return;
@@ -545,7 +547,8 @@ void DesktopOrder::check(bool notified){
   if(!GetWindowRect(desk.h,&screen))return;
   // Bound the walk even if other processes are rapidly reordering windows.
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
-   if(!IsWindowVisible(above)||IsIconic(above))continue;
+   const auto style=GetWindowLongPtrW(above,GWL_STYLE);
+   if((style&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)continue;
    RECT rect{},overlap{};
    if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
    if(!eligibleClass(above))continue;
@@ -559,12 +562,14 @@ void DesktopOrder::check(bool notified){
    peer=above;covered=true;break;
   }
  }
- if(covered&&passive()&&budget.repair(peer,now)){
-  // Only move our host in the z-order. Keep normal DWM invalidation
-  // and paint handling, including when a screen read is in progress.
+ if(covered&&passiveWith(own)&&budget.repair(peer,now)){
+  // A competing topmost window changes our position *within* the
+  // topmost band. Move to its head, without reassigning topmost status.
+  // Restore that status explicitly only if it was actually lost.
+  // Keep normal repaint and never activate, resize or change any peer.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING;
-  SetWindowPos(desk.h,HWND_TOPMOST,0,0,0,0,promote);
+  SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote);
  }
 }
 void setActive(bool on){

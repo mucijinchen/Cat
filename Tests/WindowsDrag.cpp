@@ -268,6 +268,7 @@ static bool focusBoard(){
 }
 static bool checkStack(const char* name,bool pinned,bool full){
  const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+ if(!(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST))return false;
  if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
  pump(100);
  if(!focusBoard()||!pointer(W/2,0))return false;
@@ -382,6 +383,7 @@ static bool observePromotions(bool concurrentRead){
  printf("Probe mode=%s\n",concurrentRead?"DXGI+GDI":"DXGI");
  trace.samples.clear();trace.available=false;trace.ready=false;trace.status=E_FAIL;
  const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+ if(!(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST))return false;
  if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
  pump(160);
  if(!focusBoard()||!pointer(W/2,0))return false;
@@ -419,7 +421,8 @@ static bool observePromotions(bool concurrentRead){
           timing.qpcRefreshPeriod*1000./freq.QuadPart);
   }
   if(!inFront(overlay,board)||!ours(W/2,H/2)||GetForegroundWindow()!=board||
-     !(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)){ok=false;break;}
+     !(GetWindowLongPtrW(board,GWL_EXSTYLE)&WS_EX_TOPMOST)||
+     !(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST)){ok=false;break;}
   pump(176);
  }
  active=false;if(observer){WaitForSingleObject(observer,INFINITE);CloseHandle(observer);}
