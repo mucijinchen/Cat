@@ -136,6 +136,14 @@ struct MotionBudget {
         limit = rate
     }
 
+    // The native overlay has one draw in flight and one pending slot.
+    // A first late tick uses that slot and can still be served immediately
+    // on completion. Only count a miss if a later tick overwrites it.
+    mutating func desktopTick(now: Double, drawing: Bool, pending: Bool, started: Double) -> Bool {
+        let missed = drawing && pending && now-started >= 1/Double(max(1,rate))
+        return observe(now:now,busy:missed,desktop:true)
+    }
+
     mutating func observe(now: Double, busy: Bool, desktop: Bool = false) -> Bool {
         guard limit > 60 else { return false }
         guard let start = first, now > start, now-start < 2 else {

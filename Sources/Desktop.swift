@@ -375,10 +375,8 @@ final class DesktopController: NSObject {
     guard bodyActive else {return}
     guard awaitingFrames, !overText, !spin.ownsSurface else { setBodyActive(false);return }
     let now=CACurrentMediaTime()
-    // Display callbacks can bunch up during an activation or drag. Only
-    // count a miss if the last draw really occupied its whole budget.
-    let late = bodyBusy && now-bodyStarted >= 1/Double(bodyBudget.rate)
-    if now>=bodyObserveFrom && bodyBudget.observe(now:now,busy:late,desktop:true) { updateClockRate() }
+    if now>=bodyObserveFrom && bodyBudget.desktopTick(now:now,drawing:bodyBusy,
+        pending:bodyRequested,started:bodyStarted) { updateClockRate() }
     guard !bodyBusy else {bodyRequested=true;return}
     requestBody()
   }

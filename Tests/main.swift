@@ -128,6 +128,26 @@ do {
     check(budget.rate==60,"持续渲染过载时桌面仍可主动降档")
     for i in 361...600 { _ = budget.observe(now:Double(i)/60,busy:false,desktop:true) }
     check(budget.rate==120,"过载结束后桌面恢复高刷")
+    for hz in [120,144,240,360] {
+        budget.reset(hz)
+        for i in 0...hz*3 {
+            let now=Double(i)/Double(hz)
+            // A slightly late callback every third tick is caught up by the
+            // already existing pending redraw. No request needs replacing.
+            _ = budget.desktopTick(now:now,drawing:i%3==0,pending:false,started:now-1.1/Double(hz))
+        }
+        check(budget.rate==hz,"拖动时仍能完成的待绘帧不会触发降档 " + String(hz))
+        for i in 1...hz*4 {
+            let now=3+Double(i)/Double(hz)
+            _ = budget.desktopTick(now:now,drawing:true,pending:true,started:now-0.1)
+        }
+        check(budget.rate==60,"拖动时持续丢失请求仍会退至节能保护档 " + String(hz))
+        for i in 1...hz*20 {
+            let now=7+Double(i)/Double(hz)
+            _ = budget.desktopTick(now:now,drawing:false,pending:false,started:now)
+        }
+        check(budget.rate==hz,"拖动负载恢复后重新请求面板刷新率 " + String(hz))
+    }
     budget.reset(0)
     check(budget.rate == 0 && budget.limit==0,"隐藏后清空负载记录")
 }
