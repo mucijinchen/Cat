@@ -537,7 +537,14 @@ void DesktopOrder::check(bool notified){
  if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
  checking=true;
  struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
- const auto now=GetTickCount64();
+ // GetTickCount64 can quantize multiple high-refresh intervals into
+ // one tick. Keep scan and repair in the same monotonic millisecond base.
+ static const auto frequency=[](){
+  LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart;
+ }();
+ LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);
+ const auto now=static_cast<ULONGLONG>(stamp.QuadPart/frequency)*1000+
+                static_cast<ULONGLONG>(stamp.QuadPart%frequency)*1000/frequency;
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
@@ -565,7 +572,7 @@ void DesktopOrder::check(bool notified){
    peer=above;covered=true;break;
   }
  }
- if(covered&&passiveWith(own)&&budget.repair(peer,now)){
+ if(covered&&passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
   // A competing topmost window changes our position *within* the
   // topmost band. Move to its head, without reassigning topmost status.
   // Restore that status explicitly only if it was actually lost.

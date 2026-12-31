@@ -15,6 +15,19 @@ int main(){
  RefreshMode desk,studio;
  unsigned rates[]={0,1,50,60,75,90,120,144,165,240,360,480,500,60,0};
  for(auto speed:rates){
+  // The previous 50 ms guard delayed the fourth normal promotion at
+  // 60, 64 and 120 Hz. Keep the bounded guard for a real feedback loop.
+  StackOrder<int> shortRun;
+  auto frame=(1000+(speed>1?speed:60)-1)/(speed>1?speed:60);
+  for(unsigned i=0;i<6;i++){
+   if(!shortRun.repair(1,1000+i*frame,speed))return 16;
+   if(i>=2&&shortRun.repair(1,1000+i*frame+1,speed))return 17;
+  }
+  if(!shortRun.repair(2,1000+5*frame+1,speed))return 18;
+  StackOrder<int> fight;
+  for(unsigned i=0;i<8;i++)if(!fight.repair(1,1000+i*frame,speed))return 19;
+  if(fight.repair(1,1000+8*frame,speed))return 20;
+  if(!fight.repair(1,1000+7*frame+50,speed))return 21;
   studio.update(144);desk.update(speed);
   if(studio.hz!=144||desk.hz!=(speed>1?speed:0))return 1;
   long long freq=10000000, n=0, last=0;

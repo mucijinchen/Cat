@@ -485,6 +485,34 @@ static bool observePromotions(bool concurrentRead,bool reference=false){
  fflush(stdout);
  return presentationOK&&ok&&delays.size()==16&&covered==16&&stable&&!blank&&delays.back()<1000./30;
 }
+// A single topmost peer can repeatedly promote itself during a drag.
+// Exercise intervals shorter than the old 50 ms guard. Unlike the long
+// composition tests above, this checks the actual order at each request.
+// Never manipulate Cat, its focus, or another process's window.
+static bool rapidOrder(){
+ const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOMOVE|SWP_NOSIZE;
+ if(!SetWindowPos(board,HWND_NOTOPMOST,0,0,0,0,flags)||!focusBoard())return false;
+ pump(380);
+ for(int trial=0;trial<3;trial++){
+  pump(310);
+  double worst=0;
+  for(int i=0;i<6;i++){
+   if(!SetWindowPos(board,HWND_NOTOPMOST,0,0,0,0,flags))return false;
+   pump(21+trial*3);
+   if(!inFront(overlay,board)||GetForegroundWindow()!=board)return false;
+   const double start=ms();
+   if(!SetWindowPos(board,HWND_TOPMOST,0,0,0,0,flags))return false;
+   const double end=ms();
+   const double recovered=waitForFront(end);
+   worst=std::max(worst,recovered-end);
+   printf("Rapid order pass=%d step=%d delay=%.3fms total=%.3fms\n",trial+1,i+1,
+          recovered-end,recovered-start);
+   if(!inFront(overlay,board)||!ours(W/2,H/2)||GetForegroundWindow()!=board)return false;
+  }
+  if(worst>=1000./60)return false;
+ }
+ return true;
+}
 int main(int argc,char** argv){
  char runner[48]{},ci[16]{};
  if(argc!=2||!GetEnvironmentVariableA("GITHUB_ACTIONS",ci,sizeof(ci))||lstrcmpA(ci,"true")||
@@ -572,6 +600,7 @@ int main(int argc,char** argv){
   if(!observePromotions(false))valid=false;
   if(ok&&!observePromotions(true))valid=false;
  }
+ if(ok&&!rapidOrder()){puts("FAIL rapid order recovery");valid=false;}
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;
 }
