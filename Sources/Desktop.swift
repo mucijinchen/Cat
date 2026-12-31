@@ -404,7 +404,14 @@ final class DesktopController: NSObject {
       }
       if toy == self.toyEpoch && !(value is NSNull) {
         guard let value else {self.setBodyActive(false);return}
-        if self.gesture.dragging {self.deliverDrag(value,late:self.bodyRequested)}
+        if self.gesture.dragging {
+          // If WebKit has finished a late draw, start its one outstanding
+          // successor before decoding the body and toy on the main thread.
+          // Do not enqueue a second request while WebKit is still drawing.
+          let late = self.bodyRequested
+          if late && self.bodyActive { self.requestBody() }
+          self.deliverDrag(value,late:late)
+        }
         else {self.presentBody(value)}
       }
       // One outstanding draw plus at most one coalesced request. Resolve

@@ -219,7 +219,7 @@ static double waitForFront(double returned){
 // On a fresh hosted desktop a shell dialog may still have foreground
 // activation. Establish focus before measuring. Never send a click to that
 // dialog, move a foreign window or discard a sample after the test starts.
-static bool focusBoard(){
+static bool focusBoard(bool reference=false){
  POINT p{origin.x+W/2,origin.y+H/2};
  DWORD cat=0;
  if(!GetWindowThreadProcessId(overlay,&cat))return false;
@@ -230,7 +230,7 @@ static bool focusBoard(){
   HWND hit=WindowFromPoint(p);
   DWORD pid=0;
   GetWindowThreadProcessId(hit,&pid);
-  if(pid==cat||hit==overlay){puts("FAIL Cat captured the board");return false;}
+  if(hit==overlay||(!reference&&pid==cat)){puts("FAIL Cat captured the board");return false;}
   if(hit==board&&GetForegroundWindow()==board)return true;
   if(!attempt){
    char cls[80]{};
@@ -379,14 +379,15 @@ static DWORD WINAPI watchOutput(void*){
 // The original stack checks sample pixels only after recovery. Keep those
 // checks, and also watch the board continuously before, during and after
 // independent promotions while the foreground and pointer stay unchanged.
-static bool observePromotions(bool concurrentRead){
+static bool observePromotions(bool concurrentRead,bool reference=false){
  printf("Probe mode=%s\n",concurrentRead?"DXGI+GDI":"DXGI");
  trace.samples.clear();trace.available=false;trace.ready=false;trace.status=E_FAIL;
  const UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER;
  if(!(GetWindowLongPtrW(overlay,GWL_EXSTYLE)&WS_EX_TOPMOST))return false;
  if(!SetWindowPos(board,HWND_NOTOPMOST,origin.x-16,origin.y-16,W+32,H+32,flags))return false;
  pump(160);
- if(!focusBoard()||!pointer(W/2,0))return false;
+ if(!focusBoard(reference)||!pointer(W/2,0))return false;
+ if(reference&&!SetWindowPos(overlay,HWND_TOP,origin.x+W/2-20,origin.y+H/2-20,40,40,flags))return false;
  pump(350);
  RECT before{},after{};
  if(!GetWindowRect(overlay,&before))return false;
@@ -407,6 +408,10 @@ static bool observePromotions(bool concurrentRead){
   if(!inFront(overlay,board)||GetForegroundWindow()!=board){ok=false;break;}
   const double request=ms();
   if(!SetWindowPos(board,HWND_TOPMOST,0,0,0,0,keep)){ok=false;break;}
+  // Only the standalone reference process owns BOTH windows. Restore a
+  // plain black square immediately, without an event, timer or WebView.
+  // Never move a Cat window or restore it from the measurement process.
+  if(reference&&!SetWindowPos(overlay,HWND_TOP,0,0,0,0,keep|SWP_NOSENDCHANGING)){ok=false;break;}
   const double returned=ms();
   const bool overtook=inFront(board,overlay);
   const double recovered=waitForFront(returned);
@@ -486,12 +491,15 @@ int main(int argc,char** argv){
    !GetEnvironmentVariableA("RUNNER_ENVIRONMENT",runner,sizeof(runner))||lstrcmpA(runner,"github-hosted"))return 1;
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  DWORD pid=strtoul(argv[1],nullptr,10),owner=0;
- for(int i=0;i<160;i++){
-  overlay=FindWindowW(L"Cat.Win32.Desktop",L"Cat Overlay");
-  if(overlay&&GetWindowThreadProcessId(overlay,&owner)&&pid==owner&&IsWindowVisible(overlay))break;
-  Sleep(125);
+ const bool reference=!lstrcmpA(argv[1],"--order-control");
+ if(!reference){
+  for(int i=0;i<160;i++){
+   overlay=FindWindowW(L"Cat.Win32.Desktop",L"Cat Overlay");
+   if(overlay&&GetWindowThreadProcessId(overlay,&owner)&&pid==owner&&IsWindowVisible(overlay))break;
+   Sleep(125);
+  }
+  if(!overlay||pid!=owner||!IsWindowVisible(overlay))return 2;
  }
- if(!overlay||pid!=owner||!IsWindowVisible(overlay))return 2;
  RECT area{};
  if(!SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0)||area.right-area.left<W+40||area.bottom-area.top<H+40)return 3;
  WNDCLASSW c{};c.lpfnWndProc=wnd;c.hInstance=GetModuleHandleW(nullptr);
@@ -501,6 +509,35 @@ int main(int argc,char** argv){
  board=CreateWindowW(c.lpszClassName,L"Cat isolated drag test",WS_POPUP|WS_VISIBLE,origin.x-16,origin.y-16,W+32,H+32,nullptr,nullptr,c.hInstance,nullptr);
  if(!board)return 5;
  SetForegroundWindow(board);UpdateWindow(board);timeBeginPeriod(1);pump(800);
+ if(reference){
+  // Separate invocation on the disposable desktop before Cat is started.
+  // Keep the same pixel thresholds and both independent capture paths.
+  c.lpszClassName=L"Cat.Isolated.OrderReference";
+  c.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
+  if(!RegisterClassW(&c))return 7;
+  overlay=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_TOPMOST|WS_EX_NOACTIVATE,
+    c.lpszClassName,L"",WS_POPUP|WS_DISABLED,origin.x+W/2-20,origin.y+H/2-20,40,40,
+    nullptr,nullptr,c.hInstance,nullptr);
+  if(!overlay||!SetLayeredWindowAttributes(overlay,0,255,LWA_ALPHA))return 8;
+  ShowWindow(overlay,SW_SHOWNOACTIVATE);UpdateWindow(overlay);
+  // Request real presents on an otherwise completely static test board.
+  if(!SetTimer(board,1,16,[](HWND h,UINT,UINT_PTR,DWORD){
+    HDC dc=GetDC(h);
+    if(dc){
+     static bool light=false; light=!light;
+     RECT r{26,26,34,34};
+     FillRect(dc,&r,(HBRUSH)GetStockObject(light?WHITE_BRUSH:LTGRAY_BRUSH));
+     ReleaseDC(h,dc);
+    }
+   }))return 9;
+  bool clean=true;
+  for(int pass=0;pass<4;pass++){
+   if(!observePromotions((pass&1)!=0,true))clean=false;
+   if(!ok)break;
+  }
+  KillTimer(board,1);DestroyWindow(overlay);DestroyWindow(board);timeEndPeriod(1);
+  return clean?0:10;
+ }
  // Use a second real window to exercise foreground changes independently
  // of pointer motion. Verify the board is receiving input before dragging.
  const HWND normal=board;

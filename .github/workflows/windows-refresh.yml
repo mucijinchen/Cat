@@ -176,6 +176,16 @@ jobs:
           "call `"$tools\VC\Auxiliary\Build\vcvars64.bat`" >nul || exit /b 1`r`ncl /nologo /EHsc /std:c++17 /O2 Tests\WindowsDrag.cpp user32.lib gdi32.lib winmm.lib" | Set-Content -Encoding ASCII build.cmd
           .\build.cmd
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Measure same-thread Windows composition without Cat
+        # Diagnostic only. Run the independent, required product gate regardless.
+        continue-on-error: true
+        if: startsWith(github.ref, 'refs/heads/trial/windows-refresh-')
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          .\WindowsDrag.exe --order-control | ForEach-Object { Write-Host "Reference $_" }
+          if ($LASTEXITCODE) { throw "Reference desktop result $LASTEXITCODE. See reference samples above." }
       - name: Check visible motion while the pointer crosses the board
         shell: pwsh
         env:
