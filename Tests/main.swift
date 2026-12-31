@@ -88,6 +88,46 @@ do {
         }
         check(preserved && widths[1]>widths[0] && widths.last==widths.first,
               "快速移动、反向和停止时猫和球原像素、锚点与前后关系不变 " + String(describing:scale))
+        let count=view.presented
+        let aligned=[CGPoint(x:0.6,y:-1.6),CGPoint(x:5.2,y:9.8),.zero].allSatisfy { delta in
+            guard let layers=view.layer?.sublayers,layers.count>=2 else {return false}
+            view.placeCarry(delta)
+            let dx=(delta.x*scale).rounded()/scale, dy=(delta.y*scale).rounded()/scale
+            return intact(layers[0],at:118+dx,25-dy,scale) &&
+                   intact(layers[1],at:25+dx,118-dy,scale) && layers[1].zPosition<layers[0].zPosition
+        }
+        check(aligned && view.presented==count,
+              "迟帧时猫和球在原像素网格上同步移动，位置更新不计作新绘制 " + String(describing:scale))
+    }
+}
+do {
+    for hz in [120,144,240,360] {
+        func sample(_ x:CGFloat,_ time:Double)->CarryMotion.Sample {
+            .init(point:CGPoint(x:x,y:-x),time:time)
+        }
+        var carry=CarryMotion()
+        let initial=carry.accept(sample(5,0))
+        let normal=carry.advance(sample(6,1/Double(hz)),hz:hz)
+        let late=carry.advance(sample(14,0.05877),hz:hz)
+        let steady=carry.advance(sample(14,0.069),hz:hz)
+        let reversed=carry.advance(sample(3,0.076),hz:hz)
+        let stale=carry.accept(sample(9,0.051))
+        let fresh=carry.accept(sample(3,0.080))
+        check(initial==nil && normal==nil && late==CGPoint(x:9,y:-9) && steady==nil &&
+              reversed==CGPoint(x:-2,y:2) && stale==CGPoint(x:-6,y:6) && fresh==nil,
+              "拖球迟帧、停止和反向只使用实测位置，旧回包不回跳 " + String(hz))
+        let expired=carry.advance(sample(30,0.250),hz:hz)
+        _=carry.accept(nil)
+        let reset=carry.advance(sample(80,0.264),hz:hz)
+        check(expired==nil && reset==nil,"中断或松手后不沿用旧拖球位移 " + String(hz))
+    }
+    for hit in [DesktopGesture.Target.pointer, .tail, .ball] {
+        var g=DesktopGesture()
+        _=g.sample("left",at:.zero,down:true,now:1,hit:hit)
+        _=g.sample("",at:CGPoint(x:14,y:0),down:true,now:1.1)
+        let eligible=g.carryingBall
+        _=g.cancel()
+        check(eligible == (hit == .ball) && !g.carryingBall, "只对抓住球体的手势补位 " + String(describing:hit))
     }
 }
 // Inject completion times only. The display clock and real frame counts

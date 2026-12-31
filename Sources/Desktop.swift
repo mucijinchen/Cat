@@ -141,6 +141,7 @@ struct DesktopGesture {
   private var active = false
   var onToy: Bool { origin != nil && target != .pointer }
   var dragging: Bool { onToy && active }
+  var carryingBall: Bool { active && target == .ball }
   var pressed: Bool { origin != nil }
   var holding: Bool { active && !onToy }
   private var temporaryOnMove = false
@@ -241,6 +242,39 @@ enum ToyHitArea {
   }
 }
 
+// WebKit may miss several refreshes while rasterizing a pose. During
+// a close-follow ball carry the latest measured pointer can still move
+// both intact sprites. Never predict, retarget physics or count these
+// position changes as newly rendered frames.
+struct CarryMotion {
+  struct Sample {
+    let point: CGPoint
+    let time: Double
+  }
+  private var source: Sample?
+  private var shown: Sample?
+
+  // A late packet may contain an older input than the last position
+  // already displayed. Rebase its *new* images in the same transaction.
+  mutating func accept(_ sample: Sample?) -> CGPoint? {
+    source=sample
+    guard let sample, let shown, shown.time > sample.time else {
+      shown=nil
+      return nil
+    }
+    return CGPoint(x:shown.point.x-sample.point.x,y:shown.point.y-sample.point.y)
+  }
+
+  mutating func advance(_ sample: Sample, hz:Int) -> CGPoint? {
+    guard let source, hz>60, sample.time-source.time >= 1.5/Double(hz),
+          sample.time-source.time <= 0.15 else {return nil}
+    let last=shown ?? source
+    guard sample.time>last.time, sample.point != last.point else {return nil}
+    shown=sample
+    return CGPoint(x:sample.point.x-source.point.x,y:sample.point.y-source.point.y)
+  }
+}
+
 // Keep at most one ordinary drag point. The event monitor and display
 // link often report the same one. Deliver every distinct input in order.
 struct DragFrameInput {
@@ -317,7 +351,12 @@ final class DesktopController: NSObject {
   private var bodyRequested = false
   private var dragPacing = DragPacing()
   private var dragDelivery: DispatchWorkItem?
-  private var pendingDrag: Any?
+  private var pendingDrag: (frame:Any, anchor:CarryMotion.Sample?)?
+  private var carry=CarryMotion()
+  private func carryPoint(_ now:Double) -> CarryMotion.Sample? {
+    guard gesture.carryingBall, !model.config.chase, let previous else {return nil}
+    return CarryMotion.Sample(point:previous,time:now)
+  }
   // Pass the final ordinary drag coordinate with its paint. In particular
   // the frame clock can sample the same coordinate as the event monitor.
   // Never queue a press, release, wheel event or a pose across a handoff.
@@ -408,6 +447,10 @@ final class DesktopController: NSObject {
       cancelDragDelivery()
       updateClockRate()
     }
+    if (bodyBusy || dragDelivery != nil), let point=carryPoint(now),
+       let delta=carry.advance(point,hz:bodyBudget.rate) {
+      body.placeCarry(delta)
+    }
     guard !bodyBusy else {bodyRequested=true;return}
     requestBody()
   }
@@ -416,6 +459,7 @@ final class DesktopController: NSObject {
     bodyBusy=true
     bodyRequested=false
     bodyStarted=now
+    let anchor=carryPoint(now)
     let input = dragInput.take() ?? ""
     web.evaluateJavaScript(input + "window.muciBodyFrame?.(\(bodyBudget.rate))") { [weak self] value,error in
       guard let self, self.bodyEpoch==epoch else {return}
@@ -435,7 +479,7 @@ final class DesktopController: NSObject {
           // Do not enqueue a second request while WebKit is still drawing.
           let late = self.bodyRequested
           if late && self.bodyActive { self.requestBody() }
-          self.deliverDrag(value,late:late)
+          self.deliverDrag((value,anchor),late:late)
         }
         else {self.presentBody(value)}
       }
@@ -449,13 +493,14 @@ final class DesktopController: NSObject {
     dragDelivery=nil
     pendingDrag=nil
     dragPacing=DragPacing()
+    carry=CarryMotion()
   }
-  private func deliverDrag(_ value:Any, late:Bool) {
+  private func deliverDrag(_ value:(frame:Any,anchor:CarryMotion.Sample?), late:Bool) {
     // One retained packet at most. It contains both the body and yarn.
     // Replace a superseded packet without adding another period of delay.
     if dragDelivery != nil {pendingDrag=value;return}
     let delay=dragPacing.delay(at:CACurrentMediaTime(),hz:bodyBudget.rate,late:late)
-    guard delay>0 else {presentBody(value);return}
+    guard delay>0 else {presentBody(value.frame,anchor:value.anchor);return}
     pendingDrag=value
     let epoch=bodyEpoch, toy=toyEpoch
     let item=DispatchWorkItem { [weak self] in
@@ -465,14 +510,15 @@ final class DesktopController: NSObject {
       self.pendingDrag=nil
       guard let packet, self.bodyActive, self.gesture.dragging, self.awaitingFrames,
             !self.overText, !self.spin.ownsSurface else {return}
-      self.presentBody(packet)
+      self.presentBody(packet.frame,anchor:packet.anchor)
     }
     dragDelivery=item
     DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:item)
   }
-  private func presentBody(_ frame: Any?) {
+  private func presentBody(_ frame: Any?,anchor:CarryMotion.Sample?=nil) {
     CATransaction.begin();CATransaction.setDisableActions(true)
     if body.update(frame) {
+      if let offset=carry.accept(anchor) { body.placeCarry(offset) }
       if web.layer?.opacity != 0 {web.layer?.opacity=0}
     } else {setBodyActive(false)}
     CATransaction.commit()
