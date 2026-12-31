@@ -39,9 +39,10 @@ function page(play = false, dpr = 2) {
     w.muciPlay.configure('black', .64, {joints:true,targets:true,path:true}, {audio:false})
     w.muciPlay.place(300,200,true)
   } else w.desktopOptions({audio:false})
-  function step(n=1,hz=60) {
+  function step(n=1,hz=60,beforeFrame) {
     while (n--) {
       time += 1000/hz
+      beforeFrame?.()
       const jobs=[...raf.values()]
       raf.clear()
       for(const f of jobs) f(time)
@@ -71,6 +72,33 @@ test('贴近光标转身期间合并输入也不倒退',()=>{
       assert.ok(peak-p.w.center<=2,hz+' Hz gap '+gap+' ms retreated '+(peak-p.w.center))
     }
     assert.ok(peak>375)
+  }
+})
+test('转身中连续缺少指针样本或一次迟绘，起步不回弹，停稳后释放校正',()=>{
+  for(const dpr of [1,1.25,2]) for(const dir of [1,-1]) for(const late of [false,true]){
+    const p=page(false,dpr)
+    p.w.muciScale=.64
+    p.run('const paint=paintCat;paintCat=p=>{paint(p);window.center=p.x}')
+    const start=dir>0?225:575
+    const move=dx=>p.w.input(start+dir*dx,290,'black',.64,'',0,0)
+    move(275)
+    p.step(27,1000/46)
+    move(0)
+    p.step(28,1000/46);p.step(1,1000/12)
+    // 202 -> 250 ms is the 48 ms pair seen on Server 2022. Vary
+    // whether the missed cursor packets also cost a display callback.
+    let t=0,peak=-Infinity
+    for(const [ms,x] of [[10,0],[26,4],[58,11],[106,20],[122],[138],[154],[170],[186],[202],[250]]){
+      if(late&&ms>106&&ms<202)continue
+      p.step(1,1000/(ms-t),()=>{if(x!==undefined)move(x)});t=ms
+      peak=Math.max(peak,dir*p.w.center)
+      assert.ok(peak-dir*p.w.center<=1.1/dpr,'retreat at '+ms+' ms dpr='+dpr+' dir='+dir+' late='+late)
+    }
+    assert.equal(p.w.probeHot.x,start+dir*20)
+    p.step(90,120)
+    assert.ok(p.run('!pivot?.stroke'),'turn correction retained after stop')
+    for(let i=1;i<=80;i++){move(20+165*i/80);p.step(1,120)}
+    assert.ok((p.w.center-start)*dir>130,'stale correction after motion resumed')
   }
 })
 test('贴近光标转身时不随前爪向反方向倒退',()=>{

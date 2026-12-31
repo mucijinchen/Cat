@@ -125,7 +125,7 @@ static bool sweep(double duration,int dir,bool drag){
          drag,frames.size(),events,int(ok.load()),seenDown,seenUp,down);return false;
  }
  int blank=0,changes=0,jumps=0,reversals=0,minPixels=INT_MAX,maxPixels=0;
- double maxGap=0,peak=0,first=0,travel=0,maxSample=0,lastSample=0;
+ double maxGap=0,peak=0,first=0,travel=0,maxSample=0,lastSample=0,backstep=0;
  std::vector<double> gaps,distances;
  Row prev{};
  for(auto &f:frames){
@@ -141,6 +141,7 @@ static bool sweep(double duration,int dir,bool drag){
   if(f.hash==prev.hash)continue;
   double gap=f.time-prev.time,dx=(f.x-prev.x)*dir;
   if(dx>20+1.8*gap*(W-250)/duration)jumps++;
+  backstep=std::max(backstep,-dx);
   if(dx < -8){
    printf("Reverse during %s at %.1fms: center %.1f -> %.1f, target %.1f, dt %.1fms, silhouette %d -> %d\n",
           drag?"drag":"move",f.time-t,prev.x,f.x,target,gap,prev.count,f.count);
@@ -154,7 +155,7 @@ static bool sweep(double duration,int dir,bool drag){
     distances[distances.size()/2],distances[size_t(.95*distances.size())],distances.back());
  std::sort(gaps.begin(),gaps.end());
  double p95=gaps.empty()?0:gaps[size_t(.95*gaps.size())];
- printf("Observation %s dir=%d duration=%.0fms packets=%d samples=%zu pixels=%d..%d blank=%d travel=%.1fpx changes=%d rate=%.1f/s p95=%.1fms longest=%.1fms readGap=%.1fms peak=%.1fpx jumps=%d reversals=%d\n",drag?"drag":"move",dir,finish-t,events,frames.size(),minPixels,maxPixels,blank,travel,changes,changes*1000/(finish-t-200),p95,maxGap,maxSample,peak,jumps,reversals);
+ printf("Observation %s dir=%d duration=%.0fms packets=%d samples=%zu pixels=%d..%d blank=%d travel=%.1fpx changes=%d rate=%.1f/s p95=%.1fms longest=%.1fms readGap=%.1fms peak=%.1fpx jumps=%d reversals=%d backstep=%.2fpx\n",drag?"drag":"move",dir,finish-t,events,frames.size(),minPixels,maxPixels,blank,travel,changes,changes*1000/(finish-t-200),p95,maxGap,maxSample,peak,jumps,reversals,backstep);
  fflush(stdout);
  return !blank&&travel>250&&changes>10&&!jumps&&!reversals;
 }
@@ -583,6 +584,14 @@ int main(int argc,char** argv){
   bool pass=sweep(n==3||n==4?1250:2600,n%2?-1:1,n!=0&&n!=5);
   valid=valid&&pass;
   if(!ok)break;
+ }
+ // Repeat both unheld starts facing the wrong way, with no intervening
+ // button presses. A single regression still fails the entire probe.
+ for(int repeat=0;repeat<2&&ok;repeat++){
+  if(!pointer(W/2,0)){valid=false;break;}
+  pump(500);
+  if(!sweep(2600,1,false))valid=false;
+  if(ok&&!sweep(2600,-1,false))valid=false;
  }
  for(int dir=-1;dir<=1&&ok;dir+=2){
   const bool pass=wideTurns(dir);

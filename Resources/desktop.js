@@ -455,42 +455,46 @@ function clearSleepMarks() {
 // a straight stroke. Let it turn in place until the unmodified pose catches
 // up. Shift only the final projection, never the input, gait or grip.
 const turnContinuityMs = 80;
+const turnReleaseStepMs = 48;
 let pivot;
 function alignTurn(p) {
+    const walking = p.state === 'walk' || p.state === 'run';
     if (!window.muciCloseFollow || held || p.grip?.g>0 ||
-        (p.state !== 'walk' && p.state !== 'run')) {
+        (!walking && p.state !== 'idle' && p.state !== 'sit')) {
         pivot = null;
         return;
     }
     const old = pivot;
     const {x,y} = p.hotspot;
-    pivot = {x,y,t:last,scale:p.scale,cx:p.x,cy:p.y,ax:0,ay:0};
-    if (!old || old.scale!==p.scale || last-old.t>turnContinuityMs) return;
+    pivot = {x,y,t:last,scale:p.scale,cx:p.x,cy:p.y};
+    // Keep a resting position for the first step. A late paint need not
+    // mean that input stopped. Only a long suspension breaks the stroke.
+    if (!old || old.scale!==p.scale || last-old.t>250 || p.state==='sit') return;
     const dx=x-old.x, dy=y-old.y;
-    // A fast display can present several frames per input sample. Keep
-    // the stroke direction through those frames, then settle at rest.
     const stroke = dx || dy ? {dx,dy,time:last} : old.stroke;
-    pivot.stroke = stroke;
-    const length = stroke && Math.hypot(stroke.dx,stroke.dy);
-    let ax=0, ay=0;
-    // A coalesced pointer can skip four 64 Hz ticks while poses keep
-    // advancing. Use one continuity window for both clocks, otherwise
-    // we unwind a turn that is still in progress. A new point always
-    // supplies its own direction, including a real reversal.
-    if (length>0 && last-stroke.time<=turnContinuityMs) {
-        const retreat=((old.cx-p.x)*stroke.dx+(old.cy-p.y)*stroke.dy)/length;
-        // Allow the projected body to finish a full side change even
-        // when the input gap spans several high-refresh poses.
-        const offset=Math.min(48*p.scale,Math.max(0,retreat));
-        ax=stroke.dx*offset/length;
-        ay=stroke.dy*offset/length;
-    } else {
-        // Only ease for the part of this frame spent at rest.
-        const since=stroke ? Math.max(old.t,stroke.time+turnContinuityMs) : old.t;
-        const ease=Math.exp(-Math.max(0,last-since)/48);
-        ax=old.ax*ease; ay=old.ay*ease;
+    if (!stroke) return;
+    const length=Math.hypot(stroke.dx,stroke.dy);
+    const ux=stroke.dx/length, uy=stroke.dy/length;
+    const retreat=(old.cx-p.x)*ux+(old.cy-p.y)*uy;
+    // A new point, including a real reversal, always sets the direction.
+    // Once input goes quiet, ease the *projected position*. Easing just
+    // the previous correction adds the rig's own backwards motion to
+    // the release and can undo most of a turn in a single late frame.
+    // While the paws are still walking the body can cross the hotspot
+    // even if WebView2 delivers no new point between two paints. Wait
+    // for the gait to settle, allowing at most one extra input window.
+    // A real stop must settle even if the controller keeps stepping.
+    const hold=walking ? 2*turnContinuityMs : turnContinuityMs;
+    const quietMs=last-Math.max(old.t,stroke.time+hold);
+    let offset=Math.min(48*p.scale,Math.max(0,retreat));
+    if (quietMs>0) {
+        const dt=Math.min(quietMs,turnReleaseStepMs);
+        // Bound the release to 100 rig units/s, even after a late frame.
+        offset-=Math.min(offset*(1-Math.exp(-dt/turnReleaseStepMs)),p.scale*dt/10);
+        if (offset*ratio<.5) return;
     }
-    pivot.ax=ax; pivot.ay=ay;
+    pivot.stroke=stroke;
+    const ax=ux*offset, ay=uy*offset;
     pivot.cx+=ax; pivot.cy+=ay;
     // Keep the native bitmap on its device pixel grid, including at 125%.
     p.x+=Math.round(ax*ratio)/ratio;
