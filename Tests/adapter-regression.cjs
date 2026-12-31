@@ -55,7 +55,7 @@ function page(play = false, dpr = 2) {
   return {run, w, main, appended, messages, point, step, jobs:()=>raf.size, resize:(event)=>{for(const f of listeners.resize||[]) f(event)}}
 }
 test('贴近光标转身期间合并输入也不倒退',()=>{
-  for(const hz of [60,64,120,240,360]){
+  for(const hz of [60,64,120,240,360]) for(const gap of [50,70]){
     const p=page(false,1)
     p.w.muciScale=.64
     p.run('const paint=paintCat;paintCat=p=>{paint(p);window.center=p.x}')
@@ -65,10 +65,10 @@ test('贴近光标转身期间合并输入也不倒退',()=>{
     let peak=-Infinity
     for(let i=1;i<=hz;i++){
       const ms=i*1000/hz
-      if(ms<=200||ms>=250)move(225+Math.floor(550*ms/2600))
+      if(ms<=200||ms>=200+gap)move(225+Math.floor(550*ms/2600))
       p.step(1,hz)
       peak=Math.max(peak,p.w.center)
-      assert.ok(peak-p.w.center<=2,hz+' Hz retreated '+(peak-p.w.center))
+      assert.ok(peak-p.w.center<=2,hz+' Hz gap '+gap+' ms retreated '+(peak-p.w.center))
     }
     assert.ok(peak>375)
   }

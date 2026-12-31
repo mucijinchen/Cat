@@ -454,6 +454,7 @@ function clearSleepMarks() {
 // As a paw swings past the pointer, the rig can step backwards even on
 // a straight stroke. Let it turn in place until the unmodified pose catches
 // up. Shift only the final projection, never the input, gait or grip.
+const turnContinuityMs = 80;
 let pivot;
 function alignTurn(p) {
     if (!window.muciCloseFollow || held || p.grip?.g>0 ||
@@ -464,7 +465,7 @@ function alignTurn(p) {
     const old = pivot;
     const {x,y} = p.hotspot;
     pivot = {x,y,t:last,scale:p.scale,cx:p.x,cy:p.y,ax:0,ay:0};
-    if (!old || old.scale!==p.scale || last-old.t>80) return;
+    if (!old || old.scale!==p.scale || last-old.t>turnContinuityMs) return;
     const dx=x-old.x, dy=y-old.y;
     // A fast display can present several frames per input sample. Keep
     // the stroke direction through those frames, then settle at rest.
@@ -472,10 +473,11 @@ function alignTurn(p) {
     pivot.stroke = stroke;
     const length = stroke && Math.hypot(stroke.dx,stroke.dy);
     let ax=0, ay=0;
-    // Coalesced input can leave two or three refreshes without a new
-    // point. Keep the turn anchored through that gap. A real reversal
-    // replaces stroke above on the very first opposite sample.
-    if (length>0 && last-stroke.time<=52) {
+    // A coalesced pointer can skip four 64 Hz ticks while poses keep
+    // advancing. Use one continuity window for both clocks, otherwise
+    // we unwind a turn that is still in progress. A new point always
+    // supplies its own direction, including a real reversal.
+    if (length>0 && last-stroke.time<=turnContinuityMs) {
         const retreat=((old.cx-p.x)*stroke.dx+(old.cy-p.y)*stroke.dy)/length;
         // Allow the projected body to finish a full side change even
         // when the input gap spans several high-refresh poses.
@@ -483,7 +485,9 @@ function alignTurn(p) {
         ax=stroke.dx*offset/length;
         ay=stroke.dy*offset/length;
     } else {
-        const ease=Math.exp(-Math.max(0,last-old.t)/48);
+        // Only ease for the part of this frame spent at rest.
+        const since=stroke ? Math.max(old.t,stroke.time+turnContinuityMs) : old.t;
+        const ease=Math.exp(-Math.max(0,last-since)/48);
         ax=old.ax*ease; ay=old.ay*ease;
     }
     pivot.ax=ax; pivot.ay=ay;
