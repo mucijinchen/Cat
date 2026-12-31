@@ -106,18 +106,19 @@ do {
             .init(point:CGPoint(x:x,y:-x),time:time)
         }
         var carry=CarryMotion()
-        let initial=carry.accept(sample(5,0))
-        let normal=carry.advance(sample(6,1/Double(hz)),hz:hz)
+        let lag=2/Double(hz)
+        let initial=carry.accept(sample(5,0),at:lag)
+        let early=carry.advance(sample(7,lag+1/Double(hz)),hz:hz)
         let late=carry.advance(sample(14,0.05877),hz:hz)
         let steady=carry.advance(sample(14,0.069),hz:hz)
         let reversed=carry.advance(sample(3,0.076),hz:hz)
-        let stale=carry.accept(sample(9,0.051))
-        let fresh=carry.accept(sample(3,0.080))
-        check(initial==nil && normal==nil && late==CGPoint(x:9,y:-9) && steady==nil &&
+        let stale=carry.accept(sample(9,0.051),at:0.078)
+        let fresh=carry.accept(sample(3,0.080),at:0.086)
+        check(initial==nil && early==nil && late==CGPoint(x:9,y:-9) && steady==nil &&
               reversed==CGPoint(x:-2,y:2) && stale==CGPoint(x:-6,y:6) && fresh==nil,
               "拖球迟帧、停止和反向只使用实测位置，旧回包不回跳 " + String(hz))
         let expired=carry.advance(sample(30,0.250),hz:hz)
-        _=carry.accept(nil)
+        _=carry.accept(nil,at:0.254)
         let reset=carry.advance(sample(80,0.264),hz:hz)
         check(expired==nil && reset==nil,"中断或松手后不沿用旧拖球位移 " + String(hz))
     }

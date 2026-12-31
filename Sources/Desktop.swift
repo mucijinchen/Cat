@@ -253,10 +253,12 @@ struct CarryMotion {
   }
   private var source: Sample?
   private var shown: Sample?
+  private var arrival = -Double.infinity
 
   // A late packet may contain an older input than the last position
   // already displayed. Rebase its *new* images in the same transaction.
-  mutating func accept(_ sample: Sample?) -> CGPoint? {
+  mutating func accept(_ sample: Sample?, at time:Double) -> CGPoint? {
+    arrival=time
     source=sample
     guard let sample, let shown, shown.time > sample.time else {
       shown=nil
@@ -266,7 +268,10 @@ struct CarryMotion {
   }
 
   mutating func advance(_ sample: Sample, hz:Int) -> CGPoint? {
-    guard let source, hz>60, sample.time-source.time >= 1.5/Double(hz),
+    // The anchor predates rasterization. A busy renderer can still be
+    // producing a new frame every refresh. Wait a whole display period
+    // plus scheduling tolerance since the last actual delivery.
+    guard let source, hz>60, sample.time-arrival >= 1.2/Double(hz),
           sample.time-source.time <= 0.15 else {return nil}
     let last=shown ?? source
     guard sample.time>last.time, sample.point != last.point else {return nil}
@@ -381,6 +386,7 @@ final class DesktopController: NSObject {
   private func revealWebBody() {
     bodyReturn?.cancel()
     bodyReturn=nil
+    carry=CarryMotion()
     guard body.ready else { return }
     CATransaction.begin();CATransaction.setDisableActions(true)
     body.clear()
@@ -431,7 +437,10 @@ final class DesktopController: NSObject {
       bodyIdleSince=CACurrentMediaTime()
       bodyEpoch &+= 1
       bodyBusy=false
-      cancelDragDelivery()
+      // The WebKit watchdog may briefly report off and on around one
+      // slow paint. Retain only the current paired positions until the
+      // displayed sprites are actually removed. Drop any pending packet.
+      cancelDragDelivery(keepAnchor:afterPaint && gesture.carryingBall)
       bodyRequested=false
       if afterPaint && !overText && !spin.ownsSurface && awaitingFrames {returnBodyAfterPaint()}
       else {revealWebBody()}
@@ -447,7 +456,7 @@ final class DesktopController: NSObject {
       cancelDragDelivery()
       updateClockRate()
     }
-    if (bodyBusy || dragDelivery != nil), let point=carryPoint(now),
+    if let point=carryPoint(now),
        let delta=carry.advance(point,hz:bodyBudget.rate) {
       body.placeCarry(delta)
     }
@@ -488,12 +497,12 @@ final class DesktopController: NSObject {
       if self.bodyRequested && self.bodyActive { self.requestBody() }
     }
   }
-  private func cancelDragDelivery() {
+  private func cancelDragDelivery(keepAnchor:Bool=false) {
     dragDelivery?.cancel()
     dragDelivery=nil
     pendingDrag=nil
     dragPacing=DragPacing()
-    carry=CarryMotion()
+    if !keepAnchor { carry=CarryMotion() }
   }
   private func deliverDrag(_ value:(frame:Any,anchor:CarryMotion.Sample?), late:Bool) {
     // One retained packet at most. It contains both the body and yarn.
@@ -518,7 +527,7 @@ final class DesktopController: NSObject {
   private func presentBody(_ frame: Any?,anchor:CarryMotion.Sample?=nil) {
     CATransaction.begin();CATransaction.setDisableActions(true)
     if body.update(frame) {
-      if let offset=carry.accept(anchor) { body.placeCarry(offset) }
+      if let offset=carry.accept(anchor,at:CACurrentMediaTime()) { body.placeCarry(offset) }
       if web.layer?.opacity != 0 {web.layer?.opacity=0}
     } else {setBodyActive(false)}
     CATransaction.commit()
