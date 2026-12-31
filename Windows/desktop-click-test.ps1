@@ -92,7 +92,7 @@ function Await-Test([scriptblock]$Check, [string]$Description) {
 }
 $env:CAT_STARTUP_TIMINGS='1'
 function Write-StartupTrace($Window,[string]$Launch) {
-  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','pose','script','active','paint','handoff','home','retry','rescue','reused') {
+  $stages=foreach ($name in 'host','tray','request','queued','environment','controller','navigate','navigation','pose','script','active','paint','handoff','home','retry','rescue','reused','accelerated') {
     $value=[CatShellTest]::GetProp($Window,"Cat.Start.$name").ToInt64()
     if ($value) { "$name=$($value-1)" }
   }
@@ -265,7 +265,14 @@ try {
   $overlay=[CatShellTest]::FindWindow('Cat.Win32.Desktop','Cat Overlay')
   $rescued=[CatShellTest]::GetProp($overlay,'Cat.Start.rescue').ToInt64()-1
   $recovered=[CatShellTest]::GetProp($overlay,'Cat.Start.paint').ToInt64()-1
-  if ($rescued -lt 5900 -or $recovered -lt $rescued -or $recovered -ge 12000) {throw 'Cold profile rescue failed'}
+  $request=[CatShellTest]::GetProp($overlay,'Cat.Start.request').ToInt64()-1
+  $environment=[CatShellTest]::GetProp($overlay,'Cat.Start.environment').ToInt64()-1
+  $retry=[CatShellTest]::GetProp($overlay,'Cat.Start.retry').ToInt64()-1
+  $accelerated=[CatShellTest]::GetProp($overlay,'Cat.Start.accelerated').ToInt64()-1
+  if ($accelerated -ge 0 -and $accelerated-$request -lt 900) {throw 'Spurious early rescue'}
+  $headStart=if ($accelerated -ge 0) {3000} else {6000}
+  if ($request -lt 0 -or $environment -lt $request -or $retry -lt ($request+$headStart-100) -or
+      $rescued -lt $retry -or $recovered -lt $rescued -or $recovered -ge 12000) {throw 'Cold profile rescue failed'}
   Test-Item $fileName 1 $overlay
   Test-Item $folderName 1 $overlay
   Start-Process $testExe -ArgumentList '--quit' -Wait

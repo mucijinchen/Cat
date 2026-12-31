@@ -33,6 +33,17 @@ int main(){
   assert(p.complete(true,12000)&&!p.complete(true,12001));
   assert(!p.start(40000)&&p.done);
  }
+ BootPhase loader;
+ assert(loader.start(24));
+ assert(loader.controllerWait(526,true,false)==5498);
+ assert(loader.controllerWait(1023,true,false)==5001);
+ assert(loader.controllerWait(1024,true,false)==2000);
+ assert(loader.controllerWait(1488,true,false)==1536);
+ assert(loader.controllerWait(3024,true,true)==12000);
+ assert(loader.controllerWait(7210,true,true)==9000);
+ assert(loader.controllerWait(3044,true,false)==1);
+ assert(loader.controllerWait(1488,false,false)==9000);
+ assert(loader.controllerWait(9024,false,true)==9000);
  BootPhase slow;
  assert(slow.start(0)&&slow.start(9000)&&!slow.complete(false,9050));
  assert(slow.remaining(1200,6000)==4800&&slow.remaining(6000,6000)==1&&slow.remaining(9500,6000)==1);

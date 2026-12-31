@@ -974,11 +974,11 @@ void requestFirstController(){
  // sit behind the blocked first request. Give the original a head start,
  // then allow one independent browser. Only the winner loads our app.
  const bool independent=*freshFallback!=0;
- // Count time already spent in the loader against the first six
- // seconds. A slow environment must not consume the recovery budget.
+ // Include loader time in the first attempt. Keep the original
+ // controller eligible to win even if the alternate starts early.
  const auto now=GetTickCount64();
- const unsigned wait=independent&&!bootView.requested?
-  bootEnv.remaining(now,6000):9000;
+ const unsigned wait=bootEnv.controllerWait(now,independent,bootView.requested!=0);
+ if(independent&&!bootView.requested&&now-bootEnv.first>=1000)launch.mark(L"Cat.Start.accelerated");
  if(!bootView.start(now,wait))return;
  SetTimer(desk.h,BootDeadline,wait,nullptr);
 #ifdef CAT_TEST_MISSING_CALLBACK

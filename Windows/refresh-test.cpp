@@ -13,7 +13,7 @@ int main(){
  if(!z.scan(9,3,true,72,false)||!z.scan(4,3,true,73,false))return 15;
  puts("PASS late promotion, reorder notification, foreground change, fallback and per-window contention");
  RefreshMode desk,studio;
- unsigned rates[]={0,1,50,60,75,90,120,144,165,240,360,480,500,60,0};
+ unsigned rates[]={0,1,50,60,64,75,90,120,144,165,240,360,480,500,60,0};
  for(auto speed:rates){
   // The previous 50 ms guard delayed the fourth normal promotion at
   // 60, 64 and 120 Hz. Keep the bounded guard for a real feedback loop.
@@ -24,6 +24,18 @@ int main(){
    if(i>=2&&shortRun.repair(1,1000+i*frame+1,speed))return 17;
   }
   if(!shortRun.repair(2,1000+5*frame+1,speed))return 18;
+  StackOrder<int> quantized;
+  for(unsigned i=0;i<8;i++){
+   auto t=2000+1000*i/(speed>1?speed:60);
+   if(!quantized.repair(1,t,speed))return 22;
+  }
+  StackOrder<int> separate;
+  for(unsigned i=0;i<14;i++){
+   auto t=5000+1000*i/(speed>1?speed:60);
+   separate.scan(9,1,false,t-1,true);
+   separate.scan(1,1,true,t,true);
+   if(!separate.repair(1,t,speed))return 23;
+  }
   StackOrder<int> fight;
   for(unsigned i=0;i<8;i++)if(!fight.repair(1,1000+i*frame,speed))return 19;
   if(fight.repair(1,1000+8*frame,speed))return 20;

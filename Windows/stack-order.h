@@ -6,17 +6,24 @@ template<class Handle> struct StackOrder {
  using Time=unsigned long long;
  Handle lastAbove{},lastFocus{},rival{};
  Time nextScan{},burstStart{},lastRepair{};
- bool focusPinned=false;
+ bool focusPinned=false,released=false;
  unsigned burst=0;
  bool scan(Handle above,Handle focus,bool pinned,Time now,bool notified){
   const bool changed=above!=lastAbove||focus!=lastFocus||focusPinned!=pinned;
   if(!changed&&!notified&&now<nextScan)return false;
+  // A real return to the normal band separates two promotions.
+  // Keep the guard when the same topmost peer only changes its rank.
+  if(focus==rival && !pinned)released=true;
   lastAbove=above;lastFocus=focus;focusPinned=pinned;
   nextScan=now+50; // fallback for an unchanged chain of hidden shell windows
   return true;
  }
  bool repair(Handle peer,Time now,unsigned hz=0){
-  if(rival!=peer||now-burstStart>=250){
+  const unsigned rate=hz>1?hz:60;
+  // QPC samples are truncated to milliseconds. Consecutive 60 Hz
+  // intervals may read 16 or 17, and 64 Hz intervals 15 or 16.
+  const Time interval=rate>=1000?1:1000/rate;
+  if(rival!=peer||now-burstStart>=250||(released&&now-lastRepair>=interval)){
    rival=peer;burstStart=now;burst=0;
   }
   nextScan=0; // verify the result on the next tick, even if a call failed
@@ -25,8 +32,7 @@ template<class Handle> struct StackOrder {
   // Allow a short run of distinct refreshes after the three free repairs.
   // Sub-frame reassertions still have to wait, and sustained contention
   // eventually uses the original 50 ms ceiling, even on fast monitors.
-  const unsigned rate=hz>1?hz:60;
-  const Time interval=rate>=1000?1:(1000+rate-1)/rate;
+  released=false;
   const Time hold=burst>=8||interval>50?50:interval;
   if(burst>=3 && now-lastRepair<hold)return false;
   lastRepair=now;++burst;

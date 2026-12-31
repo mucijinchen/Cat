@@ -40,6 +40,17 @@ struct BootPhase {
   const auto spent=now-first;
   return spent<budget?budget-unsigned(spent):1;
  }
+ // A slow loader is a signal that the browser may also start slowly.
+ // Make room for an independent attempt on a pristine profile only.
+ // The absolute cutoff for either controller stays at least 15 seconds.
+ unsigned controllerWait(uint64_t now,bool independent,bool retry)const{
+  if(!independent)return 9000;
+  if(retry){
+   const auto left=remaining(now,15000);
+   return left>9000?left:9000;
+  }
+  return remaining(now,now-first>=1000?3000:6000);
+ }
  bool start(uint64_t now,unsigned wait=9000){
   if(done||requested>=2)return false;
   if(!requested)first=now;

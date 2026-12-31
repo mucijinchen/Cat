@@ -496,7 +496,7 @@ static bool rapidOrder(){
  for(int trial=0;trial<3;trial++){
   pump(310);
   double worst=0;
-  for(int i=0;i<6;i++){
+  for(int i=0;i<12;i++){
    if(!SetWindowPos(board,HWND_NOTOPMOST,0,0,0,0,flags))return false;
    pump(21+trial*3);
    if(!inFront(overlay,board)||GetForegroundWindow()!=board)return false;
