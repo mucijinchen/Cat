@@ -36,6 +36,15 @@ int main(){
    separate.scan(1,1,true,t,true);
    if(!separate.repair(1,t,speed))return 23;
   }
+  // If a peer goes back to the ordinary band and pins itself very
+  // quickly, a rejected early notification must not consume the release.
+  StackOrder<int> resumed;
+  for(unsigned i=0;i<8;i++)if(!resumed.repair(1,1000+i*frame,speed))return 24;
+  const auto base=1000+7*frame;
+  resumed.scan(9,1,false,base+1,true);
+  resumed.scan(1,1,true,base+1,true);
+  if(resumed.repair(1,base+1,speed))return 25;
+  if(!resumed.repair(1,base+frame,speed))return 26;
   StackOrder<int> fight;
   for(unsigned i=0;i<8;i++)if(!fight.repair(1,1000+i*frame,speed))return 19;
   if(fight.repair(1,1000+8*frame,speed))return 20;

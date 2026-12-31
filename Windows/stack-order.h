@@ -32,9 +32,10 @@ template<class Handle> struct StackOrder {
   // Allow a short run of distinct refreshes after the three free repairs.
   // Sub-frame reassertions still have to wait, and sustained contention
   // eventually uses the original 50 ms ceiling, even on fast monitors.
-  released=false;
   const Time hold=burst>=8||interval>50?50:interval;
   if(burst>=3 && now-lastRepair<hold)return false;
+  // Consume a release only when this request is actually admitted.
+  released=false;
   lastRepair=now;++burst;
   return true;
  }

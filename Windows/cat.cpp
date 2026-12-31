@@ -473,7 +473,7 @@ bool passive(){return passiveWith(GetWindowLongPtrW(desk.h,GWL_EXSTYLE));}
 // Receive only event notifications. No input hooks, title reads or changes
 // to peer windows. Out-of-context notifications run on this same thread.
 // A nested notification must not re-enter an unfinished SetWindowPos.
-constexpr UINT orderChanged=WM_APP+19, republishPet=WM_APP+20;
+constexpr UINT orderChanged=WM_APP+19;
 struct DesktopOrder {
  HWINEVENTHOOK focus{},show{},reorder{};
  StackOrder<HWND> budget;
@@ -493,20 +493,10 @@ struct DesktopOrder {
   knownPeer=h;knownClass=atom;
   return true;
  }
- bool queued=false,checking=false,running=false,republishPending=false;
- // Keep a z-only change in the hook. Once the window manager has
- // returned to the normal pump, publish the existing pixels once.
- // An equivalent SetRoot on the already bound visual isn't new content.
- void publishAfterOrder(){
-  if(!republishPending)return;
-  republishPending=false;
-  if(!running||!active||locked||paused||insideStudio||
-     !IsWindowVisible(desk.h)||!passive())return;
-  publishOverlay();
- }
+ bool queued=false,checking=false,running=false;
  void start();
  void stop(){
-  running=false;republishPending=false;
+  running=false;
   if(focus)UnhookWinEvent(focus);
   if(show)UnhookWinEvent(show);
   if(reorder)UnhookWinEvent(reorder);
@@ -567,21 +557,26 @@ void DesktopOrder::check(bool notified){
   if(!budget.scan(above,current,pinned,now,notified)||!above)return;
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
-  // Bound the walk even if other processes are rapidly reordering windows.
+  // Do not make the foreground repair wait on a DWM query for an
+  // unrelated window (e.g. a hidden shell surface). First resolve the
+  // current pinned peer using the live z-order. Check cloaking for any
+  // background candidate only if we didn't find that foreground peer.
+  HWND candidates[64];
+  unsigned count=0;
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
    const auto style=GetWindowLongPtrW(above,GWL_STYLE);
    if((style&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)continue;
    RECT rect{},overlap{};
    if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
    if(!eligibleClass(above))continue;
-   // A visible, non-minimized foreground window just promoted above
-   // the pet need not wait for a DWM round trip. Background windows
-   // (in particular those on other virtual desktops) still need it.
-   if(above!=current||!pinned){
-    DWORD cloaked=0;
-    if(SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
-   }
-   peer=above;covered=true;break;
+   if(above==current&&pinned){peer=above;covered=true;break;}
+   candidates[count++]=above;
+  }
+  for(unsigned i=0;!covered&&i<count;i++){
+   DWORD cloaked=0;
+   if(!IsWindowVisible(candidates[i])||IsIconic(candidates[i]))continue;
+   if(SUCCEEDED(DwmGetWindowAttribute(candidates[i],DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
+   peer=candidates[i];covered=true;
   }
  }
  if(covered&&passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
@@ -592,13 +587,11 @@ void DesktopOrder::check(bool notified){
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING;
   if(SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)){
-   // A screen read can be in flight before the peer's reorder even
-   // completes. Keep the live tree attached and never clear, hide or
-   // resize it. Coalesce nested repairs and avoid waiting for DWM.
-   if(!republishPending){
-    republishPending=true;
-    if(!PostMessageW(desk.h,republishPet,0,0))publishAfterOrder();
-   }
+   // A rank change moves the same surface. Leave the current
+   // composition and the alpha untouched unless the latter was lost.
+   BYTE alpha=0;DWORD attributes=0;
+   if(!GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)||
+      !(attributes&LWA_ALPHA)||alpha!=255)publishOverlay();
   }
  }
 }
@@ -1140,9 +1133,6 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_MOVE:
   if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();
   refreshDisplay(main?desk:ui);break;
- case republishPet:
-  if(main)desktopOrder.publishAfterOrder();
-  return 0;
  case orderChanged:
   if(main && desktopOrder.queued){
    desktopOrder.queued=false;
