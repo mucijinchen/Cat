@@ -524,8 +524,14 @@ int main(int argc,char** argv){
   if(!checkStack("ordinary",false,false)||!checkStack("pinned",true,false)||
      !checkStack("borderless-fullscreen",true,true)){valid=false;break;}
  }
- if(ok&&!observePromotions(false))valid=false;
- if(ok&&!observePromotions(true))valid=false;
+ // Repeat both probes in the same session. The second pass also covers
+ // returning to ordinary composition after simultaneous capture. Never
+ // turn a failed pass into a success because a later one succeeded.
+ for(int trial=0;trial<2&&ok;trial++){
+  printf("Promotion pass %d\n",trial+1);
+  if(!observePromotions(false))valid=false;
+  if(ok&&!observePromotions(true))valid=false;
+ }
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;
 }

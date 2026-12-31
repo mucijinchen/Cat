@@ -1079,10 +1079,22 @@ void updateIcon(bool add){
  }
  else SetTimer(desk.h,TrayRetry,5000,nullptr);
 }
+// The overlay has no system chrome or window-level motion. Let only the
+// WebView animate it, including immediately after a foreground promotion.
+// A compositor without this attribute can still use the normal order path.
+static void configureOverlayFrame(HWND h){
+ const BOOL disable=TRUE;
+ DwmSetWindowAttribute(h,DWMWA_TRANSITIONS_FORCEDISABLED,&disable,sizeof disable);
+ MARGINS glass{-1,-1,-1,-1};
+ DwmExtendFrameIntoClientArea(h,&glass);
+}
 LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  const bool main=h==desk.h;
  if(main&&msg==taskbar&&taskbar){updateIcon(true);return 0;}
  switch(msg){
+ case WM_DWMCOMPOSITIONCHANGED:
+  if(main)configureOverlayFrame(h);
+  break;
  case WM_NCHITTEST:if(main)return HTTRANSPARENT;break;
  case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
  case WM_SIZE:
@@ -1341,7 +1353,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR cmd,int){
  RegisterClassW(&wc);
  desk.h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED,
   cls,desktopTitle,WS_POPUP|WS_DISABLED,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),nullptr,nullptr,instance,nullptr);
- MARGINS glass{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(desk.h,&glass);
+ if(!desk.h)return 1;
+ configureOverlayFrame(desk.h);
  if(!SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA))return 1;
  int dpi=GetDpiForSystem();
  RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
