@@ -45,7 +45,11 @@ jobs:
           $verified = $false
           foreach ($base in @('https://pkg.hexops.org/zig', 'https://ziglang.org/download/0.14.1', 'https://zigmirror.hryx.net/zig')) {
             Write-Output "Fetching $file from $base"
-            curl.exe -fLsS --connect-timeout 12 --max-time 80 --speed-limit 65536 --speed-time 20 "$base/$file" -o "$env:RUNNER_TEMP/zig.zip"
+            # The 82 MB official archive can take ~180 s on a hosted runner.
+            # Bound the mirror attempts but do not abandon a progressing
+            # download on the primary host. Check the same digest either way.
+            $limit = if ($base -eq 'https://ziglang.org/download/0.14.1') { 360 } else { 80 }
+            curl.exe -fLsS --connect-timeout 12 --max-time $limit --speed-limit 65536 --speed-time 20 "$base/$file" -o "$env:RUNNER_TEMP/zig.zip"
             if ($LASTEXITCODE -ne 0) { continue }
             if ((Get-FileHash "$env:RUNNER_TEMP/zig.zip" -Algorithm SHA256).Hash -ne $hash) { throw "Zig checksum" }
             $verified = $true
