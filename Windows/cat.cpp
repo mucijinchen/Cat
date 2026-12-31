@@ -477,6 +477,7 @@ constexpr UINT orderChanged=WM_APP+19;
 struct DesktopOrder {
  HWINEVENTHOOK focus{},show{},reorder{};
  StackOrder<HWND> budget;
+ LARGE_INTEGER frequency{};
  // A foreground application may pin itself later without any focus change.
  // Classify its window class on activation. Only this immutable attribute
  // is reused, never z-order, visibility, monitor bounds or pinned state.
@@ -524,6 +525,7 @@ void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LON
  else if(!order.queued)order.queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
 }
 void DesktopOrder::start(){
+ QueryPerformanceFrequency(&frequency);
  running=true;
  auto listen=[](DWORD type){
   return SetWinEventHook(type,type,nullptr,desktopEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
@@ -539,12 +541,12 @@ void DesktopOrder::check(bool notified){
  struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
  // GetTickCount64 can quantize multiple high-refresh intervals into
  // one tick. Keep scan and repair in the same monotonic millisecond base.
- static const auto frequency=[](){
-  LARGE_INTEGER f{};QueryPerformanceFrequency(&f);return f.QuadPart;
- }();
- LARGE_INTEGER stamp{};QueryPerformanceCounter(&stamp);
- const auto now=static_cast<ULONGLONG>(stamp.QuadPart/frequency)*1000+
-                static_cast<ULONGLONG>(stamp.QuadPart%frequency)*1000/frequency;
+ LARGE_INTEGER stamp{};
+ const auto freq=frequency.QuadPart;
+ const auto now=freq>0 && QueryPerformanceCounter(&stamp)
+     ? static_cast<ULONGLONG>(stamp.QuadPart/freq)*1000+
+       static_cast<ULONGLONG>(stamp.QuadPart%freq)*1000/freq
+     : GetTickCount64();
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
