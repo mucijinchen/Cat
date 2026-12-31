@@ -168,8 +168,17 @@ final class PlaygroundSprites: NSView {
             let area=w*h
             let (mx,my)=margin, width=w+2*mx, height=h+2*my
             guard width*height<=4096*2048 else{return nil}
-            var pixels=Data(count:width*height*4)
-            let valid=pixels.withUnsafeMutableBytes { dst -> Bool in
+            // Give Core Graphics the resolved allocation directly. A dragged
+            // frame has two padded surfaces, and neither needs a second
+            // full-size copy of its transparent margins. The provider owns
+            // its storage until the last presentation layer lets it go.
+            let size=width*height*4
+            guard let bytes=calloc(1,size) else{return nil}
+            guard let provider=CGDataProvider(dataInfo:nil,data:bytes,size:size,releaseData:{
+                _,data,_ in free(UnsafeMutableRawPointer(mutating:data))
+            }) else{free(bytes);return nil}
+            let dst=UnsafeMutableRawBufferPointer(start:bytes,count:size)
+            let valid:Bool = {
                 var i=2, end=0
                 while i+2<=src.count {
                     let p=Int(src[i]), n=Int(src[i+1] & 0x7fff_ffff)
@@ -199,8 +208,8 @@ final class PlaygroundSprites: NSView {
                 guard i==src.count else { return false }
                 if !resolvedCanvas { SpriteCoverage.smooth(dst.bindMemory(to:UInt32.self),width:w,height:h) }
                 return true
-            }
-            guard valid, let provider=CGDataProvider(data:pixels as CFData) else{return nil}
+            }()
+            guard valid else{return nil}
             return CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,
                            space:Self.colorSpace,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
                            provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)

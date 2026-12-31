@@ -241,6 +241,25 @@ enum ToyHitArea {
   }
 }
 
+// Keep at most one ordinary drag point. The event monitor and display
+// link often report the same one. Deliver every distinct input in order.
+struct DragFrameInput {
+  private var point: String?
+
+  mutating func append(_ input: String) -> String? {
+    let previous=point
+    point=input
+    return previous == input ? nil : previous
+  }
+
+  mutating func take() -> String? {
+    defer { point=nil }
+    return point
+  }
+
+  mutating func cancel() { point=nil }
+}
+
 // Keep the first wheel event immediate. Send bursts at a fixed pointer
 // position together, preserving per-event clamping, axis and reversals.
 struct ScrollBatch {
@@ -299,6 +318,10 @@ final class DesktopController: NSObject {
   private var dragPacing = DragPacing()
   private var dragDelivery: DispatchWorkItem?
   private var pendingDrag: Any?
+  // Pass the final ordinary drag coordinate with its paint. In particular
+  // the frame clock can sample the same coordinate as the event monitor.
+  // Never queue a press, release, wheel event or a pose across a handoff.
+  private var dragInput=DragFrameInput()
   private var bodyStarted = -Double.infinity
   private var bodyIdleSince = -Double.infinity, bodyObserveFrom = 0.0
   var bodyCeiling:Int { bodyBudget.limit }
@@ -355,6 +378,7 @@ final class DesktopController: NSObject {
     }
     bodyReturn?.cancel()
     bodyReturn=nil
+    if !requested { dragInput.cancel() }
     bodyActive=requested
     if requested {
       // Do not attribute an idle interval or WebKit cold start to GPU
@@ -392,7 +416,8 @@ final class DesktopController: NSObject {
     bodyBusy=true
     bodyRequested=false
     bodyStarted=now
-    web.evaluateJavaScript("window.muciBodyFrame?.(\(bodyBudget.rate))") { [weak self] value,error in
+    let input = dragInput.take() ?? ""
+    web.evaluateJavaScript(input + "window.muciBodyFrame?.(\(bodyBudget.rate))") { [weak self] value,error in
       guard let self, self.bodyEpoch==epoch else {return}
       self.bodyBusy=false
       guard error==nil, self.awaitingFrames, !self.overText, !self.spin.ownsSurface else {
@@ -1012,6 +1037,7 @@ final class DesktopController: NSObject {
     return i == 0 ? .ball : .tail
   }
   private func cancelGesture() {
+    dragInput.cancel()
     cancelDragDelivery()
     flushWheel()
     let action = gesture.cancel()
@@ -1020,6 +1046,7 @@ final class DesktopController: NSObject {
     }
   }
   private func invalidateHandles() {
+    dragInput.cancel()
     cancelDragDelivery()
     toyEpoch &+= 1
     for handle in handles {
@@ -1094,13 +1121,22 @@ final class DesktopController: NSObject {
     if !overText { setBodyActive(true) }
     previous = p
     mark.move(to:p,in:frame)
-    if wasDragging != gesture.dragging { invalidateHandles() }
+    if wasDragging != gesture.dragging {
+      if let queued=dragInput.take() { web.send(queued) }
+      invalidateHandles()
+    }
     // Preserve the exact event coordinate in the local WebKit viewport.
     var input = prepare + "window.muciEpoch=\(toyEpoch); "
     for command in (commands.isEmpty ? [""] : commands) {
       input += "input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy));"
     }
     if switched && toyVisible { input += " pinBall(true)" }
+    if bodyActive && gesture.dragging && wasDragging && commands.isEmpty &&
+       !switched && action.isEmpty && !overText && !spin.ownsSurface {
+      if let queued=dragInput.append(input) { web.send(queued) }
+      return
+    }
+    if let queued=dragInput.take() { web.send(queued) }
     if batchScroll {
       if let script = wheel.append(input) { web.send(script) }
     } else { web.send(input) }

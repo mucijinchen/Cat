@@ -582,13 +582,15 @@ void DesktopOrder::check(bool notified){
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING;
   if(SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)){
-   // The host is a layered window backed by an independent WebView
-   // composition. A GDI screen read can latch the covered host before
-   // the new order reaches the output. Reassert the existing layer at
-   // its original alpha after a real repair, even for a sleeping pet.
-   // Keep the live visual attached. Never hide/show, erase, invalidate
-   // a peer, or block the input thread on a compositor flush.
-   publishOverlay();
+   // Submit on the same device as the live WebView. Touching layered
+   // alpha on every raise starts a second window-manager update and can
+   // contend with a concurrent desktop read. Do not detach the visual,
+   // invalidate a peer, or wait on a blocking DwmFlush on the input thread.
+   BYTE alpha=0;DWORD attributes=0;
+   if(!GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)||
+      !(attributes&LWA_ALPHA)||alpha!=255)publishOverlay();
+   if(desk.ready&&comp&&target&&root&&SUCCEEDED(target->SetRoot(root)))
+    comp->Commit();
   }
  }
 }

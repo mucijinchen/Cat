@@ -627,6 +627,17 @@ let above = a.offsetBy(dx:0,dy:a.height)
 let seam = CGPoint(x:120,y:a.maxY)
 check(ScreenMap.contains(seam,in:a) && !ScreenMap.contains(seam,in:above) &&
       ScreenMap.frame(for:seam,in:[above,a]) == a, "纵向接缝的缓存与实际屏幕一致")
+do {
+    var input=DragFrameInput()
+    let first=input.append("a"), duplicate=input.append("a"), changed=input.append("b")
+    check(first==nil && duplicate==nil && changed=="a", "拖球只合并相同坐标，保留先后顺序")
+    let last=input.take(), empty=input.take()
+    check(last=="b" && empty==nil,"待绘制坐标仅与当前帧提交一次")
+    _=input.append("c")
+    input.cancel()
+    let cancelled=input.take()
+    check(cancelled==nil,"切屏、取消手势或隐藏宠物后不重放旧拖动坐标")
+}
 var wheel = ScrollBatch()
 let packets = (0..<1000).map { "input(32,88,'black',0.64,'scroll',\($0),\(10-$0%20))" }
 var batches = packets.compactMap { wheel.append($0) }
