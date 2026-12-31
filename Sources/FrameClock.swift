@@ -139,12 +139,12 @@ struct MotionBudget {
     // The native overlay has one draw in flight and one pending slot.
     // A first late tick uses that slot and can still be served immediately
     // on completion. Only count a miss if a later tick overwrites it.
-    mutating func desktopTick(now: Double, drawing: Bool, pending: Bool, started: Double) -> Bool {
+    mutating func desktopTick(now: Double, drawing: Bool, pending: Bool, started: Double, dragging: Bool = false) -> Bool {
         let missed = drawing && pending && now-started >= 1/Double(max(1,rate))
-        return observe(now:now,busy:missed,desktop:true)
+        return observe(now:now,busy:missed,desktop:true,dragging:dragging)
     }
 
-    mutating func observe(now: Double, busy: Bool, desktop: Bool = false) -> Bool {
+    mutating func observe(now: Double, busy: Bool, desktop: Bool = false, dragging: Bool = false) -> Bool {
         guard limit > 60 else { return false }
         guard let start = first, now > start, now-start < 2 else {
             first = now
@@ -160,9 +160,18 @@ struct MotionBudget {
         // A lower callback rate by itself says nothing about render cost.
         let ratio = desktop ? free : Double(ready) / (Double(rate)*duration)
         first = now; count = 0; ready = 0
-        slow = ratio < 0.84 || free < 0.89 ? slow+1 : 0
-        good = ratio >= 0.96 && free >= 0.98 ? good+1 : 0
         let divisor = max(1, Int((Double(limit)/Double(rate)).rounded()))
+        var overloaded = ratio < 0.84 || free < 0.89
+        if desktop && dragging && rate > floor {
+            // The next whole-refresh tier can be a very large step. A drag
+            // sustaining 96 Hz is closer to 120 than to 60 in frame time.
+            // Only back off if the mean interval crosses the midpoint.
+            let lower = max(floor, Int((Double(limit)/Double(divisor+1)).rounded()))
+            let midpoint = (1/Double(rate) + 1/Double(lower)) * 0.5
+            overloaded = overloaded && Double(rate)*free*midpoint < 1
+        }
+        slow = overloaded ? slow+1 : 0
+        good = ratio >= 0.96 && free >= 0.98 ? good+1 : 0
         if slow >= 2 && rate > floor {
             let sustainable = max(1, Double(rate)*ratio)
             let next = max(divisor+1, Int((Double(limit)/sustainable).rounded()))

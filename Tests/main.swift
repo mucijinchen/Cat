@@ -168,6 +168,18 @@ do {
             _ = budget.desktopTick(now:now,drawing:i%3==0,pending:false,started:now-1.1/Double(hz))
         }
         check(budget.rate==hz,"拖动时仍能完成的待绘帧不会触发降档 " + String(hz))
+        var dragBudget = MotionBudget()
+        dragBudget.reset(hz)
+        for i in 0...hz*3 {
+            let t=Double(i)/Double(hz)
+            _ = dragBudget.desktopTick(now:t,drawing:true,pending:i%5==0,started:t-2/Double(hz),dragging:true)
+        }
+        check(dragBudget.rate==hz,"拖球仍可持续完成八成请求时不应减半 " + String(hz))
+        for i in hz*3+1...hz*6 {
+            let t=Double(i)/Double(hz)
+            _ = dragBudget.desktopTick(now:t,drawing:true,pending:i%2==0,started:t-0.1,dragging:true)
+        }
+        check(dragBudget.rate<hz && dragBudget.rate>=60,"拖球长时间只能完成一半仍主动保护 " + String(hz))
         for i in 1...hz*4 {
             let now=3+Double(i)/Double(hz)
             _ = budget.desktopTick(now:now,drawing:true,pending:true,started:now-0.1)

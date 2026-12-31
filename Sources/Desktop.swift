@@ -380,7 +380,7 @@ final class DesktopController: NSObject {
     guard awaitingFrames, !overText, !spin.ownsSurface else { setBodyActive(false);return }
     let now=CACurrentMediaTime()
     if now>=bodyObserveFrom && bodyBudget.desktopTick(now:now,drawing:bodyBusy,
-        pending:bodyRequested,started:bodyStarted) {
+        pending:bodyRequested,started:bodyStarted,dragging:gesture.dragging) {
       cancelDragDelivery()
       updateClockRate()
     }
