@@ -107,6 +107,40 @@
  }
  let started=false,desktopPassed=false;
  chrome.webview.addEventListener('message',async({data:m})=>{
+  if(m.traceTurn&&window.CatModels&&!started){
+    const base=alignTurn;
+    let previous,stats;
+    alignTurn=function(p){
+      const raw=p.x;
+      base(p);
+      const cur={t:last,px:p.hotspot.x,x:p.x,raw};
+      const old=previous;
+      previous=cur;
+      if(!old)return;
+      const dx=cur.px-old.px;
+      if(Math.abs(dx)>70){stats=null;return}
+      if(!stats&&dx>0&&dx<20)stats={t:last,quiet:last,max:0,back:0,n:0,peak:0,cap:0,states:0,c:0};
+      if(!stats)return;
+      if(dx)stats.quiet=last;
+      if(last-stats.quiet>240){stats=null;return}
+      const elapsed=last-stats.t;
+      if(elapsed>500){
+        if(!stats.sent){
+          const v=[Math.round(stats.max*10),Math.round(stats.back*10),stats.n,Math.round(stats.peak*10),stats.cap,stats.states,stats.c];
+          chrome.webview.postMessage('turnMetric:'+v.join(' '));
+          stats.sent=true;
+        }
+        return;
+      }
+      if(elapsed<80)return;
+      stats.max=Math.max(stats.max,old.x-cur.x);
+      stats.back=Math.max(stats.back,old.raw-raw);
+      stats.peak=Math.max(stats.peak,p.x-raw);
+      stats.cap+=p.x-raw>=Math.round(48*p.scale)-.5?1:0;
+      stats.states|=1<<(['walk','run','idle','sit'].indexOf(p.state)+1);
+      stats.n++;stats.c+=window.muciCloseFollow?1:0;
+    }
+  }
   if(m.startupProbe&&window.CatModels&&!started){
     // One read on the disposable desktop, before the first point packet.
     // Don't report success on merely showing a transparent, empty HWND.

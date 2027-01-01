@@ -79,7 +79,8 @@ do {
         let overlaps = [false,true].allSatisfy { desktop in
             view.resolvedCanvas = desktop
             return [true,false].allSatisfy { legacyFront in
-                let message: [Any] = [scale,42.0,42.0,packet,42.0,42.0,packet,legacyFront]
+                let at: CGFloat = 42
+                let message: [Any] = [scale,at,at,packet,at,at,packet,legacyFront]
                 guard view.update(message), let layers = view.layer?.sublayers, layers.count>=2 else {return false}
                 return layers[0].frame.intersects(layers[1].frame) && layers[1].zPosition<layers[0].zPosition
             }
