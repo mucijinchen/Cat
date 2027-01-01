@@ -1,4 +1,25 @@
 #pragma once
+// HWND updates and redirected surface updates may be sampled on different
+// presents. Request one follow-up commit outside the event callback. Only
+// the ordinary pump consumes it. Don't schedule timers or fight a peer.
+struct VisualRepair {
+ using Time=unsigned long long;
+ Time due=0,expires=0;
+ void arm(Time now,unsigned hz){
+  unsigned interval=hz>1?1000/hz:16;
+  if(interval<2)interval=2;
+  if(interval>33)interval=33;
+  if(!due||now>expires)due=now+interval/2;
+  expires=now+interval*2+12;
+ }
+ bool take(Time now){
+  if(!due||now<due)return false;
+  due=0;
+  return now<=expires;
+ }
+ void cancel(){due=0;}
+};
+
 // The window manager can report a focus change, then promote the peer
 // later. A previous repair must never suppress the first response to a
 // new peer. Back off only if that same peer keeps reasserting itself.

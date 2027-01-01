@@ -2,6 +2,20 @@
 #include "stack-order.h"
 #include <stdio.h>
 int main(){
+ VisualRepair pending;
+ const unsigned testedHz[]={60,64,120,144,240,360};
+ for(auto hz:testedHz){
+  if(pending.take(999))return 30;
+  pending.arm(1000,hz);
+  if(pending.take(1000))return 31;
+  pending.arm(1001,hz);
+  if(!pending.take(1010)||pending.take(1015))return 32;
+  pending.arm(1020,hz);pending.cancel();
+  if(pending.take(1030))return 33;
+  pending.arm(1040,hz);
+  if(pending.take(1100))return 34;
+ }
+ puts("PASS bounded composition repair, reentry, screen change and expiry");
  StackOrder<int> z;
  // A pinned peer can change while focus and the first hidden neighbor stay fixed.
  if(!z.scan(9,1,false,10,false)||z.scan(9,1,false,11,false))return 10;

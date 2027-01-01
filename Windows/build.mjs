@@ -61,10 +61,30 @@ const html=read('Resources/index.html').replace(' worker-src blob:;', '').replac
 const scene=html.replace("default-src 'none';","default-src 'none'; img-src data:;").replace('<style>', '<meta name="color-scheme" content="light dark">\n<style>');
 for(const [name,js] of Object.entries({desktop:['model','host','paws','bridge','desktopUI','check','desktop-client'],scene:['paws','bridge','sheet','play','classic','scene']}))
 {
- // Queue all local desktop scripts during parsing. Defer preserves their
- // dependency order without blocking discovery on each virtual-host read.
+ // Keep the error handler first and the shared sound data separate. Bundle
+ // the desktop code at build time so a cold WebView needs three local
+ // reads, retaining defer order, local-only script CSP and the studio files.
  const page=(name==='desktop'?html.replace("default-src 'none';","default-src 'none'; connect-src https://api.github.com;"):scene)+js.map(n=>'<script src="'+n+'.js"></script>').join('\n');
- save(path.join(target,name+'.html'),name==='desktop'?page.replaceAll('"></script>','" defer></script>'):page);
+ if(name!=='desktop'){save(path.join(target,name+'.html'),page);continue}
+ const script=/<script src="([a-zA-Z0-9./-]+\.js)"><\/script>/g;
+ const files=[...page.matchAll(script)].map(m=>m[1]);
+ assert.equal(files.length,new Set(files).size);
+ assert.equal(files[0],'runtime.js');
+ assert.equal(files.at(-1),'desktop-client.js');
+ assert.ok(files.includes('lib/sounds.js'));
+ const chunks=files.filter(f=>f!=='runtime.js'&&f!=='lib/sounds.js').map(f=>{
+   assert.ok(!f.includes('..')&&!f.startsWith('/'));
+   return '// '+f+'\n'+read(path.join(target,f));
+ });
+ // A newline terminates trailing line comments and the semicolon keeps
+ // neighboring IIFEs separate even for sources without a final semicolon.
+ const bundle=`'use strict';\n`+chunks.join('\n;\n')+'\n';
+ save(path.join(target,'desktop-client.js'),bundle);
+ const doc=page.replace(script,'').trimEnd();
+ assert.ok(!doc.includes('<script'));
+ save(path.join(target,'desktop.html'),doc+'\n'+
+   ['runtime.js','lib/sounds.js','desktop-client.js']
+    .map(f=>'<script src="'+f+'" defer></script>').join('\n'));
 }
 save(path.join(root,'Exit Cat.cmd'),'@echo off\r\n"%~dp0Cat.exe" --quit\r\nif errorlevel 1 (\r\n  echo Cat could not exit. Check Cat.exe in Task Manager.\r\n  pause\r\n  exit /b 1\r\n)\r\n');
 copy('Windows/README.md',path.join(root,'README.md'));

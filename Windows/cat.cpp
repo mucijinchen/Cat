@@ -477,6 +477,7 @@ constexpr UINT orderChanged=WM_APP+19;
 struct DesktopOrder {
  HWINEVENTHOOK focus{},show{},reorder{};
  StackOrder<HWND> budget;
+ VisualRepair pendingVisual;
  LARGE_INTEGER frequency{};
  // A foreground application may pin itself later without any focus change.
  // Classify its window class on activation. Only this immutable attribute
@@ -501,6 +502,7 @@ struct DesktopOrder {
  // Do not invalidate the WebView, detach content or wait for vblank.
  bool fullClip=false;
  void refreshVisual(bool resizing=false){
+  if(resizing)pendingVisual.cancel();
   if(!root||!comp||!target||(!fullClip&&(resizing||!desk.ready)))return;
   if(fullClip){
    if(FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr))))return;
@@ -587,6 +589,10 @@ void DesktopOrder::check(bool notified,bool verifying){
      ? static_cast<ULONGLONG>(stamp.QuadPart/freq)*1000+
        static_cast<ULONGLONG>(stamp.QuadPart%freq)*1000/freq
      : GetTickCount64();
+ // An immediate verify message can run in the very same composition
+ // cycle. A later, ordinary tick also refreshes the still-attached tree
+ // after a concurrent read has released the previously composed image.
+ if(!notified&&pendingVisual.take(now)&&desk.ready)refreshVisual();
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
@@ -631,6 +637,7 @@ void DesktopOrder::check(bool notified,bool verifying){
   if(!verifying)verifySoon();
   if(restored){
    refreshVisual();
+   pendingVisual.arm(now,desk.rate.hz);
    // A rank change moves the same surface. Leave the current
    // composition and the alpha untouched unless the latter was lost.
    BYTE alpha=0;DWORD attributes=0;
@@ -645,7 +652,7 @@ void setActive(bool on){
  if(!on)arrow.release();
  leftButton={};
  if(on&&!passive()){PostQuitMessage(1);return;}
- if(!on)ShowWindow(desk.h,SW_HIDE);
+ if(!on){desktopOrder.pendingVisual.cancel();ShowWindow(desk.h,SW_HIDE);}
  desk.visible(on);
  if(on){previous.x=LONG_MIN;sample();sampleBusy();ShowWindow(desk.h,SW_SHOWNOACTIVATE);desktopSurface.check(true);}
 }
