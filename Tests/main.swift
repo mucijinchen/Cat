@@ -113,6 +113,8 @@ do {
         let a: CGFloat = 54, b: CGFloat = 39
         let walk: [Any] = [scale,a,b,packet,a,b,"",false,1,"follow"]
         check(view.update(walk) && view.canFollow, "桌面走路可沿用完整位图 " + String(describing:scale))
+        check(view.followCenter == CGPoint(x:a+1.5/scale,y:view.bounds.height-b-1.5/scale),
+              "计算身体中心时排除透明边距，保留屏幕比例 " + String(describing:scale))
         let still=view.presented
         let moved=[CGPoint(x:1.75,y:-5.5),CGPoint(x:-9.3,y:2.2),.zero].allSatisfy { delta in
             view.placeCarry(delta)
@@ -155,6 +157,16 @@ do {
         let shift=carry.advance(walk(18,1.05817),hz:hz)
         let ball=carry.advance(sample(55,1.061),hz:hz)
         let lateWalk=carry.accept(walk(12,1.021),at:1.062)
+        let old=CGPoint(x:17,y:4), next=CGPoint(x:12,y:1)
+        var released=carry
+        _=released.accept(nil,at:1.063)
+        let ahead=carry.rejoin(from:next,to:old,pointer:CGPoint(x:18,y:20),at:1.063)
+        check(ahead==nil && carry.rejoining(at:1.063),"迟到首帧已补位，下一帧才交接 " + String(hz))
+        let join=carry.rejoin(from:old,to:next,pointer:CGPoint(x:18,y:20),at:1.064)
+        check(join==CGPoint(x:5,y:0) && !carry.rejoining(at:1.114) && !released.rejoining(at:1.064),
+              "只消除迟到姿势的反向间隙，停止后按时收敛，松手立即清除 " + String(hz))
+        let turn=carry.rejoin(from:old,to:next,pointer:CGPoint(x:16,y:20),at:1.0645)
+        check(turn==nil && !carry.rejoining(at:1.0646),"真实折返不被切窗补位吸住 " + String(hz))
         let caught=carry.accept(walk(18,1.063),at:1.065)
         check(shift==CGPoint(x:13,y:0) && ball==nil && lateWalk==CGPoint(x:6,y:0) && caught==nil,
               "切窗迟帧 58.17 毫秒只校正走路位置，拖球不串位 " + String(hz))

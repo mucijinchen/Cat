@@ -254,12 +254,35 @@ struct CarryMotion {
   private var source: Sample?
   private var shown: Sample?
   private var arrival = -Double.infinity
+  private var direction:CGPoint?
+  private var lastPointer:CGPoint?
+  private var deadline = -Double.infinity
+
+  func rejoining(at now:Double)->Bool { direction != nil && now<=deadline }
+
+  // A freshly rendered walking pose can still trail the position shown
+  // during the stall. Cancel only its backward projection, for a short
+  // handoff. Reversal or a new mode cancels it immediately. A stationary
+  // pointer lets the body settle as soon as the 55 ms window expires.
+  mutating func rejoin(from old:CGPoint,to next:CGPoint,pointer:CGPoint,at now:Double) -> CGPoint? {
+    guard rejoining(at:now),let axis=direction,let last=lastPointer else {return nil}
+    let dx=pointer.x-last.x,dy=pointer.y-last.y
+    let moved=dx*axis.x+dy*axis.y
+    let back=(old.x-next.x)*axis.x+(old.y-next.y)*axis.y
+    guard moved>=0,abs(back)<32 else {direction=nil;return nil}
+    lastPointer=pointer
+    // The first returning image may still be shifted by accept(). The
+    // next, unshifted frame is the actual handoff in that case.
+    guard back>0 else {return nil}
+    return CGPoint(x:back*axis.x,y:back*axis.y)
+  }
 
   // A late packet may contain an older input than the last position
   // already displayed. Rebase its *new* images in the same transaction.
   mutating func accept(_ sample: Sample?, at time:Double) -> CGPoint? {
     arrival=time
     source=sample
+    if sample?.carryingBall != false {direction=nil}
     guard let sample, let shown, shown.carryingBall == sample.carryingBall,
           shown.time > sample.time else {
       shown=nil
@@ -277,6 +300,15 @@ struct CarryMotion {
           sample.time-source.time <= 0.15 else {return nil}
     let last=shown ?? source
     guard sample.time>last.time, sample.point != last.point else {return nil}
+    if !sample.carryingBall {
+      let dx=sample.point.x-last.point.x,dy=sample.point.y-last.point.y
+      let n=hypot(dx,dy)
+      if n>0 {
+        direction=CGPoint(x:dx/n,y:dy/n)
+        lastPointer=sample.point
+        deadline=sample.time+0.055
+      }
+    }
     shown=sample
     return CGPoint(x:sample.point.x-source.point.x,y:sample.point.y-source.point.y)
   }
@@ -529,11 +561,16 @@ final class DesktopController: NSObject {
   }
   private func presentBody(_ frame: Any?,anchor:CarryMotion.Sample?=nil) {
     CATransaction.begin();CATransaction.setDisableActions(true)
+    let now=CACurrentMediaTime()
+    let prior=carry.rejoining(at:now) ? body.followCenter : nil
     if body.update(frame) {
       let eligible = gesture.carryingBall ? anchor?.carryingBall == true :
         body.canFollow && !gesture.pressed && !toyVisible && anchor?.carryingBall == false
-      if let offset=carry.accept(eligible ? anchor : nil,at:CACurrentMediaTime()) {
-        body.placeCarry(offset)
+      let offset=carry.accept(eligible ? anchor : nil,at:CACurrentMediaTime())
+      if let offset {body.placeCarry(offset)}
+      if let prior,let previous,let next=body.followCenter,
+         let correction=carry.rejoin(from:prior,to:next,pointer:previous,at:now) {
+        body.placeCarry(CGPoint(x:(offset?.x ?? 0)+correction.x,y:(offset?.y ?? 0)+correction.y))
       }
       if web.layer?.opacity != 0 {web.layer?.opacity=0}
     } else {setBodyActive(false)}

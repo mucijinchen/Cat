@@ -227,6 +227,28 @@ final class PlaygroundSprites: NSView {
     private var carryPositions:(CGPoint,CGPoint,CGFloat)?
     private var followPosition:(CGPoint,CGFloat)?
     var canFollow:Bool { followPosition != nil }
+
+    // Only queried at a late handoff. Margins and cropped sprite bounds
+    // change across poses, so use the opaque body of our own retained
+    // bitmap, independent of coat colour, shadows and transparent padding.
+    var followCenter:CGPoint? {
+        guard let (_,d)=followPosition,let raw=pet.contents,
+              CFGetTypeID(raw as CFTypeRef)==CGImage.typeID else {return nil}
+        let image=raw as! CGImage
+        guard image.bitsPerPixel==32,let data=image.dataProvider?.data,
+              let bytes=CFDataGetBytePtr(data),
+              CFDataGetLength(data)>=image.bytesPerRow*image.height else {return nil}
+        var n=0,x=0,y=0
+        for j in 0..<image.height {
+            let row=bytes.advanced(by:j*image.bytesPerRow)
+            for i in 0..<image.width where row[i*4+3]>=180 {
+                n+=1;x+=i;y+=j
+            }
+        }
+        guard n>0 else {return nil}
+        return CGPoint(x:pet.frame.minX+(CGFloat(x)/CGFloat(n)+0.5)/d,
+                       y:pet.frame.maxY-(CGFloat(y)/CGFloat(n)+0.5)/d)
+    }
     // Translate both layers from their unmodified anchors, in device
     // pixels. Fractional deltas never accumulate or soften bitmap edges.
     func placeCarry(_ delta:CGPoint) {
