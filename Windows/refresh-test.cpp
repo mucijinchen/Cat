@@ -14,8 +14,8 @@ int main(){
   if(pending.take(1030))return 33;
   pending.arm(1040,hz);
   if(pending.take(1100))return 34;
-  // A posted verification is allowed to deliver on the very same
-  // tick. A later timer must never publish that same frame twice.
+  // A posted verification can check opacity on the very same
+  // tick. A later timer must never repeat the same check twice.
   pending.arm(1200,hz);
   if(pending.ready(1200,false)||!pending.ready(1200,true))return 35;
   if(!pending.take(1200,true)||pending.take(1210))return 36;
@@ -32,17 +32,17 @@ int main(){
   const auto step=VisualRepair::period(hz);
   pending.observe(2000,hz,155);
   if(pending.take(2000+step-1,true)||!pending.take(2000+step)||
-     pending.take(2001+step)||pending.submission)return 41;
+     pending.take(2001+step)||pending.verifiedAt)return 41;
   pending.observe(2040,hz,200);
   pending.arm(2041,hz);
-  if(pending.submission||!pending.take(2041,true))return 42;
+  if(pending.verifiedAt||!pending.take(2041,true))return 42;
   pending.observe(2100,hz,-1);pending.cancel();
-  if(pending.take(2120)||pending.submission)return 43;
+  if(pending.take(2120)||pending.verifiedAt)return 43;
   pending.observe(2200,hz,206);
-  if(pending.take(2300,true)||pending.submission)return 44;
-  if(!VisualRepair::needsRetry(-1,0)||!VisualRepair::needsRetry(155,154)||
-     VisualRepair::needsRetry(155,155)||VisualRepair::needsRetry(155,159)||
-     VisualRepair::needsRetry(155,0))return 45;
+  if(pending.take(2300,true)||pending.verifiedAt)return 44;
+  if(VisualRepair::behind(-1,0)||!VisualRepair::behind(155,154)||
+     VisualRepair::behind(155,155)||VisualRepair::behind(155,159)||
+     VisualRepair::behind(155,0))return 45;
  }
  puts("PASS bounded composition repair, reentry, screen change and expiry");
  StackOrder<int> z;

@@ -1,15 +1,13 @@
 #pragma once
-// HWND updates and redirected surface updates may be sampled on different
-// presents. The posted rank check can publish as soon as the overlay is
-// clear. The existing timer is a fallback if the message is coalesced or
-// lost. Never consume a publication while a competing window is in front.
+// Verify live order promptly. If no new frame has been composed by the
+// next interval, refresh the existing visual once from the normal timer.
+// A failed window-opacity update gets a single retry instead.
 struct VisualRepair {
  using Time=unsigned long long;
  Time due=0,expires=0;
- // Zero is a new promotion. A positive timestamp marks an accepted
- // commit and -1 means that the first submission failed. No repeating
- // repaint loop: the next probe consumes the timestamp exactly once.
- long long submission=0;
+ // Zero awaits verification, positive is a verification timestamp
+ // in QPC ticks and -1 means the opacity update failed.
+ long long verifiedAt=0;
  static unsigned period(unsigned hz){
   unsigned interval=hz>1?1000/hz:16;
   if(interval<2)interval=2;
@@ -18,31 +16,31 @@ struct VisualRepair {
  }
  void arm(Time now,unsigned hz){
   const auto interval=period(hz);
-  if(submission||!due||now>expires)due=now+interval/2;
-  submission=0;
+  if(verifiedAt||!due||now>expires)due=now+interval/2;
+  verifiedAt=0;
   expires=now+interval*2+12;
  }
  void observe(Time now,unsigned hz,long long stamp){
   if(!stamp)return;
-  submission=stamp;
+  verifiedAt=stamp;
   const auto interval=period(hz);
   due=now+interval;
   expires=due+interval+12;
  }
- static bool needsRetry(long long sent,long long lastFrame){
+ static bool behind(long long checked,long long lastFrame){
   // An unavailable clock is not evidence of a delayed frame.
-  return sent<0 || (lastFrame>0 && lastFrame<sent);
+  return checked>0 && lastFrame>0 && lastFrame<checked;
  }
  bool ready(Time now,bool verified){
   if(due&&now>expires)cancel();
-  return due && ((verified && !submission) || now>=due);
+  return due && ((verified && !verifiedAt) || now>=due);
  }
  bool take(Time now,bool verified=false){
   if(!ready(now,verified))return false;
   cancel();
   return true;
  }
- void cancel(){due=expires=0;submission=0;}
+ void cancel(){due=expires=0;verifiedAt=0;}
 };
 
 // The window manager can report a focus change, then promote the peer
