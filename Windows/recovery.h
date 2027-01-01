@@ -49,12 +49,12 @@ struct BootPhase {
    const auto left=remaining(now,15000);
    return left>9000?left:9000;
   }
-  // The controller can stall even if the environment finished just
-  // under one second. Leave a continuous head start (6s down to 3s)
-  // so an 897 ms cold loader no longer misses the earlier recovery.
+  // Even a 400 ms environment has taken over 10 s to create the
+  // controller. Reserve time for navigation, scripts and first paint.
+  // Charge the loader against the same budget on a fresh profile only.
   const auto elapsed=now-first;
-  const unsigned discount=elapsed<=500?0:elapsed>=1000?3000:unsigned(elapsed-500)*6;
-  return remaining(now,6000-discount);
+  const unsigned discount=elapsed<=250?0:elapsed>=500?2000:unsigned(elapsed-250)*8;
+  return remaining(now,5000-discount);
  }
  bool start(uint64_t now,unsigned wait=9000){
   if(done||requested>=2)return false;
