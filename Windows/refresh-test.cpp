@@ -48,6 +48,11 @@ int main(){
  }
  puts("PASS bounded composition repair, reentry, screen change and expiry");
  StackOrder<int> z;
+ if(!z.confirm(0,1,false,true,false)||!z.confirm(9,1,false,true,false)||
+    !z.confirm(9,1,true,false,false)||z.confirm(0,1,false,false,false)||
+    z.confirm(0,0,false,true,false)||z.confirm(1,1,true,true,false)||
+    z.confirm(9,1,false,true,true)||z.confirm(9,1,true,true,true))return 47;
+ puts("PASS one-shot confirmation of an early desktop reorder before a foreground promotion");
  // A pinned peer can change while focus and the first hidden neighbor stay fixed.
  if(!z.scan(9,1,false,10,false)||z.scan(9,1,false,11,false))return 10;
  if(!z.scan(9,1,true,12,false)||!z.scan(9,1,true,13,true))return 11;

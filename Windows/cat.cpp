@@ -498,6 +498,20 @@ struct DesktopOrder {
   knownPeer=h;knownClass=atom;
   return true;
  }
+ // The host spans the current monitor. Its own thread invalidates this
+ // on every geometry change. A rank-only change leaves it untouched.
+ // Never cache the foreground peer's rectangle, style or rank.
+ RECT hostBounds{};
+ bool hostValid=false;
+ bool overlapsHost(RECT bounds){
+  RECT overlap{};
+  if(!hostValid){
+   if(!GetWindowRect(desk.h,&hostBounds)||hostBounds.right<=hostBounds.left||
+      hostBounds.bottom<=hostBounds.top)return false;
+   hostValid=true;
+  }
+  return IntersectRect(&overlap,&bounds,&hostBounds)!=FALSE;
+ }
  bool queued=false,checking=false,running=false;
  // HWND order and DirectComposition updates are consumed separately.
  // SetRoot(sameRoot) can be a no-op. Change only the outer clip on
@@ -534,11 +548,10 @@ struct DesktopOrder {
   if(above!=h)return false;
   const auto style=front?front->dwStyle:GetWindowLongPtrW(h,GWL_STYLE);
   if((style&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)return false;
-  RECT bounds{},host{},intersection{};
+  RECT bounds{};
   if(front)bounds=front->rcWindow;
   else if(!GetWindowRect(h,&bounds))return false;
-  return eligibleClass(h,front?front->atomWindowType:0)&&GetWindowRect(desk.h,&host)&&
-         IntersectRect(&intersection,&bounds,&host);
+  return eligibleClass(h,front?front->atomWindowType:0)&&overlapsHost(bounds);
  }
  // Restoring rank moves an already-populated surface. Do not mutate
  // the DirectComposition tree in that transaction. Check opacity on the
@@ -571,13 +584,13 @@ struct DesktopOrder {
  }
  void start();
  void stop(){
-  running=false;pendingVisual.cancel();
+  running=false;hostValid=false;pendingVisual.cancel();
   if(focus)UnhookWinEvent(focus);
   if(show)UnhookWinEvent(show);
   if(reorder)UnhookWinEvent(reorder);
   focus=show=reorder=nullptr;
  }
- void check(bool notified=false,bool verifying=false);
+ void check(bool notified=false,bool verifying=false,bool reorderEvent=false);
 } desktopOrder;
 
 void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
@@ -593,7 +606,7 @@ void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LON
  // Act before returning to the WebView message pump. Re-read the live
  // order rather than trusting a possibly stale event's HWND.
  if(!order.checking){
-  order.check(true);
+  order.check(true,false,event==EVENT_OBJECT_REORDER);
   if(event==EVENT_SYSTEM_FOREGROUND&&window&&GetForegroundWindow()==window)
    order.eligibleClass(window);
  }
@@ -610,7 +623,7 @@ void DesktopOrder::start(){
  reorder=listen(EVENT_OBJECT_REORDER);
  // A denied registration must not disable the independent timer fallback.
 }
-void DesktopOrder::check(bool notified,bool verifying){
+void DesktopOrder::check(bool notified,bool verifying,bool reorderEvent){
  if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
  checking=true;
  struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
@@ -643,9 +656,11 @@ void DesktopOrder::check(bool notified,bool verifying){
  if(!covered&&pinned&&frontPeer(current,above,front)){
   peer=current;covered=true;
  }else if(!covered){
-  // A notification may precede the live change. Take a single second
-  // look on the owning queue, not a timer tick or a synchronous wait.
-  if(notified&&!verifying&&current&&pinned&&above!=current)verifySoon();
+  // A desktop reorder can arrive *before* the peer's topmost bit or
+  // relative order becomes visible. Queue one live verification even
+  // when the first read still shows the ordinary band. Repeated events
+  // share a single message, and a verification cannot repost itself.
+  if(notified&&budget.confirm(above,current,pinned,reorderEvent,verifying))verifySoon();
   if(!above){onClear();return;}
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
@@ -1200,8 +1215,16 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  switch(msg){
  case WM_NCHITTEST:if(main)return HTTRANSPARENT;break;
  case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
+ case WM_WINDOWPOSCHANGED:
+  if(main){
+   const auto flags=reinterpret_cast<const WINDOWPOS*>(l)->flags;
+   if((flags&(SWP_NOMOVE|SWP_NOSIZE))!=(SWP_NOMOVE|SWP_NOSIZE))
+    desktopOrder.hostValid=false;
+  }
+  break; // DefWindowProc still delivers WM_MOVE and WM_SIZE
  case WM_SIZE:
   if(main){
+   desktopOrder.hostValid=false;
    desktopOrder.refreshVisual(true);
    desk.bounds();
   }
@@ -1217,15 +1240,17 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(h==ui.h){auto p=(MINMAXINFO*)l;UINT dpi=GetDpiForWindow(h);p->ptMinTrackSize={MulDiv(860,dpi,96),MulDiv(670,dpi,96)};}
   break;
  case WM_DPICHANGED:
+  if(main)desktopOrder.hostValid=false;
   if(!main){
    auto r=(RECT*)l;SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
   }else displayDirty=true;
   refreshDisplay(main?desk:ui,true);
   return 0;
  case WM_DISPLAYCHANGE:
-  if(main)displayDirty=true;
+  if(main){desktopOrder.hostValid=false;displayDirty=true;}
   refreshDisplay(main?desk:ui,true);break;
  case WM_MOVE:
+  if(main)desktopOrder.hostValid=false;
   if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();
   refreshDisplay(main?desk:ui);break;
  case orderChanged:

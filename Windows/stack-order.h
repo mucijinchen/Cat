@@ -69,6 +69,13 @@ template<class Handle> struct StackOrder {
   nextScan=now+50; // fallback for an unchanged chain of hidden shell windows
   return true;
  }
+ // A reorder can be observed before either the rank or pinned bit.
+ // This only requests a second read. The live scan still decides whether
+ // the peer is visible, eligible and actually above the host.
+ static bool confirm(Handle above,Handle focus,bool pinned,bool reorder,bool verifying){
+  if(verifying||!focus)return false;
+  return pinned ? above!=focus : reorder;
+ }
  bool repair(Handle peer,Time now,unsigned hz=0){
   const unsigned rate=hz>1?hz:60;
   // QPC samples are truncated to milliseconds. Consecutive 60 Hz
