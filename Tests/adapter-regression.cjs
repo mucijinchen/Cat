@@ -101,6 +101,25 @@ test('转身中连续缺少指针样本或一次迟绘，起步不回弹，停�
     assert.ok((p.w.center-start)*dir>130,'stale correction after motion resumed')
   }
 })
+test('直线越过宠物时按已收到的位移前进，不预测，也不在原地等完整个转身',()=>{
+  for(const hz of [32,60,64,120,240,360]) for(const dir of [1,-1]){
+    const p=page(false,1)
+    p.w.muciScale=.64
+    p.run('const paint=paintCat;paintCat=p=>{paint(p);window.center=p.x}')
+    const start=dir===1?125:675
+    const move=x=>p.w.input(start+dir*x,290,'black',.64,'',0,0)
+    move(275);p.step(hz,hz);move(0);p.step(Math.round(1.3*hz),hz)
+    let crossed,lastX
+    for(let i=1;i<=Math.ceil(.30*hz);i++){
+      const travel=Math.floor(550*i/(2.6*hz))
+      p.step(1,hz,()=>move(travel))
+      lastX=dir*(p.w.center-start)
+      if(crossed==null&&travel>=lastX)crossed=lastX
+      if(crossed!=null)assert.ok(lastX<=travel+.5,'advanced past cursor')
+    }
+    assert.ok(lastX-crossed>5,'no progress at '+hz+' Hz, dir '+dir)
+  }
+})
 test('贴近光标转身时不随前爪向反方向倒退',()=>{
   for(const hz of [60,64,120,240,360]){
     const p=page(false,1), scale=.64

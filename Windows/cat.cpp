@@ -583,9 +583,11 @@ void DesktopOrder::check(bool notified){
   // A competing topmost window changes our position *within* the
   // topmost band. Move to its head, without reassigning topmost status.
   // Restore that status explicitly only if it was actually lost.
-  // Keep normal repaint and never activate, resize or change any peer.
+  // The surface is already populated. Defer synchronous erase messages
+  // during this rank-only change, but keep DWM invalidation enabled.
+  // Never activate, resize or change a peer.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
-                         SWP_NOSENDCHANGING;
+                         SWP_NOSENDCHANGING|SWP_DEFERERASE;
   if(SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)){
    // A rank change moves the same surface. Leave the current
    // composition and the alpha untouched unless the latter was lost.

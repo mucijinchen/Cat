@@ -486,7 +486,14 @@ function alignTurn(p) {
     // A real stop must settle even if the controller keeps stepping.
     const hold=walking ? 2*turnContinuityMs : turnContinuityMs;
     const quietMs=last-Math.max(old.t,stroke.time+hold);
-    let offset=Math.min(48*p.scale,Math.max(0,retreat));
+    // During a turn the head and tail can swing back even when the
+    // root holds still. After the real cursor crosses the body, let
+    // the turn use part of that *observed* lead. Never predict future
+    // points, move ahead of the cursor or accelerate a normal stride.
+    const lead=(x-old.cx)*ux+(y-old.cy)*uy;
+    const advance=walking && (dx || dy) && retreat>0
+        ? .5*Math.min(length,Math.max(0,lead)) : 0;
+    let offset=Math.min(48*p.scale,Math.max(0,retreat+advance));
     if (quietMs>0) {
         const dt=Math.min(quietMs,turnReleaseStepMs);
         // Bound the release to 100 rig units/s, even after a late frame.
