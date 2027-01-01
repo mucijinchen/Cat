@@ -35,8 +35,10 @@ int main(){
  }
  BootPhase loader;
  assert(loader.start(24));
- assert(loader.controllerWait(526,true,false)==5498);
- assert(loader.controllerWait(1023,true,false)==5001);
+ assert(loader.controllerWait(524,true,false)==5500);
+ assert(loader.controllerWait(526,true,false)==5486);
+ assert(loader.controllerWait(921,true,false)==2721);
+ assert(loader.controllerWait(1023,true,false)==2007);
  assert(loader.controllerWait(1024,true,false)==2000);
  assert(loader.controllerWait(1488,true,false)==1536);
  assert(loader.controllerWait(3024,true,true)==12000);

@@ -459,7 +459,9 @@ const turnContinuityMs = 80;
 const turnReleaseStepMs = 48;
 let pivot;
 function alignTurn(p) {
-    const walking = p.state === 'walk' || p.state === 'run';
+    // The busy indicator replaces the public gait label even when the
+    // feet are walking. Retain the same turn anchor across that change.
+    const walking = p.state === 'walk' || p.state === 'run' || p.state === 'loading';
     if (!window.muciCloseFollow || held || p.grip?.g>0 ||
         (!walking && p.state !== 'idle' && p.state !== 'sit')) {
         pivot = null;

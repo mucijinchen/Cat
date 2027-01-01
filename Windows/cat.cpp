@@ -655,8 +655,6 @@ void scheduleRepair(View& v,bool recreate){
  }
  if(delay&&!SetTimer(v.h,RetryView,delay,nullptr))fail(L"无法安排页面恢复",E_FAIL);
 }
-// Trial-only summary on the disposable drag board. No screen positions.
-static bool traceBoard=false;
 void message(bool main,PCWSTR s){
  View& v=main?desk:ui;
  if(v.recovery.pending)return;
@@ -670,10 +668,6 @@ void message(bool main,PCWSTR s){
   v.ready=true;KillTimer(v.h,ReadyTimeout);
   refreshDisplay(v,true);
   if(main&&!testing&&launch.freq.QuadPart)v.send(L"{\"startupProbe\":true}");
-  if(main&&!testing&&GetEnvironmentVariableW(L"GITHUB_ACTIONS",nullptr,0)){
-   traceBoard=true;
-   v.send(L"{\"traceTurn\":true}");
-  }
   if(!main)pendingTab=true;
   if(testing&&!main&&testDeskDone)ui.send(L"{\"desktopPassed\":true}");
   panelVisibility();
@@ -725,19 +719,6 @@ void message(bool main,PCWSTR s){
    if(!simulated.valid)simulated.update(.5f,false,t);
    int v=simulated.update(cmd[0]=='l'?.8f:.25f,false,t);
    if(v>=0)desk.send(v?L"{\"voice\":1}":L"{\"voice\":0}");
-  }
-  return;
- }
- if(main&&traceBoard&&!wcsncmp(s,L"turnMetric:",11)){
-  if(FindWindowW(L"Cat.Isolated.DragBoard",L"Cat isolated drag test")){
-   int root,unfixed,steps,peak,cap,states,hasClose;
-   if(swscanf(s+11,L"%d %d %d %d %d %d %d",&root,&unfixed,&steps,&peak,&cap,&states,&hasClose)==7){
-    const int v[]={root,unfixed,steps,peak,cap,states,hasClose};
-    for(int i=0;i<7;i++){
-     wchar_t key[]=L"Cat.Board.Summary0";key[17]+=i;
-     SetPropW(desk.h,key,(HANDLE)(INT_PTR)(v[i]+1));
-    }
-   }
   }
   return;
  }
@@ -1000,7 +981,7 @@ void requestFirstController(){
  // controller eligible to win even if the alternate starts early.
  const auto now=GetTickCount64();
  const unsigned wait=bootEnv.controllerWait(now,independent,bootView.requested!=0);
- if(independent&&!bootView.requested&&now-bootEnv.first>=1000)launch.mark(L"Cat.Start.accelerated");
+ if(independent&&!bootView.requested&&now-bootEnv.first>500)launch.mark(L"Cat.Start.accelerated");
  if(!bootView.start(now,wait))return;
  SetTimer(desk.h,BootDeadline,wait,nullptr);
 #ifdef CAT_TEST_MISSING_CALLBACK

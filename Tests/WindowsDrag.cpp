@@ -156,14 +156,6 @@ static bool sweep(double duration,int dir,bool drag){
  std::sort(gaps.begin(),gaps.end());
  double p95=gaps.empty()?0:gaps[size_t(.95*gaps.size())];
  printf("Observation %s dir=%d duration=%.0fms packets=%d samples=%zu pixels=%d..%d blank=%d travel=%.1fpx changes=%d rate=%.1f/s p95=%.1fms longest=%.1fms readGap=%.1fms peak=%.1fpx jumps=%d reversals=%d backstep=%.2fpx\n",drag?"drag":"move",dir,finish-t,events,frames.size(),minPixels,maxPixels,blank,travel,changes,changes*1000/(finish-t-200),p95,maxGap,maxSample,peak,jumps,reversals,backstep);
- if(!drag){
-  printf("Board root: max retreat, uncorrected, updates, correction, clipped count, state mask, close (tenths of a pixel):");
-  for(int i=0;i<7;i++){
-   wchar_t key[]=L"Cat.Board.Summary0";key[17]+=i;
-   printf(" %d",int((INT_PTR)GetPropW(overlay,key))-1);
-  }
-  puts("");
- }
  fflush(stdout);
  return !blank&&travel>250&&changes>10&&!jumps&&!reversals;
 }

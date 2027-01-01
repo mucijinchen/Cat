@@ -120,6 +120,28 @@ test('直线越过宠物时按已收到的位移前进，不预测，也不在�
     assert.ok(lastX-crossed>5,'no progress at '+hz+' Hz, dir '+dir)
   }
 })
+test('系统忙碌光标不丢失转身校正，切回箭头也不回跳',()=>{
+  for(const hz of [30,60,64,120,240,360]) for(const dir of [1,-1]){
+    const p=page(false,1)
+    p.w.muciScale=.64
+    p.run('const paint=paintCat;paintCat=p=>{paint(p);window.center=p.x;window.label=p.state}')
+    const start=dir===1?125:675
+    const move=x=>p.w.input(start+dir*x,290,'black',.64,'',0,0)
+    move(275);p.step(hz,hz);p.w.muciBusy(true);move(0);p.step(Math.round(hz*1.3),hz)
+    let peak=-Infinity,busy=0
+    for(let i=1;i<=hz;i++){
+      if(i===Math.ceil(hz*.32))p.w.muciBusy(false)
+      move(Math.floor(550*i/(hz*2.6)));p.step(1,hz)
+      if(p.w.label==='loading')busy++
+      const x=dir*(p.w.center-start)
+      peak=Math.max(peak,x)
+      assert.ok(peak-x<=2,'busy retreat '+(peak-x)+' at '+hz+' Hz')
+    }
+    assert.ok(busy>=hz*.2 && p.w.label!=='loading' && peak>148)
+    p.step(hz,hz)
+    assert.ok(p.run('!pivot?.stroke'),'busy indicator held the turn after stopping')
+  }
+})
 test('贴近光标转身时不随前爪向反方向倒退',()=>{
   for(const hz of [60,64,120,240,360]){
     const p=page(false,1), scale=.64

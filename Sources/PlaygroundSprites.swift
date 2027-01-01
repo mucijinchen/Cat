@@ -1,7 +1,7 @@
 import AppKit
 
 
-// The game engine retains the rig, timing, z order and input. Only its two
+// The game engine retains the rig, timing and input. Only its two
 // small, transparent sprites cross this boundary. Neither is a screen image.
 final class PlaygroundSprites: NSView {
     // A tightly cropped sprite can move outside the area invalidated by
@@ -151,7 +151,7 @@ final class PlaygroundSprites: NSView {
         wantsLayer=true
         layer?.masksToBounds=true
         // Both the desktop and the playground keep yarn below the pet and guides.
-        pet.zPosition=1
+        ball.zPosition = -1
         layer?.addSublayer(pet)
         layer?.addSublayer(ball)
     }
