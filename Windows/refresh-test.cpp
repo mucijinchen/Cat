@@ -5,6 +5,10 @@ int main(){
  VisualRepair pending;
  const unsigned testedHz[]={60,64,120,144,240,360};
  for(auto hz:testedHz){
+  const auto span=VisualRepair::coverage(hz);
+  if(span*hz<1.9999||span*hz>2.0001||
+     VisualRepair::coverage(0)!=VisualRepair::coverage(60)||
+     VisualRepair::coverage(100000)!=.002)return 49;
   if(pending.take(999))return 30;
   pending.arm(1000,hz);
   if(pending.take(1000))return 31;

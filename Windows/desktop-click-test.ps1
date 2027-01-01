@@ -279,7 +279,7 @@ try {
   # The host marks accelerated immediately before arming the timer,
   # after creating its composition device. Leave first-paint gates intact.
   $armed=if ($accelerated -ge 0) {$accelerated} else {$environment}
-  $headStart=5000-16*[Math]::Clamp([long]($armed-$request-250),[long]0,[long]250)
+  $headStart=5000-18*[Math]::Clamp([long]($armed-$request-250),[long]0,[long]250)
   if ($request -lt 0 -or $environment -lt $request -or $retry -lt ($request+$headStart-160) -or $retry -gt ([Math]::Max($request+$headStart,$environment)+1500) -or
       $rescued -lt $retry -or $recovered -lt $rescued -or $recovered -ge 12000) {throw 'Cold profile rescue failed'}
   Test-Item $fileName 1 $overlay

@@ -49,12 +49,12 @@ struct BootPhase {
    const auto left=remaining(now,15000);
    return left>9000?left:9000;
   }
-  // A cold spare alone can take 6.5 s to acquire a controller,
-  // plus navigation and first paint. For a slow fresh profile ramp
-  // its start from 5 s to 1 s, measured from the original request.
-  // Never cancel the original, even when the loader ate that budget.
+  // On a cold desktop the spare took 7.53 s, followed by 3.77 s
+  // for navigation and first paint. If the loader already consumed
+  // half a second, schedule the one spare on the next timer turn.
+  // Fast and returning profiles keep their existing head start.
   const auto elapsed=now-first;
-  const unsigned discount=elapsed<=250?0:elapsed>=500?4000:unsigned(elapsed-250)*16;
+  const unsigned discount=elapsed<=250?0:elapsed>=500?4500:unsigned(elapsed-250)*18;
   return remaining(now,5000-discount);
  }
  bool start(uint64_t now,unsigned wait=9000){

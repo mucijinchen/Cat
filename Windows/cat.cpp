@@ -520,7 +520,7 @@ struct DesktopOrder {
  // Do not invalidate the WebView, detach content or wait for vblank.
  bool fullClip=false;
  void refreshVisual(bool resizing=false){
-  if(resizing)pendingVisual.cancel();
+  if(resizing){pendingVisual.cancel();coveredUntil=0;}
   if(!root||!comp||!target||(!fullClip&&(resizing||!desk.ready)))return;
   if(fullClip){
    if(FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr))))return;
@@ -539,6 +539,35 @@ struct DesktopOrder {
    }
   }
  }
+ // A desktop copy can straddle a promotion and queue the old order for
+ // more than one present. After verifying the new order, keep composition
+ // live for two refreshes, even when the pet is asleep. Only the left
+ // limit of an oversized clip changes, from -2 to -4 physical pixels.
+ // The visual's content, transform, opacity and hit testing never change.
+ // One transaction, no thread waiting on vblank or asking JS to paint.
+ VisualRepair::Time coveredUntil=0;
+ void coverPresents(VisualRepair::Time now){
+  if(!root||!comp||!target||now<coveredUntil)return;
+  RECT r{};
+  if(!GetClientRect(desk.h,&r)||r.right<=0||r.bottom<=0)return;
+  const double span=VisualRepair::coverage(desk.rate.hz);
+  IDCompositionRectangleClip* clip=nullptr;
+  IDCompositionAnimation* edge=nullptr;
+  if(SUCCEEDED(comp->CreateRectangleClip(&clip))&&
+     SUCCEEDED(comp->CreateAnimation(&edge))&&
+     SUCCEEDED(edge->AddCubic(0,-2.f,float(-2./span),0,0))&&
+     SUCCEEDED(edge->End(span,-4.f))&&
+     SUCCEEDED(clip->SetLeft(edge))&&SUCCEEDED(clip->SetTop(-2.f))&&
+     SUCCEEDED(clip->SetRight(float(r.right)+2.f))&&
+     SUCCEEDED(clip->SetBottom(float(r.bottom)+2.f))&&
+     SUCCEEDED(root->SetClip(clip))){
+   fullClip=true;
+   if(SUCCEEDED(comp->Commit()))coveredUntil=now+VisualRepair::Time(1000*span);
+   else refreshVisual(true);
+  }
+  if(edge)edge->Release();
+  if(clip)clip->Release();
+ }
  // Locate a promoted foreground peer by rank alone. Hidden shell
  // windows in front of it require no style, geometry or DWM queries.
  bool frontPeer(HWND h,HWND above,const WINDOWINFO* front) {
@@ -555,7 +584,7 @@ struct DesktopOrder {
  }
  // Restoring rank moves an already-populated surface. Do not mutate
  // the DirectComposition tree in that transaction. Check opacity on the
- // posted message, then probe once after one display interval. The clock
+ // posted message and renew composition, then probe after one refresh. The clock
  // is a scheduling hint for stale visuals, not a test of visible pixels.
  void verifyRetained(VisualRepair::Time now,long long verifiedAt){
   if(!desk.ready)return;
@@ -571,6 +600,7 @@ struct DesktopOrder {
                     (attributes&LWA_ALPHA)&&alpha==255;
   const bool visible=opaque||publishOverlay();
   if(!verifiedAt){
+   if(visible)coverPresents(now);
    LARGE_INTEGER stamp{};
    QueryPerformanceCounter(&stamp);
    const auto freq=frequency.QuadPart;

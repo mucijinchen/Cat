@@ -37,22 +37,23 @@ int main(){
  assert(loader.start(24));
  assert(loader.controllerWait(24,true,false)==5000);
  assert(loader.controllerWait(274,true,false)==4750);
- assert(loader.controllerWait(276,true,false)==4716);
- assert(loader.controllerWait(412,true,false)==2404);
- assert(loader.controllerWait(523,true,false)==517);
- assert(loader.controllerWait(524,true,false)==500);
- assert(loader.controllerWait(526,true,false)==498);
- assert(loader.controllerWait(921,true,false)==103);
+ assert(loader.controllerWait(276,true,false)==4712);
+ assert(loader.controllerWait(412,true,false)==2128);
+ assert(loader.controllerWait(523,true,false)==19);
+ assert(loader.controllerWait(524,true,false)==1);
+ assert(loader.controllerWait(526,true,false)==1);
+ assert(loader.controllerWait(921,true,false)==1);
  assert(loader.controllerWait(1023,true,false)==1);
  assert(loader.controllerWait(1024,true,false)==1);
  assert(loader.controllerWait(1488,true,false)==1);
  // Slow first-run trace: controller and first-paint work need their
  // own time even when creating the environment took over half a second.
- assert(loader.controllerWait(536,true,false)==488);
+ assert(loader.controllerWait(536,true,false)==1);
  for(unsigned ms=0;ms<=15000;ms++){
   auto wait=loader.controllerWait(24+ms,true,false);
   assert(wait>=1&&wait<=5000);
-  assert(ms<500||ms>=1000||ms+wait==1000);
+  assert(ms<500||wait==1);
+  if(ms<500)assert(ms+wait==5000-(ms>250?(ms-250)*18:0));
   assert(loader.controllerWait(24+ms,false,false)==9000);
   assert(loader.controllerWait(24+ms,true,true)>=9000);
  }

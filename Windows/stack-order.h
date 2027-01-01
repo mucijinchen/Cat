@@ -8,6 +8,12 @@ struct VisualRepair {
  // Zero awaits verification, positive is a verification timestamp
  // in QPC ticks and -1 means the opacity update failed.
  long long verifiedAt=0;
+ // Extra composition only across the next two display intervals.
+ // Clamp a broken or missing mode rather than run a long animation.
+ static double coverage(unsigned hz){
+  const unsigned rate=hz<30?60:(hz>1000?1000:hz);
+  return 2.0/rate;
+ }
  static unsigned period(unsigned hz){
   unsigned interval=hz>1?1000/hz:16;
   if(interval<2)interval=2;
