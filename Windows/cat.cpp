@@ -484,8 +484,8 @@ struct DesktopOrder {
  // is reused, never z-order, visibility, monitor bounds or pinned state.
  HWND knownPeer{};
  ULONG_PTR knownClass{};
- bool eligibleClass(HWND h){
-  const ULONG_PTR atom=GetClassLongPtrW(h,GCW_ATOM);
+ bool eligibleClass(HWND h,ULONG_PTR atom=0){
+  if(!atom)atom=GetClassLongPtrW(h,GCW_ATOM);
   if(h==knownPeer && atom && atom==knownClass)return true;
   WCHAR cls[64]{};
   if(!GetClassNameW(h,cls,ARRAYSIZE(cls))||!wcscmp(cls,L"#32768")||
@@ -523,22 +523,33 @@ struct DesktopOrder {
  }
  // Locate a promoted foreground peer by rank alone. Hidden shell
  // windows in front of it require no style, geometry or DWM queries.
- bool frontPeer(HWND h,HWND above) {
+ bool frontPeer(HWND h,HWND above,const WINDOWINFO* front) {
   if(!h||!above)return false;
   for(int n=0;n<64&&above&&above!=desk.h&&above!=h;++n)
    above=GetWindow(above,GW_HWNDPREV);
   if(above!=h)return false;
-  if((GetWindowLongPtrW(h,GWL_STYLE)&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)return false;
+  const auto style=front?front->dwStyle:GetWindowLongPtrW(h,GWL_STYLE);
+  if((style&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)return false;
   RECT bounds{},host{},intersection{};
-  return eligibleClass(h)&&GetWindowRect(h,&bounds)&&GetWindowRect(desk.h,&host)&&
+  if(front)bounds=front->rcWindow;
+  else if(!GetWindowRect(h,&bounds))return false;
+  return eligibleClass(h,front?front->atomWindowType:0)&&GetWindowRect(desk.h,&host)&&
          IntersectRect(&intersection,&bounds,&host);
+ }
+ // Never submit another composition transaction from inside a WinEvent
+ // callback. Publish only after a new live order check finds no occluder.
+ void publishRetained(){
+  BYTE alpha=0;DWORD attributes=0;
+  if(!GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)||
+     !(attributes&LWA_ALPHA)||alpha!=255)publishOverlay();
+  if(desk.ready)refreshVisual();
  }
  void verifySoon(){
   if(!queued)queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
  }
  void start();
  void stop(){
-  running=false;
+  running=false;pendingVisual.cancel();
   if(focus)UnhookWinEvent(focus);
   if(show)UnhookWinEvent(show);
   if(reorder)UnhookWinEvent(reorder);
@@ -589,24 +600,25 @@ void DesktopOrder::check(bool notified,bool verifying){
      ? static_cast<ULONGLONG>(stamp.QuadPart/freq)*1000+
        static_cast<ULONGLONG>(stamp.QuadPart%freq)*1000/freq
      : GetTickCount64();
- // An immediate verify message can run in the very same composition
- // cycle. A later, ordinary tick also refreshes the still-attached tree
- // after a concurrent read has released the previously composed image.
- if(!notified&&pendingVisual.take(now)&&desk.ready)refreshVisual();
+ const bool settle=!notified&&pendingVisual.take(now);
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  const bool pinnedHost=(own&WS_EX_TOPMOST)!=0;
  bool covered=!pinnedHost;
- const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
- if(!covered&&!budget.scan(above,current,pinned,now,notified))return;
- if(!covered&&pinned&&frontPeer(current,above)){
+ // On promotion read one consistent snapshot of the foreground peer.
+ // Reuse it only for this callback. Keep the timer's cheap unchanged path.
+ WINDOWINFO info{sizeof(WINDOWINFO)};
+ const WINDOWINFO* front=notified&&current&&above&&GetWindowInfo(current,&info)?&info:nullptr;
+ const bool pinned=current&&((front?front->dwExStyle:GetWindowLongPtrW(current,GWL_EXSTYLE))&WS_EX_TOPMOST);
+ if(!covered&&!budget.scan(above,current,pinned,now,notified||settle))return;
+ if(!covered&&pinned&&frontPeer(current,above,front)){
   peer=current;covered=true;
  }else if(!covered){
   // A notification may precede the live change. Take a single second
   // look on the owning queue, not a timer tick or a synchronous wait.
   if(notified&&!verifying&&current&&pinned&&above!=current)verifySoon();
-  if(!above)return;
+  if(!above){if(settle)publishRetained();return;}
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
   // Check the remaining background peers for virtual desktop cloaking.
@@ -622,7 +634,8 @@ void DesktopOrder::check(bool notified,bool verifying){
    peer=above;covered=true;break;
   }
  }
- if(covered&&passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
+ if(!covered){if(settle)publishRetained();return;}
+ if(passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
   // A competing topmost window changes our position *within* the
   // topmost band. Move to its head, without reassigning topmost status.
   // Restore that status explicitly only if it was actually lost.
@@ -635,15 +648,9 @@ void DesktopOrder::check(bool notified,bool verifying){
   // A peer may retake the lead before the current callback returns. Do
   // not wait for the next RAWINPUT/WM_TIMER sample or post recursively.
   if(!verifying)verifySoon();
-  if(restored){
-   refreshVisual();
-   pendingVisual.arm(now,desk.rate.hz);
-   // A rank change moves the same surface. Leave the current
-   // composition and the alpha untouched unless the latter was lost.
-   BYTE alpha=0;DWORD attributes=0;
-   if(!GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)||
-      !(attributes&LWA_ALPHA)||alpha!=255)publishOverlay();
-  }
+  // Keep the current surface attached throughout the repair. One
+  // publication on the normal pump is enough even for nested events.
+  if(restored)pendingVisual.arm(now,desk.rate.hz);
  }
 }
 void setActive(bool on){
