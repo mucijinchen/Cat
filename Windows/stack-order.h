@@ -1,7 +1,8 @@
 #pragma once
 // HWND updates and redirected surface updates may be sampled on different
-// presents. Request one follow-up commit outside the event callback. Only
-// the ordinary pump consumes it. Don't schedule timers or fight a peer.
+// presents. The posted rank check can publish as soon as the overlay is
+// clear. The existing timer is a fallback if the message is coalesced or
+// lost. Never consume a publication while a competing window is in front.
 struct VisualRepair {
  using Time=unsigned long long;
  Time due=0,expires=0;
@@ -12,10 +13,14 @@ struct VisualRepair {
   if(!due||now>expires)due=now+interval/2;
   expires=now+interval*2+12;
  }
- bool take(Time now){
-  if(!due||now<due)return false;
-  due=0;
-  return now<=expires;
+ bool ready(Time now,bool verified){
+  if(now>expires)cancel();
+  return due && (verified || now>=due);
+ }
+ bool take(Time now,bool verified=false){
+  if(!ready(now,verified))return false;
+  cancel();
+  return true;
  }
  void cancel(){due=0;}
 };

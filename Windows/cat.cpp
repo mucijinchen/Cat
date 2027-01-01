@@ -600,7 +600,13 @@ void DesktopOrder::check(bool notified,bool verifying){
      ? static_cast<ULONGLONG>(stamp.QuadPart/freq)*1000+
        static_cast<ULONGLONG>(stamp.QuadPart%freq)*1000/freq
      : GetTickCount64();
- const bool settle=!notified&&pendingVisual.take(now);
+ // Only the posted check or the normal pump may commit a retained
+ // surface. Reserve it through the scan so a second promotion, a
+ // failed geometry read or the contention guard cannot consume it.
+ const bool settle=(verifying||!notified)&&pendingVisual.ready(now,verifying);
+ const auto onClear=[&](){
+  if(settle&&pendingVisual.take(now,verifying))publishRetained();
+ };
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
  const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
@@ -618,7 +624,7 @@ void DesktopOrder::check(bool notified,bool verifying){
   // A notification may precede the live change. Take a single second
   // look on the owning queue, not a timer tick or a synchronous wait.
   if(notified&&!verifying&&current&&pinned&&above!=current)verifySoon();
-  if(!above){if(settle)publishRetained();return;}
+  if(!above){onClear();return;}
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
   // Check the remaining background peers for virtual desktop cloaking.
@@ -634,7 +640,7 @@ void DesktopOrder::check(bool notified,bool verifying){
    peer=above;covered=true;break;
   }
  }
- if(!covered){if(settle)publishRetained();return;}
+ if(!covered){onClear();return;}
  if(passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
   // A competing topmost window changes our position *within* the
   // topmost band. Move to its head, without reassigning topmost status.
@@ -647,10 +653,8 @@ void DesktopOrder::check(bool notified,bool verifying){
   const bool restored=SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)!=FALSE;
   // A peer may retake the lead before the current callback returns. Do
   // not wait for the next RAWINPUT/WM_TIMER sample or post recursively.
-  if(!verifying)verifySoon();
-  // Keep the current surface attached throughout the repair. One
-  // publication on the normal pump is enough even for nested events.
   if(restored)pendingVisual.arm(now,desk.rate.hz);
+  if(!verifying)verifySoon();
  }
 }
 void setActive(bool on){

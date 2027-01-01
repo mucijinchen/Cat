@@ -14,6 +14,21 @@ int main(){
   if(pending.take(1030))return 33;
   pending.arm(1040,hz);
   if(pending.take(1100))return 34;
+  // A posted verification is allowed to deliver on the very same
+  // tick. A later timer must never publish that same frame twice.
+  pending.arm(1200,hz);
+  if(pending.ready(1200,false)||!pending.ready(1200,true))return 35;
+  if(!pending.take(1200,true)||pending.take(1210))return 36;
+  // An obstructed verification only queries readiness. Another
+  // promotion coalesces with it. Losing the post keeps timer fallback.
+  pending.arm(1300,hz);
+  if(!pending.ready(1300,true))return 37;
+  pending.arm(1301,hz);
+  if(!pending.ready(1309,false)||!pending.take(1310)||pending.take(1310,true))return 38;
+  pending.arm(1400,hz);pending.cancel();
+  if(pending.take(1400,true))return 39;
+  pending.arm(1500,hz);
+  if(pending.ready(1600,true)||pending.take(1600))return 40;
  }
  puts("PASS bounded composition repair, reentry, screen change and expiry");
  StackOrder<int> z;
