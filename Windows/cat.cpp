@@ -494,6 +494,21 @@ struct DesktopOrder {
   return true;
  }
  bool queued=false,checking=false,running=false;
+ // Locate a promoted foreground peer by rank alone. Hidden shell
+ // windows in front of it require no style, geometry or DWM queries.
+ bool frontPeer(HWND h,HWND above) {
+  if(!h||!above)return false;
+  for(int n=0;n<64&&above&&above!=desk.h&&above!=h;++n)
+   above=GetWindow(above,GW_HWNDPREV);
+  if(above!=h)return false;
+  if((GetWindowLongPtrW(h,GWL_STYLE)&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)return false;
+  RECT bounds{},host{},intersection{};
+  return eligibleClass(h)&&GetWindowRect(h,&bounds)&&GetWindowRect(desk.h,&host)&&
+         IntersectRect(&intersection,&bounds,&host);
+ }
+ void verifySoon(){
+  if(!queued)queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
+ }
  void start();
  void stop(){
   running=false;
@@ -502,7 +517,7 @@ struct DesktopOrder {
   if(reorder)UnhookWinEvent(reorder);
   focus=show=reorder=nullptr;
  }
- void check(bool notified=false);
+ void check(bool notified=false,bool verifying=false);
 } desktopOrder;
 
 void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
@@ -522,7 +537,7 @@ void CALLBACK desktopEvent(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LON
   if(event==EVENT_SYSTEM_FOREGROUND&&window&&GetForegroundWindow()==window)
    order.eligibleClass(window);
  }
- else if(!order.queued)order.queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
+ else order.verifySoon();
 }
 void DesktopOrder::start(){
  QueryPerformanceFrequency(&frequency);
@@ -535,7 +550,7 @@ void DesktopOrder::start(){
  reorder=listen(EVENT_OBJECT_REORDER);
  // A denied registration must not disable the independent timer fallback.
 }
-void DesktopOrder::check(bool notified){
+void DesktopOrder::check(bool notified,bool verifying){
  if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
  checking=true;
  struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
@@ -552,31 +567,28 @@ void DesktopOrder::check(bool notified){
  const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  const bool pinnedHost=(own&WS_EX_TOPMOST)!=0;
  bool covered=!pinnedHost;
- if(!covered){
-  const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
-  if(!budget.scan(above,current,pinned,now,notified)||!above)return;
+ const bool pinned=current && (GetWindowLongPtrW(current,GWL_EXSTYLE)&WS_EX_TOPMOST);
+ if(!covered&&!budget.scan(above,current,pinned,now,notified))return;
+ if(!covered&&pinned&&frontPeer(current,above)){
+  peer=current;covered=true;
+ }else if(!covered){
+  // A notification may precede the live change. Take a single second
+  // look on the owning queue, not a timer tick or a synchronous wait.
+  if(notified&&!verifying&&current&&pinned&&above!=current)verifySoon();
+  if(!above)return;
   RECT screen{};
   if(!GetWindowRect(desk.h,&screen))return;
-  // Do not make the foreground repair wait on a DWM query for an
-  // unrelated window (e.g. a hidden shell surface). First resolve the
-  // current pinned peer using the live z-order. Check cloaking for any
-  // background candidate only if we didn't find that foreground peer.
-  HWND candidates[64];
-  unsigned count=0;
+  // Check the remaining background peers for virtual desktop cloaking.
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
    const auto style=GetWindowLongPtrW(above,GWL_STYLE);
    if((style&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE)continue;
    RECT rect{},overlap{};
    if(!GetWindowRect(above,&rect)||!IntersectRect(&overlap,&rect,&screen))continue;
    if(!eligibleClass(above))continue;
-   if(above==current&&pinned){peer=above;covered=true;break;}
-   candidates[count++]=above;
-  }
-  for(unsigned i=0;!covered&&i<count;i++){
    DWORD cloaked=0;
-   if(!IsWindowVisible(candidates[i])||IsIconic(candidates[i]))continue;
-   if(SUCCEEDED(DwmGetWindowAttribute(candidates[i],DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
-   peer=candidates[i];covered=true;
+   if(!IsWindowVisible(above)||IsIconic(above))continue;
+   if(SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))&&cloaked)continue;
+   peer=above;covered=true;break;
   }
  }
  if(covered&&passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
@@ -588,7 +600,11 @@ void DesktopOrder::check(bool notified){
   // Never activate, resize or change a peer.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
                          SWP_NOSENDCHANGING|SWP_DEFERERASE;
-  if(SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)){
+  const bool restored=SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)!=FALSE;
+  // A peer may retake the lead before the current callback returns. Do
+  // not wait for the next RAWINPUT/WM_TIMER sample or post recursively.
+  if(!verifying)verifySoon();
+  if(restored){
    // A rank change moves the same surface. Leave the current
    // composition and the alpha untouched unless the latter was lost.
    BYTE alpha=0;DWORD attributes=0;
@@ -1138,7 +1154,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case orderChanged:
   if(main && desktopOrder.queued){
    desktopOrder.queued=false;
-   desktopOrder.check(true);
+   desktopOrder.check(true,true);
   }
   return 0;
  case pulseMessage:

@@ -312,7 +312,7 @@ static bool checkStack(const char* name,bool pinned,bool full){
 // exposes an output, independently check actual desktop updates using
 // their presentation times, without reading back pixels outside the
 // white board. No images or pixel buffers leave this test process.
-struct Presented { double when;unsigned pixels, accumulated; };
+struct Presented { double when;unsigned pixels, accumulated;double read;bool behind; };
 struct OutputTrace {
  std::atomic<bool> ready{false};
  std::vector<Presented> samples;
@@ -367,7 +367,10 @@ static HRESULT traceOutput(){
     for(int j=0;j<4*W;j+=4)if(data[j]<75&&data[j+1]<75&&data[j+2]<75)++count;
    }
    context->Unmap(boardPixels.Get(),0);
-   trace.samples.push_back({1000.*info.LastPresentTime.QuadPart/freq.QuadPart,count,info.AccumulatedFrames});
+   // Keep the output timestamp separate from the later query of live
+   // window order. A hole can survive a successful Win32 rank repair.
+   trace.samples.push_back({1000.*info.LastPresentTime.QuadPart/freq.QuadPart,count,info.AccumulatedFrames,
+                            ms(),count<100&&!inFront(overlay,board)});
   }
   if(FAILED(hr=stream->ReleaseFrame()))return hr;
  }
@@ -473,6 +476,9 @@ static bool observePromotions(bool concurrentRead,bool reference=false){
      printf("Output at %+.2fms pixels=%u accumulated=%u\n",p.when-m.request,p.pixels,p.accumulated);
    }
   }
+  for(const auto& p:trace.samples)if(p.pixels<100&&p.when>=m.request-2&&p.when<m.recovered+100)
+   printf("Occlusion outputAfterRequest=%.3fms outputAfterRecovery=%.3fms readAfterRecovery=%.3fms behindWhenRead=%d accumulated=%u\n",
+          p.when-m.request,p.when-m.recovered,p.read-m.recovered,p.behind,p.accumulated);
   if(pre&&post)++covered;
   printf("Promotion %zu overtook=%d return=%.2fms recovery=%.2fms total=%.2fms before=%d after=%d blank=%d\n",
     delays.size(),m.overtook,m.returned-m.request,delay,m.recovered-m.request,pre,post,missing);

@@ -415,6 +415,13 @@
                 if (!sample || !window.muciBodyActive) return false;
                 const packet=muciSpritePacket(sample.originX,sample.originY);
                 packet.push(packet[6] ? Number(ballCanvas.style.opacity || 1) : 1);
+                // Only a close-follow gait may move with the latest native
+                // pointer while the next raster is late. Never translate a
+                // detached toy, a reaction, a spin or a sleeping pose.
+                if (window.muciCloseFollow && !packet[6] && !yarn && !held && !pinned &&
+                    !(sample.grip?.g>0) && scaleGoal===scaleNow &&
+                    (sample.state==='walk' || sample.state==='run' || sample.state==='loading'))
+                    packet.push('follow');
                 return packet;
             } catch (e) {
                 release();
