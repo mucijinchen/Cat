@@ -9,7 +9,6 @@
                      stretch: pads.slice(0, 2)};
     let coat, scale, configuredSize, guides, debug, press, strike, dragging, chase, latest, pending;
     let previousState, sample, previousBall, previousFeet, reportBelow = false;
-    let ballInFront;
     // Both compositions share this controller, including its live toy and
     // capture state. The selected clip changes only the presented pose.
     let closeUp=false, preview, started=0,arranged=true,walkFrame;
@@ -231,7 +230,6 @@
         anchor = offset = resumeAt = null;
         latest = pending = press = strike = chase = null;
         sample = previousState = previousBall = previousFeet = null;
-        ballInFront = undefined;
         dragging = reportBelow = false;
         trail = [];
         input(x, y, coat, scale);
@@ -284,22 +282,6 @@
         } else if (dragging) cat.drop();
         dragging = false;
         press = null;
-    }
-    // Compare the toy and the *drawn* root on the same ground plane. The
-    // projected ball centre also contains height, so sorting by its screen Y
-    // would swap layers on every bounce. Keep the pet in front at contact
-    // until the ball clears the body, with a small hysteresis at the seam.
-    function orderToy(p) {
-        const b = yarn.b;
-        const ground = p.y + p.pose.root.z * p.scale * sin;
-        const lead = (b.z - b.r) * sin - ground;
-        const band = Math.max(1 / ratio, b.r * .09);
-        const front = lead > (ballInFront ? -band : band);
-        if (front === ballInFront) return;
-        ballInFront = front;
-        // Both surfaces already share a stacking context. The yarn canvas
-        // follows the pet in DOM order. Never detach a live canvas mid-drag.
-        canvas.style.zIndex = front ? '0' : '1';
     }
     function followBall(p, now) {
         const point = yarn.center();
@@ -392,7 +374,6 @@
         if (yarn) {
             released = now;
             renderBall(p, dt, now);
-            orderToy(p);
             followBall(p, now);
         }
         if (guides || debug || preview?.joints) annotate(p, now);

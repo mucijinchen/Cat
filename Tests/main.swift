@@ -76,6 +76,17 @@ do {
     }
     for scale: CGFloat in [1,2] {
         view.clear()
+        let overlaps = [false,true].allSatisfy { desktop in
+            view.resolvedCanvas = desktop
+            return [true,false].allSatisfy { legacyFront in
+                let message: [Any] = [scale,42.0,42.0,packet,42.0,42.0,packet,legacyFront]
+                guard view.update(message), let layers = view.layer?.sublayers, layers.count>=2 else {return false}
+                return layers[0].frame.intersects(layers[1].frame) && layers[1].zPosition<layers[0].zPosition
+            }
+        }
+        check(overlaps,"主页和桌面上猫与球完全重叠时猫始终在前 " + String(describing:scale))
+        view.resolvedCanvas = true
+        view.clear()
         var widths = [CGFloat]()
         let positions: [CGFloat] = [42,150,118] + [CGFloat](repeating:118,count:12)
         let preserved = positions.allSatisfy { x in

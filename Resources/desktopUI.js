@@ -413,7 +413,7 @@
             try {
                 tick(now,true);
                 if (!sample || !window.muciBodyActive) return false;
-                const packet=muciSpritePacket(sample.originX,sample.originY,true);
+                const packet=muciSpritePacket(sample.originX,sample.originY);
                 packet.push(packet[6] ? Number(ballCanvas.style.opacity || 1) : 1);
                 return packet;
             } catch (e) {

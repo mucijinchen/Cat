@@ -150,6 +150,8 @@ final class PlaygroundSprites: NSView {
         super.init(frame:frame)
         wantsLayer=true
         layer?.masksToBounds=true
+        // Both the desktop and the playground keep yarn below the pet and guides.
+        pet.zPosition=1
         layer?.addSublayer(pet)
         layer?.addSublayer(ball)
     }
@@ -247,7 +249,7 @@ final class PlaygroundSprites: NSView {
     func update(_ data:Any?) -> Bool {
         guard let v=data as? [Any],(8...11).contains(v.count),let d=v[0] as? CGFloat,d>0,
               let x=v[1] as? CGFloat,let y=v[2] as? CGFloat,
-              let bx=v[4] as? CGFloat,let by=v[5] as? CGFloat,let front=v[7] as? Bool,
+              let bx=v[4] as? CGFloat,let by=v[5] as? CGFloat,v[7] is Bool,
               d.isFinite,x.isFinite,y.isFinite,bx.isFinite,by.isFinite else {return false}
         let m=resolvedCanvas ? petMargin.advance(CGPoint(x:x,y:y),d) : (0,0)
         guard let cat=decode(v[3],margin:m) else {return false}
@@ -264,7 +266,6 @@ final class PlaygroundSprites: NSView {
             if resolvedCanvas, v.count==9, let alpha=v[8] as? NSNumber {
                 ball.opacity=min(1,max(0,alpha.floatValue))
             }
-            ball.zPosition=front ? 1 : -1
         } else {ball.contents=nil;ballMargin=Margin()}
         carryPositions = resolvedCanvas && toy != nil ? (pet.position,ball.position,d) : nil
         setSleep(v)

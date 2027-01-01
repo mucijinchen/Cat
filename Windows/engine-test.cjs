@@ -160,12 +160,14 @@ for(const closeUp of [false,true]){
  const v=view('scene','#play'),e=v.events;
  v.send({state:config,closeUp});v.step();
  v.run(`const liveDraw=drawYarn;
-  let behind=0,ahead=0,mismatches=0;
+  let behind=0,ahead=0,dragging=0,free=0,mismatches=0;
   drawYarn=(p,dt,t)=>{
     liveDraw(p,dt,t);
     const delta=yarn.b.z*sin-p.y-p.pose.root.z*sin*p.scale;
-    if(delta<=0){behind++;if(canvas.style.zIndex!=='1')mismatches++}
-    if(delta>yarn.b.r){ahead++;if(canvas.style.zIndex!=='0')mismatches++}
+    if(delta<=0)behind++;
+    if(delta>yarn.b.r)ahead++;
+    if(held)dragging++;else free++;
+    if(canvas.style.zIndex!=='1'||ballCanvas.style.zIndex!=='0')mismatches++;
   }`);
  const {x,y}=v.run('yarn.center()');
  const pointer={clientX:x,clientY:y,pointerId:3,button:0,buttons:1};
@@ -179,10 +181,10 @@ for(const closeUp of [false,true]){
  }
  e.pointerup({...pointer,buttons:0});
  for(let i=0;i<30;i++)v.step();
- assert(v.run('!held && behind>0 && ahead>0 && mismatches===0'),
+ assert(v.run('!held && behind>0 && ahead>0 && dragging>0 && free>0 && mismatches===0'),
    'depth ordering '+closeUp+' '+v.run('[behind,ahead,mismatches].join()'));
 }
-console.log('PASS push, turn, release and chase use ground depth in both layouts');
+console.log('PASS push, turn, release and chase keep yarn below the pet in both layouts');
 // The scene receives browser pointer events, independently of desktop Raw Input.
 {
  const {events:e,captured,run,msg}=play;

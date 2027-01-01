@@ -854,6 +854,8 @@ test('125% 和 175% 等倍率下毛线球图层原点落在物理像素上',()=>
  for(const d of [1.25,1.75,1.33,2,1]){
    p.w.devicePixelRatio=d;p.step(2)
    const el=p.run('ballCanvas')
+   assert.equal(el.style.zIndex,'0')
+   assert.equal(p.run('canvas.style.zIndex'),'1')
    const xy=el.style.transform.match(/translate3d\(([^p]+)px,([^p]+)px,/)
    for(const v of xy.slice(1))assert(Math.abs(v*d-Math.round(v*d))<1e-7,d+' '+v)
  }

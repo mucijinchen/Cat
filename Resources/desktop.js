@@ -107,7 +107,7 @@ const muciSpritePacket=(()=>{
         return btoa(result);
     }
 
-    return function (x,y,front) {
+    return function (x,y) {
         let bx=0,by=0,ball='';
         if (yarn && !ballCanvas.hidden && toyFrame?.source===yarn && toyFrame.packed) {
             [bx,by,ball]=toyFrame.packed;
@@ -126,7 +126,8 @@ const muciSpritePacket=(()=>{
         }
         const origin={x,y};
         const body=pack(canvas,0,0,canvas.width,canvas.height,origin);
-        return [ratio,origin.x,origin.y,body,bx,by,ball,!!front];
+        // Keep the legacy depth field so later guide and sleep data retain their offsets.
+        return [ratio,origin.x,origin.y,body,bx,by,ball,false];
     };
 })();
 
@@ -728,6 +729,10 @@ muciPostStatus('ready');
 
 // Separate layer lets the released ball travel independently of the cat.
 const ballCanvas = canvas.cloneNode();
+// The toy and its thread always pass behind the pet, even during a bounce.
+// Keep both surfaces attached so dragging never loses pointer capture.
+ballCanvas.style.zIndex = '0';
+canvas.style.zIndex = '1';
 document.body.append(ballCanvas);
 const brush = ballCanvas.getContext('2d',{willReadFrequently:!!(window.localSpriteOutput || window.muciNativeMotion)});
 function sizeBallCanvas() {

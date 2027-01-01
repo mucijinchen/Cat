@@ -9,7 +9,6 @@
                      stretch: pads.slice(0, 2)};
     let coat, scale, configuredSize, guides, debug, press, strike, dragging, chase, latest, pending;
     let previousState, sample, previousBall, previousFeet;
-    let ballInFront;
     let preview, started=0;
     // Only an attached Mac trial canvas opts in. The existing renderer
     // still advances motion, sound, markers and yarn by elapsed time.
@@ -318,7 +317,6 @@
         anchor = offset = resumeAt = null;
         latest = pending = press = strike = chase = null;
         sample = previousState = previousBall = previousFeet = null;
-        ballInFront = undefined;
         dragging = false;
         clearTrail();
         input(x, y, coat, scale);
@@ -386,22 +384,6 @@
         } else if (dragging) cat.drop();
         dragging = false;
         press = null;
-    }
-    // Compare the toy and the *drawn* root on the same ground plane. The
-    // projected ball centre also contains height, so sorting by its screen Y
-    // would swap layers on every bounce. Keep the pet in front at contact
-    // until the ball clears the body, with a small hysteresis at the seam.
-    function orderToy(p) {
-        const b = yarn.b;
-        const ground = p.y + p.pose.root.z * p.scale * sin;
-        const lead = (b.z - b.r) * sin - ground;
-        const band = Math.max(1 / ratio, b.r * .09);
-        const front = lead > (ballInFront ? -band : band);
-        if (front === ballInFront) return;
-        ballInFront = front;
-        // Both surfaces already share a stacking context. The yarn canvas
-        // follows the pet in DOM order. Never detach a live canvas mid-drag.
-        canvas.style.zIndex = front ? '0' : '1';
     }
     function followBall(p, now) {
         const point = yarn.center();
@@ -511,7 +493,6 @@
         if (yarn) {
             released = now;
             renderBall(p, dt, now);
-            orderToy(p);
             followBall(p, now);
         }
         if (guides || debug || preview?.joints) annotate(p, now);
@@ -538,7 +519,7 @@
         if (!connected || sceneSuspended || !latest || !canvas.width || !canvas.height) return null;
         if (last===seenPose) return null;
         seenPose=last;
-        const packet=muciSpritePacket(canvasX,canvasY,ballInFront);
+        const packet=muciSpritePacket(canvasX,canvasY);
         if(latest.marks || latest.nap)packet.push(latest.marks || []);
         if(latest.nap)packet.push(latest.nap);
         // The selected thumbnail shares this exact native bitmap. The root
