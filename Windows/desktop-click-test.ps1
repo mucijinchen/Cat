@@ -276,9 +276,10 @@ try {
   $retry=[CatShellTest]::GetProp($overlay,'Cat.Start.retry').ToInt64()-1
   $accelerated=[CatShellTest]::GetProp($overlay,'Cat.Start.accelerated').ToInt64()-1
   if ($accelerated -ge 0 -and $accelerated-$request -lt 200) {throw 'Spurious early rescue'}
-  # The probe uses QPC and the host uses GetTickCount64. Allow both clocks
-  # their rounding, while retaining the original 12-second first-paint gate.
-  $headStart=5000-8*[Math]::Clamp([long]($environment-$request-250),[long]0,[long]250)
+  # The host marks accelerated immediately before arming the timer,
+  # after creating its composition device. Leave first-paint gates intact.
+  $armed=if ($accelerated -ge 0) {$accelerated} else {$environment}
+  $headStart=5000-16*[Math]::Clamp([long]($armed-$request-250),[long]0,[long]250)
   if ($request -lt 0 -or $environment -lt $request -or $retry -lt ($request+$headStart-160) -or $retry -gt ([Math]::Max($request+$headStart,$environment)+1500) -or
       $rescued -lt $retry -or $recovered -lt $rescued -or $recovered -ge 12000) {throw 'Cold profile rescue failed'}
   Test-Item $fileName 1 $overlay

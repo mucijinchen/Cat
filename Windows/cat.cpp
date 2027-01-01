@@ -1013,8 +1013,17 @@ void dropSpare(){
  if(unused)unused->Release();
 }
 decltype(&CreateCoreWebView2EnvironmentWithOptions) createEnvironment{};
+// Use the same high-resolution clock for all boot deadlines. A coarse
+// tick in the loader measurement is amplified by the rescue ramp.
+uint64_t bootNow(){
+ LARGE_INTEGER now,frequency;
+ QueryPerformanceFrequency(&frequency);
+ QueryPerformanceCounter(&now);
+ return uint64_t(now.QuadPart/frequency.QuadPart)*1000+
+        uint64_t(now.QuadPart%frequency.QuadPart)*1000/frequency.QuadPart;
+}
 void bootFailed(BootPhase& phase){
- phase.complete(false,GetTickCount64());
+ phase.complete(false,bootNow());
  if(!phase.outstanding)SetTimer(desk.h,BootDeadline,350,nullptr);
 }
 using FirstReply=Handler<ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler,HRESULT,ICoreWebView2CompositionController*>;
@@ -1032,7 +1041,7 @@ HRESULT acceptFirst(HRESULT hr,ICoreWebView2CompositionController* cc,bool alter
   auto old=env;env=spare;spare=old;
   launch.mark(L"Cat.Start.rescue");
  }
- if(!bootView.complete(true,GetTickCount64()))return S_OK;
+ if(!bootView.complete(true,bootNow()))return S_OK;
  KillTimer(desk.h,BootDeadline);
  dropSpare();
  return desktopReady.Invoke(hr,cc);
@@ -1063,7 +1072,7 @@ void requestFirstController(){
  const bool independent=*freshFallback!=0;
  // Include loader time in the first attempt. Keep the original
  // controller eligible to win even if the alternate starts early.
- const auto now=GetTickCount64();
+ const auto now=bootNow();
  const unsigned wait=bootEnv.controllerWait(now,independent,bootView.requested!=0);
  if(independent&&!bootView.requested&&now-bootEnv.first>250)launch.mark(L"Cat.Start.accelerated");
  if(!bootView.start(now,wait))return;
@@ -1081,7 +1090,7 @@ Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICore
  [](HRESULT hr,ICoreWebView2Environment* e)->HRESULT{
   if(bootEnv.done)return S_OK;
   if(FAILED(hr)||!e){bootFailed(bootEnv);return S_OK;}
-  if(!bootEnv.complete(true,GetTickCount64()))return S_OK;
+  if(!bootEnv.complete(true,bootNow()))return S_OK;
   launch.mark(L"Cat.Start.environment");
   env=e;env->AddRef();
   CHECK(DCompositionCreateDevice(nullptr,IID_PPV_ARGS(&comp)));
@@ -1091,7 +1100,7 @@ Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICore
   return S_OK;
  });
 HRESULT requestEnvironment(){
- if(!bootEnv.start(GetTickCount64()))return E_FAIL;
+ if(!bootEnv.start(bootNow()))return E_FAIL;
  SetTimer(desk.h,BootDeadline,9000,nullptr);
  return createEnvironment(nullptr,data,nullptr,&environmentReady);
 }
@@ -1099,7 +1108,7 @@ void checkBoot(){
  KillTimer(desk.h,BootDeadline);
  BootPhase& phase=bootEnv.done?bootView:bootEnv;
  if(phase.done)return;
- const auto now=GetTickCount64();
+ const auto now=bootNow();
  if(locked||now<phase.due){
   SetTimer(desk.h,BootDeadline,locked?1000:UINT(phase.due-now),nullptr);
   return;

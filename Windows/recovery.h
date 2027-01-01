@@ -49,11 +49,12 @@ struct BootPhase {
    const auto left=remaining(now,15000);
    return left>9000?left:9000;
   }
-  // Even a 400 ms environment has taken over 10 s to create the
-  // controller. Reserve time for navigation, scripts and first paint.
-  // Charge the loader against the same budget on a fresh profile only.
+  // A cold spare alone can take 6.5 s to acquire a controller,
+  // plus navigation and first paint. For a slow fresh profile ramp
+  // its start from 5 s to 1 s, measured from the original request.
+  // Never cancel the original, even when the loader ate that budget.
   const auto elapsed=now-first;
-  const unsigned discount=elapsed<=250?0:elapsed>=500?2000:unsigned(elapsed-250)*8;
+  const unsigned discount=elapsed<=250?0:elapsed>=500?4000:unsigned(elapsed-250)*16;
   return remaining(now,5000-discount);
  }
  bool start(uint64_t now,unsigned wait=9000){
