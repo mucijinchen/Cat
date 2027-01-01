@@ -494,6 +494,31 @@ struct DesktopOrder {
   return true;
  }
  bool queued=false,checking=false,running=false;
+ // HWND order and DirectComposition updates are consumed separately.
+ // SetRoot(sameRoot) can be a no-op. Change only the outer clip on
+ // an actual repair so the retained subtree has a real update in the
+ // compositor. Both states include every client pixel and its AA fringe.
+ // Do not invalidate the WebView, detach content or wait for vblank.
+ bool fullClip=false;
+ void refreshVisual(bool resizing=false){
+  if(!root||!comp||!target||(!fullClip&&(resizing||!desk.ready)))return;
+  if(fullClip){
+   if(FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr))))return;
+   fullClip=false;
+  }else{
+   RECT r{};
+   if(!GetClientRect(desk.h,&r)||r.right<=0||r.bottom<=0)return;
+   const D2D_RECT_F frame{-1.f,-1.f,float(r.right)+1.f,float(r.bottom)+1.f};
+   if(FAILED(root->SetClip(frame)))return;
+   fullClip=true;
+  }
+  if(FAILED(comp->Commit())&&fullClip){
+   // Do not leave a stale pending clip for a later monitor change.
+   if(SUCCEEDED(root->SetClip(static_cast<IDCompositionClip*>(nullptr)))){
+    fullClip=false;comp->Commit();
+   }
+  }
+ }
  // Locate a promoted foreground peer by rank alone. Hidden shell
  // windows in front of it require no style, geometry or DWM queries.
  bool frontPeer(HWND h,HWND above) {
@@ -605,6 +630,7 @@ void DesktopOrder::check(bool notified,bool verifying){
   // not wait for the next RAWINPUT/WM_TIMER sample or post recursively.
   if(!verifying)verifySoon();
   if(restored){
+   refreshVisual();
    // A rank change moves the same surface. Leave the current
    // composition and the alpha untouched unless the latter was lost.
    BYTE alpha=0;DWORD attributes=0;
@@ -1127,7 +1153,10 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_NCHITTEST:if(main)return HTTRANSPARENT;break;
  case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
  case WM_SIZE:
-  if(main)desk.bounds();
+  if(main){
+   desktopOrder.refreshVisual(true);
+   desk.bounds();
+  }
   else if(ui.controller){ui.visible(w!=SIZE_MINIMIZED);ui.bounds();}
   if(h==ui.h)panelVisibility();
   if(w!=SIZE_MINIMIZED)refreshDisplay(main?desk:ui);

@@ -616,6 +616,13 @@ int main(int argc,char** argv){
   if(ok&&!observePromotions(true))valid=false;
  }
  if(ok&&!rapidOrder()){puts("FAIL rapid order recovery");valid=false;}
+ // Verify the retained surface after repeated repairs. The overlay must
+ // still cover the full stroke and the underlying board must accept input.
+ if(ok){
+  puts("Motion after repeated promotions");
+  if(!sweep(2600,1,false))valid=false;
+  if(ok&&!sweep(2600,-1,true))valid=false;
+ }
  DestroyWindow(board);timeEndPeriod(1);
  return valid?0:6;
 }
