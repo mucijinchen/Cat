@@ -110,6 +110,21 @@ do {
         }
         check(aligned && view.presented==count,
               "迟帧时猫和球在原像素网格上同步移动，位置更新不计作新绘制 " + String(describing:scale))
+        let a: CGFloat = 54, b: CGFloat = 39
+        let walk: [Any] = [scale,a,b,packet,a,b,"",false,1,"follow"]
+        check(view.update(walk) && view.canFollow, "桌面走路可沿用完整位图 " + String(describing:scale))
+        let still=view.presented
+        let moved=[CGPoint(x:1.75,y:-5.5),CGPoint(x:-9.3,y:2.2),.zero].allSatisfy { delta in
+            view.placeCarry(delta)
+            guard let layers=view.layer?.sublayers,layers.count>=2 else {return false}
+            return intact(layers[0],at:a+(delta.x*scale).rounded()/scale,
+                          b-(delta.y*scale).rounded()/scale,scale) && layers[1].contents==nil
+        }
+        check(moved && still==view.presented,"走路迟帧补位不改变位图、像素密度和绘制计数 " + String(describing:scale))
+        check(view.update(Array(walk.dropLast())) && !view.canFollow,
+              "新姿势立即撤销走路补位 " + String(describing:scale))
+        view.clear()
+        check(!view.canFollow,"隐藏桌面清空走路坐标 " + String(describing:scale))
     }
 }
 do {
@@ -133,6 +148,16 @@ do {
         _=carry.accept(nil,at:0.254)
         let reset=carry.advance(sample(80,0.264),hz:hz)
         check(expired==nil && reset==nil,"中断或松手后不沿用旧拖球位移 " + String(hz))
+        func walk(_ x:CGFloat,_ time:Double)->CarryMotion.Sample {
+            .init(point:CGPoint(x:x,y:20),time:time,carryingBall:false)
+        }
+        _=carry.accept(walk(5,1),at:1.004)
+        let shift=carry.advance(walk(18,1.05817),hz:hz)
+        let ball=carry.advance(sample(55,1.061),hz:hz)
+        let lateWalk=carry.accept(walk(12,1.021),at:1.062)
+        let caught=carry.accept(walk(18,1.063),at:1.065)
+        check(shift==CGPoint(x:13,y:0) && ball==nil && lateWalk==CGPoint(x:6,y:0) && caught==nil,
+              "切窗迟帧 58.17 毫秒只校正走路位置，拖球不串位 " + String(hz))
     }
     for hit in [DesktopGesture.Target.pointer, .tail, .ball] {
         var g=DesktopGesture()

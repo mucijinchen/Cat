@@ -225,18 +225,26 @@ final class PlaygroundSprites: NSView {
         layer.contents=image
     }
     private var carryPositions:(CGPoint,CGPoint,CGFloat)?
+    private var followPosition:(CGPoint,CGFloat)?
+    var canFollow:Bool { followPosition != nil }
     // Translate both layers from their unmodified anchors, in device
     // pixels. Fractional deltas never accumulate or soften bitmap edges.
     func placeCarry(_ delta:CGPoint) {
-        guard let (cat,toy,d)=carryPositions, pet.contents != nil, ball.contents != nil else {return}
+        guard pet.contents != nil else {return}
+        let cat:CGPoint, d:CGFloat, toy:CGPoint?
+        if let (p,b,scale)=carryPositions,ball.contents != nil {
+            cat=p;toy=b;d=scale
+        } else if let (p,scale)=followPosition,ball.contents == nil {
+            cat=p;toy=nil;d=scale
+        } else {return}
         let x=(delta.x*d).rounded()/d, y=(delta.y*d).rounded()/d
         CATransaction.begin();CATransaction.setDisableActions(true)
         pet.position=CGPoint(x:cat.x+x,y:cat.y+y)
-        ball.position=CGPoint(x:toy.x+x,y:toy.y+y)
+        if let toy {ball.position=CGPoint(x:toy.x+x,y:toy.y+y)}
         CATransaction.commit()
     }
     func clear(failure:Bool=false) {
-        carryPositions=nil
+        carryPositions=nil;followPosition=nil
         failed=failure
         thumbnail?.clear(fallback:failure)
         CATransaction.begin();CATransaction.setDisableActions(true)
@@ -268,6 +276,8 @@ final class PlaygroundSprites: NSView {
             }
         } else {ball.contents=nil;ballMargin=Margin()}
         carryPositions = resolvedCanvas && toy != nil ? (pet.position,ball.position,d) : nil
+        followPosition = resolvedCanvas && toy == nil && v.count==10 && (v[9] as? String)=="follow"
+            ? (pet.position,d) : nil
         setSleep(v)
         if v.count>=9,let points=v[8] as? [CGFloat],[8,10,12].contains(points.count),
            points.allSatisfy({$0.isFinite && abs($0)<1_000_000}),let layer {

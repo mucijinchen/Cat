@@ -242,14 +242,14 @@ enum ToyHitArea {
   }
 }
 
-// WebKit may miss several refreshes while rasterizing a pose. During
-// a close-follow ball carry the latest measured pointer can still move
-// both intact sprites. Never predict, retarget physics or count these
-// position changes as newly rendered frames.
+// A late WebKit pose need not stop ordinary close-follow or a ball
+// carry. Only translate an eligible gait or the held pair, never predict,
+// retarget physics or count position updates as freshly drawn bitmaps.
 struct CarryMotion {
   struct Sample {
     let point: CGPoint
     let time: Double
+    var carryingBall = true
   }
   private var source: Sample?
   private var shown: Sample?
@@ -260,7 +260,8 @@ struct CarryMotion {
   mutating func accept(_ sample: Sample?, at time:Double) -> CGPoint? {
     arrival=time
     source=sample
-    guard let sample, let shown, shown.time > sample.time else {
+    guard let sample, let shown, shown.carryingBall == sample.carryingBall,
+          shown.time > sample.time else {
       shown=nil
       return nil
     }
@@ -271,7 +272,8 @@ struct CarryMotion {
     // The anchor predates rasterization. A busy renderer can still be
     // producing a new frame every refresh. Wait a whole display period
     // plus scheduling tolerance since the last actual delivery.
-    guard let source, hz>60, sample.time-arrival >= 1.2/Double(hz),
+    guard let source, source.carryingBall==sample.carryingBall,
+          hz>60, sample.time-arrival >= 1.2/Double(hz),
           sample.time-source.time <= 0.15 else {return nil}
     let last=shown ?? source
     guard sample.time>last.time, sample.point != last.point else {return nil}
@@ -359,8 +361,9 @@ final class DesktopController: NSObject {
   private var pendingDrag: (frame:Any, anchor:CarryMotion.Sample?)?
   private var carry=CarryMotion()
   private func carryPoint(_ now:Double) -> CarryMotion.Sample? {
-    guard gesture.carryingBall, !model.config.chase, let previous else {return nil}
-    return CarryMotion.Sample(point:previous,time:now)
+    guard !model.config.chase, let previous,
+          gesture.carryingBall || (!gesture.pressed && !toyVisible) else {return nil}
+    return CarryMotion.Sample(point:previous,time:now,carryingBall:gesture.carryingBall)
   }
   // Pass the final ordinary drag coordinate with its paint. In particular
   // the frame clock can sample the same coordinate as the event monitor.
@@ -490,7 +493,7 @@ final class DesktopController: NSObject {
           if late && self.bodyActive { self.requestBody() }
           self.deliverDrag((value,anchor),late:late)
         }
-        else {self.presentBody(value)}
+        else {self.presentBody(value,anchor:anchor)}
       }
       // One outstanding draw plus at most one coalesced request. Resolve
       // the latest input without a second display interval in the queue.
@@ -527,7 +530,11 @@ final class DesktopController: NSObject {
   private func presentBody(_ frame: Any?,anchor:CarryMotion.Sample?=nil) {
     CATransaction.begin();CATransaction.setDisableActions(true)
     if body.update(frame) {
-      if let offset=carry.accept(anchor,at:CACurrentMediaTime()) { body.placeCarry(offset) }
+      let eligible = gesture.carryingBall ? anchor?.carryingBall == true :
+        body.canFollow && !gesture.pressed && !toyVisible && anchor?.carryingBall == false
+      if let offset=carry.accept(eligible ? anchor : nil,at:CACurrentMediaTime()) {
+        body.placeCarry(offset)
+      }
       if web.layer?.opacity != 0 {web.layer?.opacity=0}
     } else {setBodyActive(false)}
     CATransaction.commit()
@@ -1173,6 +1180,7 @@ final class DesktopController: NSObject {
     let batchScroll = !switched && p == previous && commands == ["scroll"] &&
         !gesture.pressed && !wasDragging
     if !batchScroll { flushWheel() }
+    if !commands.isEmpty && !gesture.carryingBall { carry=CarryMotion() }
     if !overText { setBodyActive(true) }
     previous = p
     mark.move(to:p,in:frame)

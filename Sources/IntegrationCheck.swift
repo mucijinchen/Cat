@@ -357,6 +357,7 @@ extension CatApp {
                     var firstFrame=0, sampleAt=start
                     var lastImage:CGImage?
                     var changes=0, callbacks=0, pixelChanges=0
+                    var lastLink=0.0, lastPose=0.0, linkGap=0.0, poseGap=0.0
                     var previousPixels:CFData?
                     for i in 0..<360 {
                         let elapsed=CACurrentMediaTime()-start
@@ -371,7 +372,12 @@ extension CatApp {
                             sampleAt=CACurrentMediaTime()
                             d.onSelfCheckFrame={
                                 callbacks+=1
+                                let now=CACurrentMediaTime()
+                                if lastLink>0 { linkGap=max(linkGap,now-lastLink) }
+                                lastLink=now
                                 if let img=d.shownBody, img !== lastImage {
+                                    if lastPose>0 { poseGap=max(poseGap,now-lastPose) }
+                                    lastPose=now
                                     changes+=1;lastImage=img
                                     if let bytes=img.dataProvider?.data {
                                         if previousPixels==nil || !CFEqual(previousPixels,bytes) {pixelChanges+=1}
@@ -390,6 +396,8 @@ extension CatApp {
                     print("bodyPresentation",Double(changes)/duration,"link",Double(callbacks)/duration,
                           "bitmapChanges",Double(pixelChanges)/duration,"peak",d.bodyCeiling)
                     print("bodyLayer",delivered,"target",d.bodyTarget,"scale",d.bodyDensity ?? 0)
+                    print("desktopGaps linkMs",String(format:"%.2f",linkGap*1000),
+                          "poseMs",String(format:"%.2f",poseGap*1000))
                     if !layerOnly {
                         check(meter.finish(rolling ? "桌面原地翻滚" : drag ? "桌面拖球" : "桌面跟随"),"桌面窗口持续更新")
                         await meter.end()

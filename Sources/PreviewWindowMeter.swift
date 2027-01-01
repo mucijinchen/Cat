@@ -84,9 +84,11 @@ final class PreviewWindowMeter: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             let gaps=zip(changed.dropFirst(),changed).map{1000*($0-$1)}.sorted()
             let p95=gaps.isEmpty ? 0:gaps[gaps.count*95/100]
+            let packetGap=zip(samples.dropFirst(),samples).map{1000*($0-$1)}.max() ?? 0
             print("window",name,"packets",samples.count,"changed",changed.count,
                   "captureHz",String(format:"%.2f",hz(samples)),"distinctHz",String(format:"%.2f",hz(changed)),
-                  "p95Ms",String(format:"%.2f",p95),"maxMs",String(format:"%.2f",gaps.last ?? 0))
+                  "p95Ms",String(format:"%.2f",p95),"maxMs",String(format:"%.2f",gaps.last ?? 0),
+                  "packetGapMs",String(format:"%.2f",packetGap))
             return !failed && samples.count>1 && changed.count>1 && hz(changed)>=minimumHz
                 && (minimumHz==0 || p95<=1800/minimumHz)
         }
