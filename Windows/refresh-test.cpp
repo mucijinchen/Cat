@@ -29,6 +29,20 @@ int main(){
   if(pending.take(1400,true))return 39;
   pending.arm(1500,hz);
   if(pending.ready(1600,true)||pending.take(1600))return 40;
+  const auto step=VisualRepair::period(hz);
+  pending.observe(2000,hz,155);
+  if(pending.take(2000+step-1,true)||!pending.take(2000+step)||
+     pending.take(2001+step)||pending.submission)return 41;
+  pending.observe(2040,hz,200);
+  pending.arm(2041,hz);
+  if(pending.submission||!pending.take(2041,true))return 42;
+  pending.observe(2100,hz,-1);pending.cancel();
+  if(pending.take(2120)||pending.submission)return 43;
+  pending.observe(2200,hz,206);
+  if(pending.take(2300,true)||pending.submission)return 44;
+  if(!VisualRepair::needsRetry(-1,0)||!VisualRepair::needsRetry(155,154)||
+     VisualRepair::needsRetry(155,155)||VisualRepair::needsRetry(155,159)||
+     VisualRepair::needsRetry(155,0))return 45;
  }
  puts("PASS bounded composition repair, reentry, screen change and expiry");
  StackOrder<int> z;

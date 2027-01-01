@@ -6,23 +6,43 @@
 struct VisualRepair {
  using Time=unsigned long long;
  Time due=0,expires=0;
- void arm(Time now,unsigned hz){
+ // Zero is a new promotion. A positive timestamp marks an accepted
+ // commit and -1 means that the first submission failed. No repeating
+ // repaint loop: the next probe consumes the timestamp exactly once.
+ long long submission=0;
+ static unsigned period(unsigned hz){
   unsigned interval=hz>1?1000/hz:16;
   if(interval<2)interval=2;
   if(interval>33)interval=33;
-  if(!due||now>expires)due=now+interval/2;
+  return interval;
+ }
+ void arm(Time now,unsigned hz){
+  const auto interval=period(hz);
+  if(submission||!due||now>expires)due=now+interval/2;
+  submission=0;
   expires=now+interval*2+12;
  }
+ void observe(Time now,unsigned hz,long long stamp){
+  if(!stamp)return;
+  submission=stamp;
+  const auto interval=period(hz);
+  due=now+interval;
+  expires=due+interval+12;
+ }
+ static bool needsRetry(long long sent,long long lastFrame){
+  // An unavailable clock is not evidence of a delayed frame.
+  return sent<0 || (lastFrame>0 && lastFrame<sent);
+ }
  bool ready(Time now,bool verified){
-  if(now>expires)cancel();
-  return due && (verified || now>=due);
+  if(due&&now>expires)cancel();
+  return due && ((verified && !submission) || now>=due);
  }
  bool take(Time now,bool verified=false){
   if(!ready(now,verified))return false;
   cancel();
   return true;
  }
- void cancel(){due=0;}
+ void cancel(){due=expires=0;submission=0;}
 };
 
 // The window manager can report a focus change, then promote the peer

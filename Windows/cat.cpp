@@ -501,29 +501,29 @@ struct DesktopOrder {
  // compositor. Both states include every client pixel and its AA fringe.
  // Do not invalidate the WebView, detach content or wait for vblank.
  bool fullClip=false;
- void refreshVisual(bool resizing=false){
+ bool refreshVisual(bool resizing=false){
   if(resizing)pendingVisual.cancel();
-  if(!root||!comp||!target||(!fullClip&&(resizing||!desk.ready)))return;
+  if(!root||!comp||!target||(!fullClip&&(resizing||!desk.ready)))return false;
   if(fullClip){
-   if(FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr))))return;
+   if(FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr))))return false;
    fullClip=false;
   }else{
    RECT r{};
-   if(!GetClientRect(desk.h,&r)||r.right<=0||r.bottom<=0)return;
+   if(!GetClientRect(desk.h,&r)||r.right<=0||r.bottom<=0)return false;
    const D2D_RECT_F frame{-1.f,-1.f,float(r.right)+1.f,float(r.bottom)+1.f};
-   if(FAILED(root->SetClip(frame)))return;
+   if(FAILED(root->SetClip(frame)))return false;
    fullClip=true;
   }
-  if(FAILED(comp->Commit())&&fullClip){
-   // Do not leave a stale pending clip for a later monitor change.
-   if(SUCCEEDED(root->SetClip(static_cast<IDCompositionClip*>(nullptr)))){
-    fullClip=false;comp->Commit();
-   }
-  }
+  if(SUCCEEDED(comp->Commit()))return true;
+  // Discard a pending clip on failure. Conservatively mark it for
+  // removal if the previously committed clip could still be in use.
+  if(fullClip)fullClip=FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr)));
+  else fullClip=true;
+  return false;
  }
  // Locate a promoted foreground peer by rank alone. Hidden shell
  // windows in front of it require no style, geometry or DWM queries.
- bool frontPeer(HWND h,HWND above,const WINDOWINFO* front) {
+ bool frontPeer(HWND h,HWND above,const WINDOWINFO* front,const WINDOWINFO* hostInfo) {
   if(!h||!above)return false;
   for(int n=0;n<64&&above&&above!=desk.h&&above!=h;++n)
    above=GetWindow(above,GW_HWNDPREV);
@@ -533,16 +533,33 @@ struct DesktopOrder {
   RECT bounds{},host{},intersection{};
   if(front)bounds=front->rcWindow;
   else if(!GetWindowRect(h,&bounds))return false;
-  return eligibleClass(h,front?front->atomWindowType:0)&&GetWindowRect(desk.h,&host)&&
+  if(hostInfo)host=hostInfo->rcWindow;
+  else if(!GetWindowRect(desk.h,&host))return false;
+  return eligibleClass(h,front?front->atomWindowType:0)&&
          IntersectRect(&intersection,&bounds,&host);
  }
  // Never submit another composition transaction from inside a WinEvent
  // callback. Publish only after a new live order check finds no occluder.
- void publishRetained(){
+ void publishRetained(VisualRepair::Time now,long long previous){
+  // Never block the input thread on a compositor fence. After one
+  // display interval check the composition clock once, and resubmit
+  // only if the first commit failed or the clock is still behind it.
+  // The clock is a scheduling hint, never a visibility measurement.
+  if(previous>0){
+   DCOMPOSITION_FRAME_STATISTICS stats{};
+   if(!comp||FAILED(comp->GetFrameStatistics(&stats))||
+      stats.timeFrequency.QuadPart!=frequency.QuadPart||
+      !VisualRepair::needsRetry(previous,stats.lastFrameTime.QuadPart))return;
+  }
   BYTE alpha=0;DWORD attributes=0;
-  if(!GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)||
-     !(attributes&LWA_ALPHA)||alpha!=255)publishOverlay();
-  if(desk.ready)refreshVisual();
+  const bool opaque=GetLayeredWindowAttributes(desk.h,nullptr,&alpha,&attributes)&&
+                    (attributes&LWA_ALPHA)&&alpha==255;
+  const bool visible=opaque||publishOverlay();
+  if(!desk.ready)return;
+  LARGE_INTEGER start{};
+  if(!previous)QueryPerformanceCounter(&start);
+  const bool sent=refreshVisual()&&visible;
+  if(!previous)pendingVisual.observe(now,desk.rate.hz,sent?start.QuadPart:-1);
  }
  void verifySoon(){
   if(!queued)queued=PostMessageW(desk.h,orderChanged,0,0)!=FALSE;
@@ -589,7 +606,12 @@ void DesktopOrder::start(){
  // A denied registration must not disable the independent timer fallback.
 }
 void DesktopOrder::check(bool notified,bool verifying){
- if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
+ if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen)return;
+ // On a promotion take one snapshot of our top-level host instead of
+ // separate visibility, style and bounds queries on the critical path.
+ WINDOWINFO host{sizeof(WINDOWINFO)};
+ const auto* snapshot=notified&&GetWindowInfo(desk.h,&host)?&host:nullptr;
+ if(snapshot?!(snapshot->dwStyle&WS_VISIBLE):!IsWindowVisible(desk.h))return;
  checking=true;
  struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
  // GetTickCount64 can quantize multiple high-refresh intervals into
@@ -605,11 +627,12 @@ void DesktopOrder::check(bool notified,bool verifying){
  // failed geometry read or the contention guard cannot consume it.
  const bool settle=(verifying||!notified)&&pendingVisual.ready(now,verifying);
  const auto onClear=[&](){
-  if(settle&&pendingVisual.take(now,verifying))publishRetained();
+  const auto previous=pendingVisual.submission;
+  if(settle&&pendingVisual.take(now,verifying))publishRetained(now,previous);
  };
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
- const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
+ const auto own=snapshot?snapshot->dwExStyle:GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  const bool pinnedHost=(own&WS_EX_TOPMOST)!=0;
  bool covered=!pinnedHost;
  // On promotion read one consistent snapshot of the foreground peer.
@@ -618,7 +641,7 @@ void DesktopOrder::check(bool notified,bool verifying){
  const WINDOWINFO* front=notified&&current&&above&&GetWindowInfo(current,&info)?&info:nullptr;
  const bool pinned=current&&((front?front->dwExStyle:GetWindowLongPtrW(current,GWL_EXSTYLE))&WS_EX_TOPMOST);
  if(!covered&&!budget.scan(above,current,pinned,now,notified||settle))return;
- if(!covered&&pinned&&frontPeer(current,above,front)){
+ if(!covered&&pinned&&frontPeer(current,above,front,snapshot)){
   peer=current;covered=true;
  }else if(!covered){
   // A notification may precede the live change. Take a single second
@@ -626,7 +649,8 @@ void DesktopOrder::check(bool notified,bool verifying){
   if(notified&&!verifying&&current&&pinned&&above!=current)verifySoon();
   if(!above){onClear();return;}
   RECT screen{};
-  if(!GetWindowRect(desk.h,&screen))return;
+  if(snapshot)screen=snapshot->rcWindow;
+  else if(!GetWindowRect(desk.h,&screen))return;
   // Check the remaining background peers for virtual desktop cloaking.
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
    const auto style=GetWindowLongPtrW(above,GWL_STYLE);
