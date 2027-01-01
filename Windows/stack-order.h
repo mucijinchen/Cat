@@ -8,12 +8,6 @@ struct VisualRepair {
  // Zero awaits verification, positive is a verification timestamp
  // in QPC ticks and -1 means the opacity update failed.
  long long verifiedAt=0;
- // Extra composition only across the next two display intervals.
- // Clamp a broken or missing mode rather than run a long animation.
- static double coverage(unsigned hz){
-  const unsigned rate=hz<30?60:(hz>1000?1000:hz);
-  return 2.0/rate;
- }
  static unsigned period(unsigned hz){
   unsigned interval=hz>1?1000/hz:16;
   if(interval<2)interval=2;
@@ -79,7 +73,9 @@ template<class Handle> struct StackOrder {
  // This only requests a second read. The live scan still decides whether
  // the peer is visible, eligible and actually above the host.
  static bool confirm(Handle above,Handle focus,bool pinned,bool reorder,bool verifying){
-  if(verifying||!focus)return false;
+  if(verifying)return false;
+  // The foreground can be temporarily null during a desktop handoff.
+  if(!focus)return reorder;
   return pinned ? above!=focus : reorder;
  }
  bool repair(Handle peer,Time now,unsigned hz=0){

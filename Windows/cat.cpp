@@ -468,9 +468,9 @@ static bool publishOverlay(){
 static ULONGLONG counterMillis(long long ticks,long long frequency){
  return ULONGLONG(ticks/frequency)*1000+ULONGLONG(ticks%frequency)*1000/frequency;
 }
-bool passiveWith(LONG_PTR styles){
+bool passiveWith(LONG_PTR styles,const WINDOWINFO* host=nullptr){
  constexpr DWORD required=WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_NOACTIVATE;
- return (styles&required)==required&&!IsWindowEnabled(desk.h);
+ return (styles&required)==required&&(host?(host->dwStyle&WS_DISABLED)!=0:!IsWindowEnabled(desk.h));
 }
 bool passive(){return passiveWith(GetWindowLongPtrW(desk.h,GWL_EXSTYLE));}
 // Observe the desktop window order on the thread that owns the overlay.
@@ -498,19 +498,14 @@ struct DesktopOrder {
   knownPeer=h;knownClass=atom;
   return true;
  }
- // The host spans the current monitor. Its own thread invalidates this
- // on every geometry change. A rank-only change leaves it untouched.
- // Never cache the foreground peer's rectangle, style or rank.
- RECT hostBounds{};
- bool hostValid=false;
- bool overlapsHost(RECT bounds){
-  RECT overlap{};
-  if(!hostValid){
-   if(!GetWindowRect(desk.h,&hostBounds)||hostBounds.right<=hostBounds.left||
-      hostBounds.bottom<=hostBounds.top)return false;
-   hostValid=true;
-  }
-  return IntersectRect(&overlap,&bounds,&hostBounds)!=FALSE;
+ // Re-read the passive popup once on each notification. Windows can
+ // change focus between the style read and the rank read. Do not mix
+ // bounds cached under another display with the new peer's bounds.
+ bool overlapsHost(RECT bounds,const WINDOWINFO* host){
+  RECT screen{},overlap{};
+  if(host)screen=host->rcWindow;
+  else if(!GetWindowRect(desk.h,&screen))return false;
+  return IntersectRect(&overlap,&bounds,&screen)!=FALSE;
  }
  bool queued=false,checking=false,running=false;
  // HWND order and DirectComposition updates are consumed separately.
@@ -520,7 +515,7 @@ struct DesktopOrder {
  // Do not invalidate the WebView, detach content or wait for vblank.
  bool fullClip=false;
  void refreshVisual(bool resizing=false){
-  if(resizing){pendingVisual.cancel();coveredUntil=0;}
+  if(resizing)pendingVisual.cancel();
   if(!root||!comp||!target||(!fullClip&&(resizing||!desk.ready)))return;
   if(fullClip){
    if(FAILED(root->SetClip(static_cast<IDCompositionClip*>(nullptr))))return;
@@ -539,38 +534,9 @@ struct DesktopOrder {
    }
   }
  }
- // A desktop copy can straddle a promotion and queue the old order for
- // more than one present. After verifying the new order, keep composition
- // live for two refreshes, even when the pet is asleep. Only the left
- // limit of an oversized clip changes, from -2 to -4 physical pixels.
- // The visual's content, transform, opacity and hit testing never change.
- // One transaction, no thread waiting on vblank or asking JS to paint.
- VisualRepair::Time coveredUntil=0;
- void coverPresents(VisualRepair::Time now){
-  if(!root||!comp||!target||now<coveredUntil)return;
-  RECT r{};
-  if(!GetClientRect(desk.h,&r)||r.right<=0||r.bottom<=0)return;
-  const double span=VisualRepair::coverage(desk.rate.hz);
-  IDCompositionRectangleClip* clip=nullptr;
-  IDCompositionAnimation* edge=nullptr;
-  if(SUCCEEDED(comp->CreateRectangleClip(&clip))&&
-     SUCCEEDED(comp->CreateAnimation(&edge))&&
-     SUCCEEDED(edge->AddCubic(0,-2.f,float(-2./span),0,0))&&
-     SUCCEEDED(edge->End(span,-4.f))&&
-     SUCCEEDED(clip->SetLeft(edge))&&SUCCEEDED(clip->SetTop(-2.f))&&
-     SUCCEEDED(clip->SetRight(float(r.right)+2.f))&&
-     SUCCEEDED(clip->SetBottom(float(r.bottom)+2.f))&&
-     SUCCEEDED(root->SetClip(clip))){
-   fullClip=true;
-   if(SUCCEEDED(comp->Commit()))coveredUntil=now+VisualRepair::Time(1000*span);
-   else refreshVisual(true);
-  }
-  if(edge)edge->Release();
-  if(clip)clip->Release();
- }
  // Locate a promoted foreground peer by rank alone. Hidden shell
  // windows in front of it require no style, geometry or DWM queries.
- bool frontPeer(HWND h,HWND above,const WINDOWINFO* front) {
+ bool frontPeer(HWND h,HWND above,const WINDOWINFO* front,const WINDOWINFO* host) {
   if(!h||!above)return false;
   for(int n=0;n<64&&above&&above!=desk.h&&above!=h;++n)
    above=GetWindow(above,GW_HWNDPREV);
@@ -580,11 +546,11 @@ struct DesktopOrder {
   RECT bounds{};
   if(front)bounds=front->rcWindow;
   else if(!GetWindowRect(h,&bounds))return false;
-  return eligibleClass(h,front?front->atomWindowType:0)&&overlapsHost(bounds);
+  return eligibleClass(h,front?front->atomWindowType:0)&&overlapsHost(bounds,host);
  }
  // Restoring rank moves an already-populated surface. Do not mutate
  // the DirectComposition tree in that transaction. Check opacity on the
- // posted message and renew composition, then probe after one refresh. The clock
+ // posted message, then probe once after one display interval. The clock
  // is a scheduling hint for stale visuals, not a test of visible pixels.
  void verifyRetained(VisualRepair::Time now,long long verifiedAt){
   if(!desk.ready)return;
@@ -600,7 +566,6 @@ struct DesktopOrder {
                     (attributes&LWA_ALPHA)&&alpha==255;
   const bool visible=opaque||publishOverlay();
   if(!verifiedAt){
-   if(visible)coverPresents(now);
    LARGE_INTEGER stamp{};
    QueryPerformanceCounter(&stamp);
    const auto freq=frequency.QuadPart;
@@ -614,7 +579,7 @@ struct DesktopOrder {
  }
  void start();
  void stop(){
-  running=false;hostValid=false;pendingVisual.cancel();
+  running=false;pendingVisual.cancel();
   if(focus)UnhookWinEvent(focus);
   if(show)UnhookWinEvent(show);
   if(reorder)UnhookWinEvent(reorder);
@@ -654,9 +619,17 @@ void DesktopOrder::start(){
  // A denied registration must not disable the independent timer fallback.
 }
 void DesktopOrder::check(bool notified,bool verifying,bool reorderEvent){
- if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen||!IsWindowVisible(desk.h))return;
+ if(!running||checking||!active||locked||paused||insideStudio||menuOpen||dialogOpen)return;
  checking=true;
  struct Reset {bool& value;~Reset(){value=false;}} reset{checking};
+ // Snapshot our own top-level popup before reading its actual
+ // predecessor. This replaces separate visible, style, enabled and
+ // geometry calls while a promotion is in flight. Keep the old checks
+ // for the polling path and on any failed read.
+ WINDOWINFO self{sizeof(WINDOWINFO)};
+ const WINDOWINFO* host=notified&&GetWindowInfo(desk.h,&self)?&self:nullptr;
+ if(host?((host->dwStyle&(WS_VISIBLE|WS_MINIMIZE))!=WS_VISIBLE):!IsWindowVisible(desk.h))return;
+ const auto own=host?host->dwExStyle:GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  // GetTickCount64 can quantize multiple high-refresh intervals into
  // one tick. Keep scan and repair in the same monotonic millisecond base.
  LARGE_INTEGER stamp{};
@@ -674,7 +647,6 @@ void DesktopOrder::check(bool notified,bool verifying,bool reorderEvent){
  };
  HWND current=GetForegroundWindow();
  HWND above=GetWindow(desk.h,GW_HWNDPREV),peer=nullptr;
- const auto own=GetWindowLongPtrW(desk.h,GWL_EXSTYLE);
  const bool pinnedHost=(own&WS_EX_TOPMOST)!=0;
  bool covered=!pinnedHost;
  // On promotion read one consistent snapshot of the foreground peer.
@@ -683,7 +655,7 @@ void DesktopOrder::check(bool notified,bool verifying,bool reorderEvent){
  const WINDOWINFO* front=notified&&current&&above&&GetWindowInfo(current,&info)?&info:nullptr;
  const bool pinned=current&&((front?front->dwExStyle:GetWindowLongPtrW(current,GWL_EXSTYLE))&WS_EX_TOPMOST);
  if(!covered&&!budget.scan(above,current,pinned,now,notified||settle))return;
- if(!covered&&pinned&&frontPeer(current,above,front)){
+ if(!covered&&pinned&&frontPeer(current,above,front,host)){
   peer=current;covered=true;
  }else if(!covered){
   // A desktop reorder can arrive *before* the peer's topmost bit or
@@ -693,7 +665,8 @@ void DesktopOrder::check(bool notified,bool verifying,bool reorderEvent){
   if(notified&&budget.confirm(above,current,pinned,reorderEvent,verifying))verifySoon();
   if(!above){onClear();return;}
   RECT screen{};
-  if(!GetWindowRect(desk.h,&screen))return;
+  if(host)screen=host->rcWindow;
+  else if(!GetWindowRect(desk.h,&screen))return;
   // Check the remaining background peers for virtual desktop cloaking.
   for(int n=0;above&&above!=desk.h&&n<64;n++,above=GetWindow(above,GW_HWNDPREV)){
    const auto style=GetWindowLongPtrW(above,GWL_STYLE);
@@ -708,7 +681,7 @@ void DesktopOrder::check(bool notified,bool verifying,bool reorderEvent){
   }
  }
  if(!covered){onClear();return;}
- if(passiveWith(own)&&budget.repair(peer,now,desk.rate.hz)){
+ if(passiveWith(own,host)&&budget.repair(peer,now,desk.rate.hz)){
   // A competing topmost window changes our position *within* the
   // topmost band. Move to its head, without reassigning topmost status.
   // Restore that status explicitly only if it was actually lost.
@@ -1245,16 +1218,8 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  switch(msg){
  case WM_NCHITTEST:if(main)return HTTRANSPARENT;break;
  case WM_MOUSEACTIVATE:if(main)return MA_NOACTIVATE;break;
- case WM_WINDOWPOSCHANGED:
-  if(main){
-   const auto flags=reinterpret_cast<const WINDOWPOS*>(l)->flags;
-   if((flags&(SWP_NOMOVE|SWP_NOSIZE))!=(SWP_NOMOVE|SWP_NOSIZE))
-    desktopOrder.hostValid=false;
-  }
-  break; // DefWindowProc still delivers WM_MOVE and WM_SIZE
  case WM_SIZE:
   if(main){
-   desktopOrder.hostValid=false;
    desktopOrder.refreshVisual(true);
    desk.bounds();
   }
@@ -1270,17 +1235,15 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(h==ui.h){auto p=(MINMAXINFO*)l;UINT dpi=GetDpiForWindow(h);p->ptMinTrackSize={MulDiv(860,dpi,96),MulDiv(670,dpi,96)};}
   break;
  case WM_DPICHANGED:
-  if(main)desktopOrder.hostValid=false;
   if(!main){
    auto r=(RECT*)l;SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
   }else displayDirty=true;
   refreshDisplay(main?desk:ui,true);
   return 0;
  case WM_DISPLAYCHANGE:
-  if(main){desktopOrder.hostValid=false;displayDirty=true;}
+  if(main)displayDirty=true;
   refreshDisplay(main?desk:ui,true);break;
  case WM_MOVE:
-  if(main)desktopOrder.hostValid=false;
   if(!main&&ui.controller)ui.controller->NotifyParentWindowPositionChanged();
   refreshDisplay(main?desk:ui);break;
  case orderChanged:

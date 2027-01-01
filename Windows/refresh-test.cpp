@@ -5,10 +5,6 @@ int main(){
  VisualRepair pending;
  const unsigned testedHz[]={60,64,120,144,240,360};
  for(auto hz:testedHz){
-  const auto span=VisualRepair::coverage(hz);
-  if(span*hz<1.9999||span*hz>2.0001||
-     VisualRepair::coverage(0)!=VisualRepair::coverage(60)||
-     VisualRepair::coverage(100000)!=.002)return 49;
   if(pending.take(999))return 30;
   pending.arm(1000,hz);
   if(pending.take(1000))return 31;
@@ -54,7 +50,8 @@ int main(){
  StackOrder<int> z;
  if(!z.confirm(0,1,false,true,false)||!z.confirm(9,1,false,true,false)||
     !z.confirm(9,1,true,false,false)||z.confirm(0,1,false,false,false)||
-    z.confirm(0,0,false,true,false)||z.confirm(1,1,true,true,false)||
+    !z.confirm(0,0,false,true,false)||z.confirm(0,0,false,false,false)||
+    z.confirm(0,0,false,true,true)||z.confirm(1,1,true,true,false)||
     z.confirm(9,1,false,true,true)||z.confirm(9,1,true,true,true))return 47;
  puts("PASS one-shot confirmation of an early desktop reorder before a foreground promotion");
  // A pinned peer can change while focus and the first hidden neighbor stay fixed.
