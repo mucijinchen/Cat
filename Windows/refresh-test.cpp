@@ -29,7 +29,9 @@ int main(){
   if(pending.take(1400,true))return 39;
   pending.arm(1500,hz);
   if(pending.ready(1600,true)||pending.take(1600))return 40;
-  const auto step=VisualRepair::period(hz);
+  const auto step=VisualRepair::probeDelay(hz);
+  // No false late-frame report for any fractional starting millisecond.
+  if((step-1)*hz<1000||(step-2)*hz>=1000)return 46;
   pending.observe(2000,hz,155);
   if(pending.take(2000+step-1,true)||!pending.take(2000+step)||
      pending.take(2001+step)||pending.verifiedAt)return 41;

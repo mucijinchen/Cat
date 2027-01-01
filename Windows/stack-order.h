@@ -20,11 +20,18 @@ struct VisualRepair {
   verifiedAt=0;
   expires=now+interval*2+12;
  }
+ // The normal pump checks integer milliseconds rounded down. Wait
+ // a full period after the actual verification, even when the first
+ // tick hit the end of a millisecond. This never paces input or drawing.
+ static unsigned probeDelay(unsigned hz){
+  const auto rate=hz>1?hz:60;
+  return 2+999/rate;
+ }
  void observe(Time now,unsigned hz,long long stamp){
   if(!stamp)return;
   verifiedAt=stamp;
   const auto interval=period(hz);
-  due=now+interval;
+  due=now+probeDelay(hz);
   expires=due+interval+12;
  }
  static bool behind(long long checked,long long lastFrame){

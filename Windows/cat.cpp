@@ -464,6 +464,10 @@ void tab(){
 static bool publishOverlay(){
  return SetLayeredWindowAttributes(desk.h,0,255,LWA_ALPHA)!=FALSE;
 }
+// Split before multiplying to avoid overflowing a long-running QPC.
+static ULONGLONG counterMillis(long long ticks,long long frequency){
+ return ULONGLONG(ticks/frequency)*1000+ULONGLONG(ticks%frequency)*1000/frequency;
+}
 bool passiveWith(LONG_PTR styles){
  constexpr DWORD required=WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_NOACTIVATE;
  return (styles&required)==required&&!IsWindowEnabled(desk.h);
@@ -556,7 +560,10 @@ struct DesktopOrder {
   if(!verifiedAt){
    LARGE_INTEGER stamp{};
    QueryPerformanceCounter(&stamp);
-   pendingVisual.observe(now,desk.rate.hz,visible?stamp.QuadPart:-1);
+   const auto freq=frequency.QuadPart;
+   // Start at the end of the verification, not the start of the scan.
+   const auto end=freq>0?counterMillis(stamp.QuadPart,freq):now;
+   pendingVisual.observe(end,desk.rate.hz,visible?stamp.QuadPart:-1);
   }
  }
  void verifySoon(){
@@ -612,8 +619,7 @@ void DesktopOrder::check(bool notified,bool verifying){
  LARGE_INTEGER stamp{};
  const auto freq=frequency.QuadPart;
  const auto now=freq>0 && QueryPerformanceCounter(&stamp)
-     ? static_cast<ULONGLONG>(stamp.QuadPart/freq)*1000+
-       static_cast<ULONGLONG>(stamp.QuadPart%freq)*1000/freq
+     ? counterMillis(stamp.QuadPart,freq)
      : GetTickCount64();
  // Only the posted check or the normal pump may commit a retained
  // surface. Reserve it through the scan so a second promotion, a
@@ -661,11 +667,11 @@ void DesktopOrder::check(bool notified,bool verifying){
   // A competing topmost window changes our position *within* the
   // topmost band. Move to its head, without reassigning topmost status.
   // Restore that status explicitly only if it was actually lost.
-  // Preserve normal sync-paint ordering, including while another
-  // process is reading the screen during the rank change.
-  // Never activate, resize or change a peer.
+  // This is a rank-only change to a retained, click-through surface.
+  // Skip synchronous erase messages across competing threads, without
+  // suppressing normal redraw or changing focus or geometry.
   constexpr UINT promote=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|
-                         SWP_NOSENDCHANGING;
+                         SWP_NOSENDCHANGING|SWP_DEFERERASE;
   const bool restored=SetWindowPos(desk.h,pinnedHost?HWND_TOP:HWND_TOPMOST,0,0,0,0,promote)!=FALSE;
   // A peer may retake the lead before the current callback returns. Do
   // not wait for the next RAWINPUT/WM_TIMER sample or post recursively.
@@ -1011,8 +1017,7 @@ uint64_t bootNow(){
  LARGE_INTEGER now,frequency;
  QueryPerformanceFrequency(&frequency);
  QueryPerformanceCounter(&now);
- return uint64_t(now.QuadPart/frequency.QuadPart)*1000+
-        uint64_t(now.QuadPart%frequency.QuadPart)*1000/frequency.QuadPart;
+ return counterMillis(now.QuadPart,frequency.QuadPart);
 }
 void bootFailed(BootPhase& phase){
  phase.complete(false,bootNow());
