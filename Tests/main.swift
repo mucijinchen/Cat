@@ -719,11 +719,21 @@ check(ScreenMap.contains(seam,in:a) && !ScreenMap.contains(seam,in:above) &&
       ScreenMap.frame(for:seam,in:[above,a]) == a, "纵向接缝的缓存与实际屏幕一致")
 do {
     var input=DragFrameInput()
-    let first=input.append("a"), duplicate=input.append("a"), changed=input.append("b")
-    check(first==nil && duplicate==nil && changed=="a", "拖球只合并相同坐标，保留先后顺序")
-    let last=input.take(), empty=input.take()
-    check(last=="b" && empty==nil,"待绘制坐标仅与当前帧提交一次")
-    _=input.append("c")
+    let first=input.append("a",epoch:"e;",at:1)
+    let duplicate=input.append("a",epoch:"e;",at:1.001)
+    let changed=input.append("b",epoch:"e;",at:1.015625)
+    check(first==nil && duplicate==nil && changed==nil,"普通拖球等候同一帧绘制，只合并相同坐标")
+    let last=input.take(at:1.03125), empty=input.take()
+    check(last=="e;input(a,31.25);input(b,15.625);" && empty==nil,"每个拖球点保留实际时间差且只发送一次")
+    var burst=[String]()
+    for i in 0..<1000 {
+        if let batch=input.append(String(i),epoch:"a;",at:Double(i)/1000) {burst.append(batch)}
+    }
+    if let tail=input.append("end",epoch:"b;",at:1) {burst.append(tail)}
+    let sequence=burst.flatMap{$0.components(separatedBy:"input(").dropFirst().compactMap{Int($0.prefix(while:{$0 != ","}))}}
+    check(burst.count==32 && sequence==Array(0..<1000) && input.take(at:1)=="b;input(end,0.0);",
+          "千次拖球坐标顺序完整，批次有界，切换手势前发送尾点")
+    _=input.append("c",epoch:"e;",at:2)
     input.cancel()
     let cancelled=input.take()
     check(cancelled==nil,"切屏、取消手势或隐藏宠物后不重放旧拖动坐标")

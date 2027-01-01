@@ -314,23 +314,34 @@ struct CarryMotion {
   }
 }
 
-// Keep at most one ordinary drag point. The event monitor and display
-// link often report the same one. Deliver every distinct input in order.
+// Send high-rate drag points with the next drawing request. Keep the
+// input path, order and relative timing, without forcing WebKit to process
+// a separate cross-process evaluation for each hardware report.
 struct DragFrameInput {
-  private var point: String?
+  private var points: [(args:String,time:Double)] = []
+  private var epoch = ""
+  private static let limit = 32
 
-  mutating func append(_ input: String) -> String? {
-    let previous=point
-    point=input
-    return previous == input ? nil : previous
+  mutating func append(_ args:String, epoch:String, at time:Double) -> String? {
+    if self.epoch == epoch && points.last?.args == args {return nil}
+    let prior = points.count == Self.limit || self.epoch != epoch ? take(at:time) : nil
+    self.epoch=epoch
+    points.append((args,time))
+    return prior
   }
 
-  mutating func take() -> String? {
-    defer { point=nil }
-    return point
+  mutating func take(at time:Double = CACurrentMediaTime()) -> String? {
+    guard !points.isEmpty else {return nil}
+    var packet=epoch
+    for point in points {
+      let age=max(0,(time-point.time)*1000)
+      packet += "input(\(point.args),\(age));"
+    }
+    cancel()
+    return packet
   }
 
-  mutating func cancel() { point=nil }
+  mutating func cancel() { points.removeAll(keepingCapacity:true); epoch="" }
 }
 
 // Keep the first wheel event immediate. Send bursts at a fixed pointer
@@ -504,7 +515,7 @@ final class DesktopController: NSObject {
     bodyRequested=false
     bodyStarted=now
     let anchor=carryPoint(now)
-    let input = dragInput.take() ?? ""
+    let input = dragInput.take(at:now) ?? ""
     web.evaluateJavaScript(input + "window.muciBodyFrame?.(\(bodyBudget.rate))") { [weak self] value,error in
       guard let self, self.bodyEpoch==epoch else {return}
       self.bodyBusy=false
@@ -1164,7 +1175,9 @@ final class DesktopController: NSObject {
     // A stationary pet with no gesture or toy has no use for that read.
     let needsInput = remap || p != previous || !action.isEmpty || gesture.pressed
     guard needsInput || toyVisible else { return }
-    let buttons = toyVisible || leftPressed == nil ? NSEvent.pressedMouseButtons : 0
+    // A known left-down event already makes both toy handles passive.
+    // Keep the live button query for release, other buttons and display ticks.
+    let buttons = leftPressed == nil || (toyVisible && leftPressed == false) ? NSEvent.pressedMouseButtons : 0
     let left = leftPressed ?? (buttons & 1 != 0)
     // Resume hit testing on button-up even if the pointer has not moved.
     if toyVisible {
@@ -1227,15 +1240,17 @@ final class DesktopController: NSObject {
     }
     // Preserve the exact event coordinate in the local WebKit viewport.
     var input = prepare + "window.muciEpoch=\(toyEpoch); "
-    for command in (commands.isEmpty ? [""] : commands) {
-      input += "input(\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale),'\(command)',\(dx),\(dy));"
-    }
-    if switched && toyVisible { input += " pinBall(true)" }
+    let point="\(p.x-frame.minX),\(frame.maxY-p.y),'\(coat)',\(scale)"
     if bodyActive && gesture.dragging && wasDragging && commands.isEmpty &&
        !switched && action.isEmpty && !overText && !spin.ownsSurface {
-      if let queued=dragInput.append(input) { web.send(queued) }
+      let args="\(point),'',\(dx),\(dy)"
+      if let queued=dragInput.append(args,epoch:input,at:CACurrentMediaTime()) { web.send(queued) }
       return
     }
+    for command in (commands.isEmpty ? [""] : commands) {
+      input += "input(\(point),'\(command)',\(dx),\(dy));"
+    }
+    if switched && toyVisible { input += " pinBall(true)" }
     if let queued=dragInput.take() { web.send(queued) }
     if batchScroll {
       if let script = wheel.append(input) { web.send(script) }

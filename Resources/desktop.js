@@ -615,7 +615,7 @@ function applyImmediateScale(scale) {
     }
     cat.setScale(scaleNow=scale);
 }
-function input(x,y,coat,scale,action,dx,dy) {
+function input(x,y,coat,scale,action,dx,dy,ageMs=0) {
     const now = performance.now();
     wakeFrame();
     CatRig.coat = coat;
@@ -669,7 +669,12 @@ function input(x,y,coat,scale,action,dx,dy) {
     }
     if (moved) {
         freshMotion=true;
-        cat.pointerMove(x,y,now);
+        // Batched macOS drags carry the original sampling age. Only
+        // pointer history uses it. Animation, audio and capture deadlines
+        // always use the current monotonic clock.
+        const sampleTime=window.muciNativeMotion && !action && ageMs>0 ?
+            Math.max(0,now-ageMs) : now;
+        cat.pointerMove(x,y,sampleTime);
         lastMove = {x,y};
     }
     if (readingText && !['drop','release','cancel'].includes(action)) return;

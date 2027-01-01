@@ -75,6 +75,8 @@ void StringCchPrintfW(wchar_t* buf,int,PCWSTR,double a,double b,PCWSTR,int,int,i
 constexpr int SW_HIDE=0,SW_SHOWNOACTIVATE=1;
 void ShowWindow(int,int){}
 void PostQuitMessage(int){}
+#include "stack-order.h"
+struct { VisualRepair pendingVisual; } desktopOrder;
 bool passive(){return true;}
 struct {int checks=0;void check(bool){checks++;}} desktopSurface;
 void sample(PCWSTR=L"",int=0,int=0);
@@ -202,7 +204,14 @@ int cursors(){
  puts("PASS cursor hide acknowledgement, failure, text, busy, pause, timeout and exit");
  return 0;
 }
-int main(){int c=cursors(),a=displays(),b=audio();return a||b||c;}
+int main(){
+ int c=cursors(),a=displays(),b=audio();
+ active=true;
+ desktopOrder.pendingVisual.arm(1200,120);
+ setActive(false);
+ EXPECT(!active&&!desktopOrder.pendingVisual.take(1210));
+ return a||b||c;
+}
 '''
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'native.cpp'
